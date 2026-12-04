@@ -73,16 +73,8 @@ ocurre en la máquina:
 | <img src="docs/screenshots/daily.png" alt="Gasto por día: cifras del periodo, tabla por día y gráfico de coste" width="100%"> | <img src="docs/screenshots/by-agent.png" alt="Coste, llamadas, sesiones y cache hit por agente, con reparto, ranking y evolución" width="100%"> |
 | **By Project** | **By Model** |
 | <img src="docs/screenshots/by-project.png" alt="Coste por proyecto con sesiones, llamadas y overhead de contexto" width="100%"> | <img src="docs/screenshots/by-model.png" alt="Coste, llamadas, cache hit y 1-shot por modelo" width="100%"> |
-| **Proyectos** | **Tools** |
-| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/tools.png" alt="Tabla de herramientas con llamadas, errores y porcentaje de error, ranking y reparto" width="100%"> |
-
-<div align="center">
-
-**Precios y presupuestos**
-
-<img src="docs/screenshots/precios.png" alt="Precios por modelo editables y agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%">
-
-</div>
+| **Proyectos** | **Precios y presupuestos** |
+| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo editables y agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%"> |
 
 ---
 

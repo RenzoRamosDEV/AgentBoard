@@ -5,12 +5,8 @@ Organiza la ventana de AgentBoard: un panel lateral para navegar, una barra supe
 
 ## Requirements
 
-### Requirement: Panel lateral agrupado
-El panel lateral SHALL mostrar el logo de AgentBoard (versión oscura en tema oscuro y clara en tema claro) y los apartados agrupados bajo los encabezados *Coste*, *Trabajo* y *Herramientas*, conservando dentro de cada grupo el orden de apartados de la v0.1 (By Activity pasa a *Trabajo*), con Ajustes al pie. SHALL poder colapsarse a solo iconos y recordar ese estado.
-
-#### Scenario: Tema claro
-- **WHEN** el tema activo es claro
-- **THEN** el panel muestra la versión clara del logo
+### Requirement: Agrupación del panel lateral
+El panel lateral SHALL mostrar el logo de AgentBoard y los apartados agrupados bajo los encabezados *Coste*, *Trabajo* y *Herramientas*, conservando dentro de cada grupo el orden de apartados de la v0.1 (By Activity pasa a *Trabajo*), con Ajustes al pie. SHALL poder colapsarse a solo iconos y recordar ese estado.
 
 #### Scenario: Navegar
 - **WHEN** el usuario pulsa «By Model» en el grupo *Coste*
@@ -106,30 +102,18 @@ La portada SHALL mostrar junto al gasto diario una tarjeta «Hoy en directo», i
 - **WHEN** no hay llamadas hoy
 - **THEN** la tarjeta muestra 0 USD y que aún no hay sesiones hoy
 
-### Requirement: Paleta Grafito
-La interfaz SHALL usar una paleta neutra de grises y negros en ambos modos. Oscuro: fondo `#0f0f10`; superficies `#161618`, `#1c1c1f`, `#232326`; borde `#262629`; separador de filas `#1e1e21`; texto primario `#ededee` y secundario `#b4b4b8`; pista de barras `#232326`. Claro: fondo `#f4f4f5`; superficies `#ffffff`, `#f0f0f2`, `#ececef`; borde `#e4e4e7`; separador `#f0f0f2`; texto `#111113` y `#4a4a50`; pista `#ececef`.
+### Requirement: Paleta de color Grafito
+La interfaz SHALL usar una única paleta neutra de grises y negros: fondo `#0f0f10`; superficies `#161618`, `#1c1c1f`, `#232326`; borde `#262629`; separador de filas `#1e1e21`; texto primario `#ededee` y secundario `#b4b4b8`; pista de barras `#232326`.
 
-#### Scenario: Modo oscuro
-- **WHEN** el tema activo es oscuro
-- **THEN** el fondo de la ventana es `#0f0f10` y el texto primario `#ededee`
+#### Scenario: Paleta de colores
+- **WHEN** se muestra la ventana de AgentBoard
+- **THEN** el fondo es `#0f0f10` y el texto primario `#ededee`
 
-#### Scenario: Modo claro
-- **WHEN** el usuario elige el tema claro en el selector de tema
-- **THEN** el fondo de la ventana es `#f4f4f5` y el texto primario `#111113`
+### Requirement: Legibilidad del texto atenuado
+El texto atenuado SHALL tener un contraste de al menos 4.5:1 sobre el fondo de la ventana, partiendo de `#77777d` y oscureciéndolo lo mínimo necesario cuando no alcance ese contraste.
 
-#### Scenario: Tema del sistema
-- **WHEN** el usuario elige «sistema» y el sistema pide modo claro
-- **THEN** la interfaz muestra la paleta Grafito clara
-
-### Requirement: Texto atenuado legible
-El texto atenuado SHALL tener un contraste de al menos 4.5:1 sobre el fondo de la ventana en ambos modos, partiendo de `#77777d` (oscuro) y `#8a8a92` (claro) y oscureciéndolo o aclarándolo lo mínimo necesario cuando no alcance ese contraste.
-
-#### Scenario: Contraste en oscuro
+#### Scenario: Contraste del texto atenuado
 - **WHEN** se mide el contraste del texto atenuado sobre `#0f0f10`
-- **THEN** es igual o superior a 4.5:1
-
-#### Scenario: Contraste en claro
-- **WHEN** se mide el contraste del texto atenuado sobre `#f4f4f5`
 - **THEN** es igual o superior a 4.5:1
 
 ### Requirement: Tarjetas rectas con borde degradado
@@ -143,12 +127,12 @@ Las tarjetas (paneles, KPIs y cualquier contenedor tipo tarjeta) SHALL tener esq
 - **WHEN** el usuario pulsa un enlace o una fila situada junto al borde de una tarjeta
 - **THEN** la pulsación llega al enlace o a la fila
 
-### Requirement: Color de arranque del borde de tarjeta
-El color con el que arranca el borde degradado SHALL exponerse como un token propio de tema, con naranja `#f2a33a` en modo oscuro y celeste `#20b0f0` en modo claro.
+### Requirement: Color del borde degradado de las tarjetas
+El color con el que arranca el borde degradado de las tarjetas SHALL ser naranja `#f2a33a`.
 
-#### Scenario: Cambio de tema
-- **WHEN** el usuario cambia de tema oscuro a claro
-- **THEN** el borde de las tarjetas pasa de arrancar en naranja `#f2a33a` a arrancar en celeste `#20b0f0`
+#### Scenario: Color del borde
+- **WHEN** se muestra cualquier tarjeta (panel, KPI o contenedor equivalente)
+- **THEN** su borde degradado arranca en naranja `#f2a33a` en la esquina superior izquierda
 
 ### Requirement: Líneas internas finas
 Las líneas internas de las tarjetas (separadores de filas de tabla, cabeceras de tabla y nota al pie de panel) SHALL tener 0,5 px de grosor.
@@ -169,11 +153,11 @@ Los chips, las pestañas y controles segmentados, las barras de medidor y los av
 - **THEN** el aviso tiene esquinas rectas
 
 ### Requirement: Colores de gráficos intactos
-El rediseño MUST NOT cambiar los colores de gráficos y series (agentes, actividades, modelos, paletas categóricas y series) en ninguno de los dos modos.
+El rediseño MUST NOT cambiar los colores de gráficos y series (agentes, actividades, modelos, paletas categóricas y series).
 
 #### Scenario: Gasto diario por agente
 - **WHEN** se muestra el gasto diario apilado por agente tras el rediseño
-- **THEN** cada agente conserva el mismo color que antes del rediseño en el modo activo
+- **THEN** cada agente conserva el mismo color que antes del rediseño
 
 ### Requirement: Columnas y leyendas de gráficos rectas
 Las columnas de los gráficos de columnas, tanto apiladas como simples, SHALL tener esquinas rectas en todos sus segmentos. Las muestras de color de leyendas y listas de los gráficos SHALL ser cuadrados de esquinas rectas. Los indicadores circulares (estado, en vivo y logotipo) y los extremos de las líneas de los gráficos MUST NOT cambiar de forma.
@@ -194,8 +178,8 @@ Las columnas de los gráficos de columnas, tanto apiladas como simples, SHALL te
 - **WHEN** se muestran el punto de estado de una sesión o el indicador en vivo
 - **THEN** siguen siendo círculos
 
-### Requirement: Elementos de interfaz rectos
-Las etiquetas e insignias (atajos de teclado, versión, «nuevo», etiquetas de origen y de comparación, indicador «En vivo»), las entradas de navegación y de menú, las opciones de desplegable y de buscador rápido, los campos de precio y de rango, las filas seleccionables, la miniatura de tema y lo dibujado en ella, el anillo de foco y el interruptor (pista y pulgar) SHALL tener esquinas rectas. El logotipo y los puntos de estado y en vivo MUST seguir siendo círculos.
+### Requirement: Esquinas rectas en elementos de interfaz
+Las etiquetas e insignias (atajos de teclado, versión, «nuevo», etiquetas de origen y de comparación, indicador «En vivo»), las entradas de navegación y de menú, las opciones de desplegable y de buscador rápido, los campos de precio y de rango, las filas seleccionables, el anillo de foco y el interruptor (pista y pulgar) SHALL tener esquinas rectas. El logotipo y los puntos de estado y en vivo MUST seguir siendo círculos.
 
 #### Scenario: Barra superior
 - **WHEN** se muestra la barra superior con los desplegables de agentes y proyectos, el buscador con su atajo, el botón de exportar y el indicador «En vivo»
@@ -208,10 +192,6 @@ Las etiquetas e insignias (atajos de teclado, versión, «nuevo», etiquetas de 
 #### Scenario: Foco con teclado
 - **WHEN** el usuario enfoca un control con el teclado
 - **THEN** el anillo de foco tiene esquinas rectas
-
-#### Scenario: Miniatura de tema
-- **WHEN** se abre la pestaña Tema de Ajustes con las miniaturas Sistema, Claro y Oscuro
-- **THEN** el lienzo de cada miniatura no tiene radio de borde y ninguna tarjeta, barra ni chip dibujado en ella tiene esquinas redondeadas, mientras el logotipo sigue siendo un círculo y los colores no cambian
 
 ### Requirement: Ventanas flotantes rectas
 Las ventanas flotantes (menús emergentes, diálogos, buscador rápido, listas de desplegable y tooltips) SHALL tener esquinas rectas y MUST conservar su sombra.
@@ -235,12 +215,12 @@ La línea vertical de 1 px que separa el panel lateral del contenido SHALL ser u
 - **WHEN** el panel lateral está plegado a solo iconos o la ventana es tan estrecha que se pliega solo
 - **THEN** la separación sigue siendo el mismo degradado vertical
 
-### Requirement: Acento del elemento activo del panel lateral
+### Requirement: Barra de acento del elemento activo en el panel lateral
 El elemento activo del panel lateral SHALL mostrar a la izquierda una barra vertical recta de 2 px en el color de acento de tarjeta, a toda la altura del elemento, conservando su fondo gris y el texto en color primario. La barra MUST NOT desplazar el texto ni los iconos.
 
-#### Scenario: Elemento activo en tema claro
-- **WHEN** el usuario está en la vista By Model con el tema claro
-- **THEN** el elemento «By Model» muestra a su izquierda una barra celeste `#20b0f0` de 2 px y su texto e icono quedan en la misma posición que en los elementos inactivos
+#### Scenario: Elemento activo
+- **WHEN** el usuario está en la vista By Model
+- **THEN** el elemento «By Model» muestra a su izquierda una barra naranja `#f2a33a` de 2 px y su texto e icono quedan en la misma posición que en los elementos inactivos
 
 #### Scenario: Elemento activo con el panel plegado
 - **WHEN** el panel lateral está plegado a solo iconos

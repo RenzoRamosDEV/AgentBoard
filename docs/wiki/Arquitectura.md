@@ -111,8 +111,8 @@ flowchart TD
   contiene el panel lateral, las tablas y los gráficos, dibujados a medida.
 - **Internacionalización.** `lib/i18n.ts` usa el **texto en español como clave** y diccionarios
   para inglés, portugués y francés.
-- **Temas.** El tema (claro, oscuro o del sistema) se resuelve por un atributo en el documento;
-  el modo oscuro usa un acento naranja y el claro uno celeste.
+- **Estilo.** Un único tema oscuro (Grafito): paleta neutra con acento naranja, tarjetas rectas
+  con borde degradado y los colores en variables de `styles.css`.
 - **Caché de datos (`lib/query.ts`).** Cada consulta se guarda por comando y filtro
   (`filterKey`) con la generación de datos en la que se pidió. Los avisos `data:changed` e
   `ingest://done` y guardar los ajustes cambian la generación: solo se vuelven a pedir las
@@ -142,4 +142,5 @@ especificación en `openspec/` antes de implementarse, y se archiva al completar
   más de un 20 % o si falta alguno. Cada ejecución publica la línea base candidata como artefacto
   `perf-baseline` (ver «Benchmarks en CI y línea base» en `CONTRIBUTING.md`).
 - Un tag `v*` dispara el workflow de release, que empaqueta los instaladores de cada sistema
-  (`.AppImage`/`.deb`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`.
+  (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`, cada uno con el
+  servidor MCP dentro, y publica además el binario del MCP suelto.

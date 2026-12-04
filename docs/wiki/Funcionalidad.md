@@ -2,7 +2,8 @@
 
 AgentBoard organiza toda la actividad en un panel lateral con los apartados agrupados
 (*Coste*, *Trabajo*, *Herramientas* y *Configuración*) y una barra superior con los filtros:
-periodo, agentes, proyectos y **comparar con el periodo anterior**. Cada apartado tiene su tabla
+periodo (hoy, 7, 30, 60 o 90 días, o todo), agentes, proyectos y **comparar con el periodo
+anterior**. Cada apartado tiene su tabla
 y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activos.
 
 ## Apartados
@@ -21,7 +22,7 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Skills & Agents** | Skills y subagentes invocados. |
 | **MCP Servers** | Servidores MCP usados y su actividad. |
 | **Agent Types** | Subagentes de todos los agentes (Claude Code, Codex, Gemini, OpenCode, Cursor…), por agente y tipo, con su coste. |
-| **Precios y presupuestos** | Precios por modelo editables (origen: por defecto, editado, coste del agente o falta precio) y presupuestos mensual, diario y por proyecto o agente con su progreso. |
+| **Precios y presupuestos** | Precios por modelo editables (origen: por defecto, editado, coste del agente o falta precio), agrupados en secciones plegables (Claude, GPT, OpenCode y Otros) y ordenados por familia y versión, con los que no tienen precio arriba; e importación desde JSON. Presupuestos mensual, diario y por proyecto o agente con su progreso. |
 
 ## Hoy en directo
 
@@ -67,19 +68,21 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
 
 - **En vivo.** Un vigilante de archivos relee los logs al vuelo mientras la app está abierta;
   el panel se actualiza sin recargar.
-- **Bandeja del sistema.** El icono muestra el gasto del mes en el tooltip y un menú
-  Mostrar / Salir; al cerrar la ventana la app sigue en segundo plano.
+- **Bandeja del sistema.** El icono muestra en el tooltip el gasto del mes y su proyección; el
+  menú tiene el gasto de hoy, «Panel de hoy», «Mostrar AgentBoard» y «Salir». El panel de hoy es
+  una ventana emergente con «Hoy en directo» y los proyectos del día. Al cerrar la ventana la app
+  sigue en segundo plano.
 - **Avisos de presupuesto.** Notificación nativa al llegar al 80 % y al 100 % de cada
   presupuesto: mensual y por proyecto o agente (sobre la proyección del mes) y diario (sobre el
   gasto de hoy).
 - **Precios propios.** Los precios editados se guardan en `settings.json` y recalculan todos los
   costes al momento, en la app y en el servidor MCP.
 - **Exportar.** Las llamadas del filtro activo a CSV o JSON desde la barra superior o Ajustes.
-- **Temas e idiomas.** Tema claro, oscuro o del sistema; interfaz en español, inglés, portugués
+- **Aspecto e idiomas.** Un único tema oscuro (Grafito); interfaz en español, inglés, portugués
   o francés (o el idioma del sistema).
 - **Buscador Ctrl+K.** Salta a cualquier apartado, deja solo un proyecto o abre una sesión reciente.
-- **Preferencias de avisos.** Activar o desactivar los avisos del 80 % y del 100 %, y mostrar el
-  gasto de hoy en la bandeja.
+- **Preferencias de avisos.** Activar o desactivar los avisos del 80 % y del 100 %, y añadir
+  el gasto de hoy al tooltip de la bandeja.
 - **Panel colapsable.** El panel lateral se pliega a solo iconos para ganar espacio.
 - **Datos (Ajustes → Datos).** **«Solo memoria»** (desactivado por defecto) deja de guardar la
   caché en disco y la borra: al abrir la app se vuelven a leer todos los logs. **«Reconstruir

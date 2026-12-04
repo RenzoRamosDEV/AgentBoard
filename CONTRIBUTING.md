@@ -20,7 +20,8 @@ está montado el proyecto y qué se espera de una contribución.
 
 ## Entorno de desarrollo
 
-Requisitos: Node.js 20+, Rust estable (rustup) y las dependencias de sistema de Tauri
+Requisitos: Node.js 22.12+, Rust estable (rustup), Python 3 (como `python3`; genera los datos
+sintéticos de varios tests y benchmarks) y las dependencias de sistema de Tauri
 (en Linux, WebKitGTK 4.1). El desarrollo se hace cómodo en un contenedor
 (por ejemplo `distrobox`/`toolbox`) con esas dependencias.
 
@@ -38,8 +39,8 @@ npm test                    # vitest
 
 # Backend (Rust)
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
-cargo clippy --manifest-path src-tauri/Cargo.toml --bins -- -D warnings
-cargo test  --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
+cargo test  --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
 El servidor MCP se compila y prueba aparte:

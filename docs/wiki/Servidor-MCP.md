@@ -19,14 +19,15 @@ Es un servidor MCP estándar, así que **cualquier cliente compatible con MCP** 
 ## Dónde está
 
 Viene incluido en los instaladores de la app: `/usr/bin/agentboard-mcp` (Linux `.deb`/`.rpm`),
-`C:\Program Files\AgentBoard\agentboard-mcp.exe` (Windows) y
+`C:\Program Files\AgentBoard\agentboard-mcp.exe` (Windows con `.msi`),
+`%LOCALAPPDATA%\AgentBoard\agentboard-mcp.exe` (Windows con `-setup.exe`) y
 `/Applications/AgentBoard.app/Contents/MacOS/agentboard-mcp` (macOS). Cada release publica además
 el binario suelto como `AgentBoard-MCP_<versión>_<sistema>`.
 
 ## Registro
 
 ```bash
-# Compilar el binario
+# Compilar el binario (antes hace falta dist/: npm ci && npm run build)
 cd src-tauri && cargo build --release -p agentboard-mcp
 
 # Claude Code
@@ -42,8 +43,8 @@ command = "/ruta/a/agentboard-mcp"
 
 ## Herramientas
 
-Todas aceptan un filtro opcional: `period` (`7d`, `30d`, `60d`, `90d`, `all`), `agents` (ids) y
-`projects` (ids).
+Casi todas aceptan un filtro opcional: `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`),
+`agents` (ids), `projects` (ids) y `no_project` (solo sesiones sin proyecto).
 
 | Herramienta | Devuelve |
 | --- | --- |
@@ -52,7 +53,8 @@ Todas aceptan un filtro opcional: `period` (`7d`, `30d`, `60d`, `90d`, `all`), `
 | `get_activity` | Reparto por tipo de actividad. |
 | `get_tools` / `get_shell_commands` | Uso y errores por herramienta o comando. |
 | `get_skills` / `get_mcp_servers` / `get_agent_types` | Skills y subagentes, servidores MCP y tipos de subagente. |
-| `get_daily` | Serie diaria (coste, llamadas, sesiones, tokens). |
+| `get_daily` / `get_hourly` | Serie por día o por hora local (coste, llamadas, sesiones, tokens). |
+| `get_prices` | Precios por modelo con su origen y su uso en el periodo. |
 | `list_agents` / `list_projects` | Detectados en la máquina, con su coste. |
 | `get_data_info` | Rango de fechas y totales del historial. |
 | `get_projects` | Proyectos del periodo (agrupados por repo), del más caro al más barato: agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste. |

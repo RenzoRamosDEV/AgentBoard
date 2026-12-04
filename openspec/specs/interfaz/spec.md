@@ -45,7 +45,7 @@ La barra superior SHALL ofrecer un buscador que se abre con Ctrl+K (o Cmd+K) o p
 - **THEN** el filtro queda solo con tuio-api
 
 ### Requirement: Detalles del panel lateral
-El panel lateral SHALL mostrar el distintivo «V2», marcar como «nuevo» los apartados añadidos en la V2, incluir Ajustes en el grupo *Configuración* y mostrar al pie cuántos agentes y sesiones se han leído.
+El panel lateral SHALL marcar como «nuevo» los apartados añadidos en la V2, incluir Ajustes en el grupo *Configuración* y mostrar al pie cuántos agentes y sesiones se han leído.
 
 #### Scenario: Pie
 - **WHEN** hay 6 agentes y 214 sesiones cargadas

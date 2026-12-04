@@ -5,7 +5,7 @@
 - [x] 1.1 Añadir en `src-tauri/src/pricing.rs` un test de `list_prices` con sesiones de OpenCode y de otro agente: `big-pickle` y un `gemini-2.5-pro` usado desde OpenCode fuera del filtro salen con `opencode` verdadero; un modelo usado solo por otro agente, falso. Verificar que `cargo test --manifest-path src-tauri/Cargo.toml --lib pricing::` falla porque el campo no existe.
 - [x] 1.2 Añadir `opencode: bool` a `PriceRow` y calcularlo desde `daily_stats` y `sessions` sin aplicar el filtro. Verificar que `cargo test --manifest-path src-tauri/Cargo.toml --lib` pasa.
 - [x] 1.3 Regrabar `src-tauri/tests/golden/consultas_fixtures.txt` con `UPDATE_GOLDEN=1` y verificar que, salvo ruido en el último decimal, las líneas de `list_prices` solo añaden el campo nuevo (además de los precios ya actualizados).
-- [ ] 1.4 Regrabar `src-tauri/tests/golden/consultas_2m.txt` en un equipo con `python3` (o instalando Python aquí) y verificar que `cargo test --manifest-path src-tauri/Cargo.toml --test equivalencia_consultas` pasa entero.
+- [x] 1.4 Regrabar `src-tauri/tests/golden/consultas_2m.txt` en un equipo con `python3` (o instalando Python aquí) y verificar que `cargo test --manifest-path src-tauri/Cargo.toml --test equivalencia_consultas` pasa entero.
 
 ## 2. Frontend: marca y orden de los modelos
 
@@ -22,7 +22,7 @@
 
 ## 4. Verificación final
 
-- [ ] 4.1 Ejecutar `npx vitest run`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo clippy --all-targets` y `cargo fmt --check`, y confirmar que pasan.
+- [x] 4.1 Ejecutar `npx vitest run`, `npm run build`, `cargo test --manifest-path src-tauri/Cargo.toml`, `cargo clippy --all-targets` y `cargo fmt --check`, y confirmar que pasan.
 - [ ] 4.2 Revisar en la app (`npm run tauri dev`) el apartado Precios: orden de los grupos, plegar y desplegar, ver los modelos sin usar y que importar un JSON abre el grupo afectado.
 
 ## Workflow follow-up

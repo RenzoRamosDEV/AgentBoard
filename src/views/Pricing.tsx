@@ -276,7 +276,7 @@ export function Pricing({
     <div className="main">
       <header className="page-head">
         <h1>
-          {t("Precios y presupuestos")} <span className="muted">· {t("se guardan en settings.json; el resto sigue en memoria")}</span>
+          {t("Precios y presupuestos")} <span className="muted">· {t("se guardan en settings.json")}</span>
         </h1>
       </header>
       {missing.length > 0 && (

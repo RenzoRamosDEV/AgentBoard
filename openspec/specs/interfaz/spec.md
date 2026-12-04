@@ -225,3 +225,17 @@ El elemento activo del panel lateral SHALL mostrar a la izquierda una barra vert
 #### Scenario: Elemento activo con el panel plegado
 - **WHEN** el panel lateral está plegado a solo iconos
 - **THEN** el elemento activo conserva la barra de 2 px a la izquierda y su icono sigue centrado
+
+### Requirement: Aviso de datos locales
+El pie del panel lateral y la cabecera de Precios SHALL indicar que los datos son locales y MUST NOT afirmar que viven solo en memoria.
+
+#### Scenario: Pie con caché en disco
+- **WHEN** «Solo memoria» está desactivado
+- **THEN** el pie muestra «Todo en local»
+
+### Requirement: Apartados traducidos
+Cada nombre de grupo y de apartado del panel lateral SHALL tener traducción al inglés, portugués y francés.
+
+#### Scenario: Precios en inglés
+- **WHEN** el idioma es inglés
+- **THEN** el apartado «Precios» se muestra como «Prices»

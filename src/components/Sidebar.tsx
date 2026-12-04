@@ -96,10 +96,10 @@ export const Sidebar = memo(function Sidebar(p: Props) {
         ))}
       </nav>
 
-      <div className="sidebar-foot" title={t("Los datos se leen de los logs y viven en memoria; nada sale del equipo.")}>
+      <div className="sidebar-foot" title={t("Los datos se leen de los logs y no salen del equipo.")}>
         <div className="local-note">
           <LockIcon />
-          <span className="nav-label">{t("Local · en memoria")}</span>
+          <span className="nav-label">{t("Todo en local")}</span>
         </div>
         <div className="foot-stats nav-label num">
           {footer.sessions == null

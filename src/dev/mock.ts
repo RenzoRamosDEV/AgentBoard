@@ -94,7 +94,7 @@ function sessionDetail(id: string) {
 
 function mockSettings() {
   return {
-    theme: "system", language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false,
+    language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false,
     budgets: [{ kind: "agent", key: "codex", label: "Codex CLI", monthly: 5 }, { kind: "project", key: "AgentBoard", label: "AgentBoard", monthly: 40 }],
     priceOverrides: [{ model: "claude-haiku-4-5", input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1, cacheWrite1h: 1.6 }],
     ...JSON.parse(localStorage.getItem("mockSettings") ?? "{}"),
@@ -281,12 +281,15 @@ export function installMocks() {
           ["modelo-local", null, 12], ["kimi-k2", null, 148], ["claude-fable-5-1", [10, 50, 0.25, 12.5, 20], 742], ["claude-opus-5-5", [4, 20, 0.2, 5, 8], 1840],
           ["claude-sonnet-5", [2, 10, 0.2, 2.5, 4], 1210], ["claude-haiku-4-5", [1, 5, 0.1, 1.25, 2], 410], ["gpt-5-codex", [1.25, 10, 0.125, 0, 0], 320],
           ["big-pickle", null, 40], ["gemini-3-pro", [2, 12, 0.2, 0, 0], 0], ["o3", [2, 8, 0.5, 0, 0], 0],
+          ["gpt-6.2-sol", [2, 10, 0.1, 2.5, 0], 96], ["gemini-3.8-flash", [0.75, 4.5, 0.075, 0, 0], 55], ["qwen3-coder", [0.3, 1.2, 0.03, 0, 0], 18],
         ];
+        // Modelos usados alguna vez desde OpenCode; `big-pickle` además trae su coste.
+        const fromOpencode = new Set(["big-pickle", "qwen3-coder", "claude-sonnet-5"]);
         return base.map(([model, prices, calls]) => {
           const o = overrides.get(model);
           const p = o ? [o.input, o.output, o.cacheRead, o.cacheWrite, o.cacheWrite1h] : prices;
           const source = o ? "edited" : prices ? "default" : model === "big-pickle" ? "reported" : "missing";
-          return { model, prices: p, source, calls, costUsd: p ? calls * 0.01 : 0 };
+          return { model, prices: p, source, calls, costUsd: p || source === "reported" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
         }).sort((a, b) => Number(b.source === "missing") - Number(a.source === "missing") || b.calls - a.calls);
       }
       case "list_project_summaries":

@@ -55,7 +55,6 @@ describe("reconstrucción de la caché", () => {
 
 describe("borrador de ajustes", () => {
   const base: Settings = {
-    theme: "system",
     language: "system",
     monthlyBudget: null,
     dailyBudget: null,
@@ -70,7 +69,6 @@ describe("borrador de ajustes", () => {
   it("cambiar «Solo memoria» deja algo por aplicar", () => {
     expect(isDirty(base, base)).toBe(false);
     expect(isDirty({ ...base, memoryOnly: true }, base)).toBe(true);
-    expect(isDirty({ ...base, theme: "dark" }, base)).toBe(true);
     expect(isDirty({ ...base, language: "en" }, base)).toBe(true);
   });
 });

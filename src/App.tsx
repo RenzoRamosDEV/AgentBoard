@@ -4,7 +4,6 @@ import { subscribeApp } from "./lib/live";
 import { queryStore } from "./lib/query";
 import { api, type Settings } from "./lib/api";
 import { filterStore, useFilter, useLists } from "./lib/filterStore";
-import { applyTheme, storedTheme } from "./lib/theme";
 import { LangContext, resolveLang, setLang, t, type LangSetting } from "./lib/i18n";
 import { SECTIONS, type SectionId } from "./lib/sections";
 import { useDashboardData } from "./lib/useData";
@@ -60,7 +59,7 @@ export default function App() {
     setSectionState("projects");
     setSessionId(id);
   }, []);
-  const [settings, setSettings] = useState<Settings>({ theme: storedTheme(), language: storedLang(), monthlyBudget: null, dailyBudget: null, budgets: [], priceOverrides: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false });
+  const [settings, setSettings] = useState<Settings>({ language: storedLang(), monthlyBudget: null, dailyBudget: null, budgets: [], priceOverrides: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false });
   const lang = resolveLang(settings.language);
   setLang(lang);
   const [showSettings, setShowSettings] = useState(() => devParams?.get("settings") === "1");
@@ -81,7 +80,6 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  useEffect(() => applyTheme(settings.theme), [settings.theme]);
   useEffect(() => {
     try {
       localStorage.setItem("language", settings.language);

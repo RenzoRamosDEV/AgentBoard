@@ -4,6 +4,7 @@ import { fmt } from "../lib/format";
 import { filterKey, useQuery } from "../lib/query";
 import { t } from "../lib/i18n";
 import { monthStart, projectMonth } from "../lib/period";
+import { BRANDS, brandOf, compareModels, type Brand } from "../lib/modelBrand";
 import { DataTable, type Column } from "../components/DataTable";
 import { Select } from "../components/Select";
 
@@ -59,6 +60,39 @@ export function parsePriceFile(text: string): Draft {
   return out;
 }
 
+export interface PriceGroup {
+  brand: Brand;
+  rows: PriceRow[];
+  calls: number;
+  costUsd: number;
+  /** Tiene cambios sin guardar: se muestra abierto y no se puede plegar. */
+  dirty: boolean;
+  open: boolean;
+}
+
+/**
+ * Reparte las filas visibles: arriba las que no tienen precio (incluidas las nuevas sin guardar) y
+ * el resto por marca. `toggled` es lo que el usuario ha abierto o plegado; sin pulsar, un grupo
+ * está abierto si tiene llamadas.
+ */
+export function groupPrices(rows: PriceRow[], drafts: string[], toggled: Partial<Record<Brand, boolean>>): { top: PriceRow[]; groups: PriceGroup[] } {
+  const top = rows.filter((r) => r.source === "missing");
+  const priced = rows.filter((r) => r.source !== "missing");
+  const groups = BRANDS.flatMap((brand): PriceGroup[] => {
+    const byName = compareModels(brand);
+    const own = priced.filter((r) => brandOf(r) === brand).sort((a, b) => byName(a.model, b.model));
+    if (!own.length) return [];
+    const calls = own.reduce((a, r) => a + r.calls, 0);
+    const costUsd = own.reduce((a, r) => a + r.costUsd, 0);
+    const dirty = own.some((r) => drafts.includes(r.model));
+    return [{ brand, rows: own, calls, costUsd, dirty, open: dirty || (toggled[brand] ?? calls > 0) }];
+  });
+  return { top, groups };
+}
+
+/** Los nombres de marca no se traducen. */
+const BRAND_NAMES: Record<Exclude<Brand, "other">, string> = { claude: "Claude", gpt: "GPT", opencode: "OpenCode" };
+
 const show = (n: number | undefined) => (n == null ? "" : n === 0 ? "" : String(n));
 
 function Progress({ label, spent, limit, hint }: { label: string; spent: number; limit: number; hint: string }) {
@@ -94,6 +128,8 @@ export function Pricing({
   const rows = pricesQ.data ?? null;
   const [draft, setDraft] = useState<Draft>({});
   const [showAll, setShowAll] = useState(false);
+  // Solo lo que el usuario ha pulsado; el resto lo decide `groupPrices`.
+  const [toggled, setToggled] = useState<Partial<Record<Brand, boolean>>>({});
   const [newModel, setNewModel] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -118,10 +154,11 @@ export function Pricing({
   const missingCalls = missing.reduce((a, r) => a + r.calls, 0);
   const draftModels = Object.keys(draft).filter((m) => !rows.some((r) => r.model === m));
   const visible = [
-    ...draftModels.map((model): PriceRow => ({ model, prices: null, source: "missing", calls: 0, costUsd: 0 })),
+    ...draftModels.map((model): PriceRow => ({ model, prices: null, source: "missing", calls: 0, costUsd: 0, opencode: false })),
     ...rows.filter((r) => showAll || r.calls > 0 || r.source !== "default" || draft[r.model]),
   ];
   const hidden = rows.length + draftModels.length - visible.length;
+  const { top, groups } = groupPrices(visible, Object.keys(draft), toggled);
   const dirty = Object.keys(draft).length > 0;
   const invalid = Object.values(draft).some((v) => v.some((x) => parsePrice(x) == null));
 
@@ -229,6 +266,8 @@ export function Pricing({
     },
   ];
 
+  const table = (list: PriceRow[]) => <DataTable rows={list} rowKey={(r) => r.model} columns={columns} collapse={false} rowClassName={(r) => (r.source === "missing" ? "row-missing" : "")} />;
+
   // --- Presupuestos -----------------------------------------------------------------
   const factor = month && month.total > 0 ? projectMonth(month.total) / month.total : 1;
   const spentOf = (b: ScopedBudget) => (month ? ((b.kind === "project" ? month.projects : month.agents).find((r) => r.key === b.key)?.costUsd ?? 0) : 0);
@@ -288,7 +327,19 @@ export function Pricing({
             </button>
           </div>
           {invalid && <p className="error small">{t("Los precios deben ser números mayores o iguales que 0.")}</p>}
-          <DataTable rows={visible} rowKey={(r) => r.model} columns={columns} collapse={false} rowClassName={(r) => (r.source === "missing" ? "row-missing" : "")} />
+          {(top.length > 0 || !groups.length) && table(top)}
+          {groups.map((g) => (
+            <div key={g.brand} className="price-group">
+              <button type="button" className="price-group-head" aria-expanded={g.open} aria-disabled={g.dirty || undefined} onClick={() => !g.dirty && setToggled({ ...toggled, [g.brand]: !g.open })}>
+                <span aria-hidden="true">{g.open ? "▾" : "▸"}</span>
+                <strong>{g.brand === "other" ? t("Otros") : BRAND_NAMES[g.brand]}</strong>
+                <span className="muted small num">
+                  {t(g.rows.length === 1 ? "1 modelo" : "{n} modelos", { n: g.rows.length })} · {t(g.calls === 1 ? "1 llamada" : "{n} llamadas", { n: fmt.int(g.calls) })} · {fmt.usd(g.costUsd)}
+                </span>
+              </button>
+              {g.open && table(g.rows)}
+            </div>
+          ))}
           <footer className="pricing-foot">
             {hidden > 0 ? (
               <button className="link" onClick={() => setShowAll(true)}>

@@ -56,4 +56,4 @@ export function createRebuild(
 
 /** ¿Hay cambios en el borrador del diálogo de ajustes que aplicar? */
 export const isDirty = (draft: Settings, saved: Settings) =>
-  draft.theme !== saved.theme || draft.language !== saved.language || draft.memoryOnly !== saved.memoryOnly;
+  draft.language !== saved.language || draft.memoryOnly !== saved.memoryOnly;

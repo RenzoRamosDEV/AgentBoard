@@ -694,6 +694,10 @@ impl Provider for Codex {
                 st.is_subagent = payload.parent_thread_id.0.is_some()
                     || payload.thread_source.as_deref() == Some("subagent")
                     || payload.source.0.as_ref().is_some_and(|s| s.sub_agent.0);
+                // Hay sesiones sin ningún `turn_context`: el modelo solo viene aquí.
+                if let Some(m) = payload.model.as_deref() {
+                    st.model = m.to_string();
+                }
             }
             Some("turn_context") => {
                 if let Some(m) = payload.model.as_deref() {
@@ -1115,6 +1119,25 @@ mod tests {
         )));
         assert!(!p.matches(Path::new("/h/.codex/sessions/2026/09/25/otro.jsonl")));
         assert!(!p.matches(Path::new("/h/.codex/history.jsonl")));
+    }
+
+    #[test]
+    fn el_modelo_de_session_meta_vale_sin_turn_context() {
+        let p = Codex::with_roots(vec![PathBuf::from("/h/.codex/sessions")]);
+        let f = PathBuf::from("/h/.codex/sessions/2026/11/30/rollout-x.jsonl");
+        let lines = [
+            r#"{"timestamp":"2026-11-30T20:33:30.000Z","type":"session_meta","payload":{"id":"t1","cwd":"/w","model_provider":"openai","model":"gpt-6-luna"}}"#,
+            r#"{"timestamp":"2026-11-30T20:33:40.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"output_tokens":10}}}}"#,
+        ];
+        let models: Vec<String> = lines
+            .iter()
+            .flat_map(|l| p.parse_line(&f, l).unwrap())
+            .filter_map(|r| match r {
+                Record::Call(c) => Some(c.model),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(models, vec!["gpt-6-luna"]);
     }
 
     #[test]

@@ -17,7 +17,7 @@ Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-cach%C3%A9%20local-003B57?logo=sqlite&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-20%20herramientas-000000)
+![MCP](https://img.shields.io/badge/MCP-22%20herramientas-000000)
 ![CI](https://github.com/RenzoRamosDEV/AgentBoard/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
@@ -63,38 +63,80 @@ ocurre en la máquina:
 
 <div align="center">
 
-<img src="docs/screenshots/panel.png" alt="Resumen de AgentBoard con las tarjetas de coste, sesiones, cache hit, ahorro por caché, burn rate y gasto del mes, y debajo los paneles Daily Activity y By Agent" width="100%">
+<img src="docs/screenshots/panel.png" alt="Resumen de AgentBoard: KPIs, gasto diario por agente, Hoy en directo y top de proyectos, modelos y actividades" width="100%">
 
 </div>
 
-| El desglose por herramienta | |
-|:---:|:---|
-| <img src="docs/screenshots/tools.png" alt="Tabla de herramientas con llamadas, errores, porcentaje de error y barra de uso por herramienta" width="100%"> | Llamadas y porcentaje de error por herramienta, con su barra de uso. Cada apartado tiene su tabla y su gráfico, y una vista ampliada al pulsarlo. |
+| | |
+|:---:|:---:|
+| **Daily Activity** | **By Agent** |
+| <img src="docs/screenshots/daily.png" alt="Gasto por día: cifras del periodo, tabla por día y gráfico de coste" width="100%"> | <img src="docs/screenshots/by-agent.png" alt="Coste, llamadas, sesiones y cache hit por agente, con reparto, ranking y evolución" width="100%"> |
+| **By Project** | **By Model** |
+| <img src="docs/screenshots/by-project.png" alt="Coste por proyecto con sesiones, llamadas y overhead de contexto" width="100%"> | <img src="docs/screenshots/by-model.png" alt="Coste, llamadas, cache hit y 1-shot por modelo" width="100%"> |
+| **Proyectos** | **Tools** |
+| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/tools.png" alt="Tabla de herramientas con llamadas, errores y porcentaje de error, ranking y reparto" width="100%"> |
+
+<div align="center">
+
+**Precios y presupuestos**
+
+<img src="docs/screenshots/precios.png" alt="Precios por modelo editables y agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%">
+
+</div>
 
 ---
 
 ## Qué muestra
 
-Un panel lateral con los apartados agrupados (Coste, Trabajo, Herramientas y Configuración), una
-barra superior con los filtros (periodo, agentes, proyectos y comparar con el periodo anterior) y
-cada apartado con su tabla y su gráfico.
+Un panel lateral con los apartados agrupados, una barra superior con los filtros y cada apartado
+con su tabla y su gráfico.
 
-| | |
-|---|---|
-| 📊 | **Resumen** — KPIs con su variación frente al periodo anterior, gasto diario por agente, «Hoy en directo» y top de proyectos, modelos y actividades |
-| 🧾 | **Proyectos** — cada proyecto con sus agentes, ramas, sesiones, tiempo activo y coste; su detalle baja a cada sesión, con el coste acumulado, los turnos y la latencia de cada herramienta |
-| 🏷️ | **Precios y presupuestos** — precios por modelo editables (y aviso de los que faltan); presupuestos mensual, diario y por proyecto o agente |
-| 📅 | **Daily Activity** — cuánto se gasta cada día |
-| 🤖 | **By Agent** — qué agente se usa más y cuánto cuesta cada uno |
-| 📁 | **By Project** — coste por proyecto y por rama, con el *overhead* de contexto |
-| 🧭 | **By Activity** — coding, testing, debugging, exploración, conversación… |
-| 🧠 | **By Model** — coste, cache hit y llamadas por modelo |
-| 🔧 | **Tools / Shell Commands** — uso y errores por herramienta y por comando |
-| ✨ | **Skills & Agents / MCP Servers / Agent Types** — skills, subagentes y servidores MCP |
+| Grupo | Apartado | Qué muestra |
+| --- | --- | --- |
+| **Coste** | 📊 Resumen | KPIs, gasto diario por agente (por hora con «Hoy»), «Hoy en directo» y top de proyectos, modelos y actividades |
+| | 📅 Daily Activity | Cuánto se gasta cada día |
+| | 🤖 By Agent | Qué agente se usa más y cuánto cuesta cada uno |
+| | 📁 By Project | Coste por proyecto (y por rama al elegir uno), con el *overhead* de contexto |
+| | 🧠 By Model | Coste, cache hit y llamadas por modelo |
+| **Trabajo** | 🧾 Proyectos | Cada proyecto con sus agentes, ramas, sesiones, tiempo activo, compactaciones y coste |
+| | 🧭 By Activity | Coding, testing, debugging, exploración, conversación… y el porcentaje *1-shot* |
+| **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
+| | ✨ Skills & Agents · MCP Servers · Agent Types | Skills, subagentes y servidores MCP |
+| **Configuración** | 🏷️ Precios y presupuestos | Precios por modelo y presupuestos |
+| | ⚙️ Ajustes | Idioma, datos (caché) y exportar |
 
-Además: **en vivo** (relee los logs al vuelo con un vigilante de archivos), **bandeja del sistema**
-con el gasto del mes, **avisos de presupuesto** (80 % y 100 %, para cada presupuesto), **exportar** a CSV/JSON, **temas**
-claro/oscuro/sistema e **idiomas** (es, en, pt, fr).
+### Filtrar y moverse
+
+- **Periodo** — hoy, 7, 30, 60 o 90 días, o todo el historial.
+- **Agentes y proyectos** — se detectan solos y se filtran desde la barra superior.
+- **Comparar con el periodo anterior** — variación en los KPIs y en el top de proyectos, y
+  línea discontinua en el gráfico diario.
+- **Buscador rápido** (`Ctrl K` / `Cmd K`) — salta a un apartado, un proyecto o una sesión reciente.
+- **En vivo** — un vigilante de archivos relee los logs en cuanto cambian; «Hoy en directo» muestra
+  el gasto del día, el ritmo de la última hora y la sesión activa (o la última usada).
+
+### Proyectos y sesiones
+
+El detalle de un proyecto reúne su coste acumulado por día, actividades, modelos, ramas, sesiones y latencia
+por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a llamada con las
+**compactaciones de contexto** marcadas, cada turno con su actividad y coste, y la latencia
+**p50 / p95** de cada herramienta.
+
+### Precios y presupuestos
+
+- Modelos agrupados en secciones plegables (**Claude**, **GPT**, **OpenCode** y **Otros**),
+  ordenados por familia y versión; los que **no tienen precio** quedan arriba.
+- Precios editables (USD por millón de tokens, con lectura y escritura de caché), modelos añadidos
+  a mano o **importados desde JSON**; cualquier cambio recalcula los costes al momento.
+- **Presupuestos** mensual, diario y por proyecto o agente, con avisos al 80 % y al 100 %.
+
+### Además
+
+- **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón, el de hoy en el
+  menú y un **panel de hoy** emergente. Al cerrar la ventana, la app sigue ahí.
+- **Exportar** las llamadas del periodo y filtros actuales a CSV o JSON.
+- **Un único tema oscuro** (Grafito) e interfaz en español, inglés, portugués o francés (o el
+  idioma del sistema).
 
 ---
 
@@ -150,11 +192,11 @@ Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRI
 | Agente | Origen |
 | --- | --- |
 | Claude Code | `~/.claude/projects/**/*.jsonl` (o `$CLAUDE_CONFIG_DIR`) |
-| Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl` (o `$CODEX_HOME`) |
+| Codex CLI | `~/.codex/sessions/**/rollout-*.jsonl` y `~/.codex/archived_sessions/` (o `$CODEX_HOME`) |
 | GitHub Copilot CLI | `~/.copilot/session-state/*/events.jsonl` (o `$COPILOT_HOME`) |
 | Cursor CLI | `~/.cursor/projects/*/agent-transcripts/*/*.jsonl` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.jsonl` (o `$GEMINI_CLI_HOME`) |
-| OpenCode | base SQLite de OpenCode (lectura incremental) |
+| OpenCode | `opencode.db` en la carpeta de datos de OpenCode: `~/.local/share/opencode/` (Linux), `~/Library/Application Support/opencode/` (macOS), `%APPDATA%\opencode\` (Windows) |
 
 Un agente aparece en la lista si está instalado, aunque aún no tenga sesiones; sus datos salen
 en cuanto existan. El texto de los prompts y las respuestas no se guarda en ningún sitio.
@@ -170,8 +212,8 @@ en cuanto existan. El texto de los prompts y las respuestas no se guarda en ning
 Junto a ella pueden aparecer `cache.sqlite-wal` y `cache.sqlite-shm`. En Unix la carpeta es `0700`
 y los archivos `0600`. Para borrarla: **Ajustes → Datos → Reconstruir caché**, activar **«Solo
 memoria»** (la borra y deja de guardarla) o, con la app cerrada, borrar esos tres archivos. Si la
-caché está dañada o es de otra versión, la app la borra y la reconstruye sola. Una versión anterior
-de AgentBoard (sin caché) la ignora; ese archivo puede borrarse a mano.
+caché está dañada o es de otra versión, la app la borra y la reconstruye sola. Si se vuelve a una
+versión de AgentBoard sin caché, esta la ignora y el archivo puede borrarse a mano.
 
 ---
 
@@ -187,7 +229,8 @@ más caro?» durante una conversación.
 | Sistema | Ruta del servidor MCP |
 | --- | --- |
 | Linux (`.deb` / `.rpm`) | `/usr/bin/agentboard-mcp` |
-| Windows | `C:\Program Files\AgentBoard\agentboard-mcp.exe` |
+| Windows (`.msi`) | `C:\Program Files\AgentBoard\agentboard-mcp.exe` |
+| Windows (`-setup.exe`) | `%LOCALAPPDATA%\AgentBoard\agentboard-mcp.exe` |
 | macOS | `/Applications/AgentBoard.app/Contents/MacOS/agentboard-mcp` |
 
 También se publica suelto en cada release (`AgentBoard-MCP_<versión>_<sistema>`), útil con el
@@ -197,10 +240,21 @@ AppImage o si solo se quiere el MCP. Registro en Claude Code:
 claude mcp add agentboard -- /usr/bin/agentboard-mcp
 ```
 
-20 herramientas (`get_summary`, `get_projects`, `get_sessions`, `get_insights`, `get_daily`…), todas con
-filtro opcional de `period`, `agents` y `projects`. Es un servidor MCP estándar: sirve para
-Claude Code, Codex, Gemini, Cursor, OpenCode… Guía completa en la
-[wiki del MCP](docs/wiki/Servidor-MCP.md).
+Ofrece **22 herramientas**:
+
+| Para | Herramientas |
+| --- | --- |
+| Resumen y series | `get_summary`, `get_daily`, `get_hourly`, `get_data_info` |
+| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity` |
+| Uso | `get_tools`, `get_shell_commands`, `get_skills`, `get_mcp_servers`, `get_agent_types` |
+| Proyectos y sesiones | `list_projects`, `get_projects`, `get_project_detail`, `get_sessions`, `get_session_detail` |
+| Agentes, precios y avisos | `list_agents`, `get_prices`, `get_insights` |
+
+`get_insights` devuelve avisos automáticos del periodo (compactaciones, un modelo caro en tareas
+sencillas, herramientas que fallan, picos de gasto, caída del cache hit…). Casi todas admiten un
+filtro opcional de `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`), `agents`, `projects` y
+`no_project`. Es un servidor MCP estándar: sirve para Claude Code, Codex, Gemini, Cursor,
+OpenCode… Guía completa en la [wiki del MCP](docs/wiki/Servidor-MCP.md).
 
 ---
 
@@ -213,7 +267,7 @@ Descarga el instalador de tu sistema desde
 | --- | --- |
 | `AgentBoard-App_<versión>_linux_…` (`.AppImage`, `.deb`, `.rpm`) | La app para Linux (incluye el MCP) |
 | `AgentBoard-App_<versión>_windows_…` (`.msi`, `-setup.exe`) | La app para Windows (incluye el MCP) |
-| `AgentBoard-App_<versión>_darwin_…` (`.dmg`) | La app para macOS universal (incluye el MCP) |
+| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS universal (incluye el MCP) |
 | `AgentBoard-MCP_<versión>_<sistema>` | Solo el servidor MCP, para registrarlo en un agente |
 
 > [!NOTE]
@@ -224,22 +278,25 @@ Descarga el instalador de tu sistema desde
 
 ## Desarrollo
 
-Requisitos: Node.js 20+, Rust estable y, en Linux, WebKitGTK 4.1.
+Requisitos: Node.js 22.12+, Rust estable, Python 3 (genera los datos sintéticos de varios tests) y,
+en Linux, WebKitGTK 4.1.
 
 ```bash
 npm ci
 npm run tauri dev     # app con recarga en caliente
+npm run dev           # solo la interfaz en el navegador, con datos de ejemplo (sin Rust)
 npm test              # tests del frontend (vitest)
 ```
 
 Backend y servidor MCP:
 
 ```bash
-cargo test  --manifest-path src-tauri/Cargo.toml
+cargo test  --manifest-path src-tauri/Cargo.toml --workspace
 cargo build --manifest-path src-tauri/Cargo.toml -p agentboard-mcp
 ```
 
-Cada Pull Request compila y prueba en **Linux, Windows y macOS**. Ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Cada Pull Request compila y prueba en **Linux, Windows y macOS**, y compara los benchmarks con una
+línea base. Ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Resultados de rendimiento (presupuestos, antes y después, pendientes): [`docs/perf/RESULTS.md`](docs/perf/RESULTS.md).
 
 ---

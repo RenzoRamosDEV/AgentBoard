@@ -56,7 +56,7 @@ export function CommandPalette({
 
   const items = useMemo<PaletteItem[]>(() => {
     const sectionItems = SECTIONS.map((s) => ({ id: `s:${s.id}`, group: t("Apartados"), label: t(s.title), hint: t(s.question), icon: s.id, run: () => goSection(s.id) }));
-    const settings = { id: "s:settings", group: t("Apartados"), label: t("Ajustes"), hint: t("Tema, idioma y exportar"), run: openSettings };
+    const settings = { id: "s:settings", group: t("Apartados"), label: t("Ajustes"), hint: t("Idioma, datos y exportar"), run: openSettings };
     const projectItems = projects.map((p) => ({ id: `p:${p.id}`, group: t("Proyectos"), label: p.name, hint: `${fmt.usd(p.costUsd)} · ${p.cwd}`, run: () => onlyProject(p.id) }));
     const sessionItems = sessions.map((s) => ({
       id: `x:${s.id}`,

@@ -8,8 +8,6 @@ import { GearIcon, LockIcon, PanelIcon, SectionIcon } from "./Icons";
 import { t } from "../lib/i18n";
 import logo1x from "../assets/brand-132.png";
 import logo2x from "../assets/brand-264.png";
-import light1x from "../assets/brand-light-132.png";
-import light2x from "../assets/brand-light-264.png";
 
 interface Props {
   section: SectionId;
@@ -56,10 +54,8 @@ export const Sidebar = memo(function Sidebar(p: Props) {
   return (
     <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
       <div className="brand">
-        <img className="brand-logo logo-dark" src={logo1x} srcSet={`${logo1x} 1x, ${logo2x} 2x`} alt="" width={34} height={34} />
-        <img className="brand-logo logo-light" src={light1x} srcSet={`${light1x} 1x, ${light2x} 2x`} alt="" width={34} height={34} />
+        <img className="brand-logo" src={logo1x} srcSet={`${logo1x} 1x, ${logo2x} 2x`} alt="" width={34} height={34} />
         <span className="brand-name">AgentBoard</span>
-        <span className="brand-version">V2</span>
         <button
           type="button"
           className="sidebar-toggle"

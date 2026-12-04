@@ -241,8 +241,6 @@ export interface SessionDetail {
   tools: ToolStat[];
 }
 
-export type Theme = "system" | "light" | "dark";
-
 export type Language = "system" | "es" | "en" | "pt" | "fr";
 
 export interface ScopedBudget {
@@ -263,7 +261,6 @@ export interface PriceOverride {
 }
 
 export interface Settings {
-  theme: Theme;
   language: Language;
   monthlyBudget: number | null;
   dailyBudget: number | null;
@@ -285,6 +282,8 @@ export interface PriceRow {
   source: PriceSource;
   calls: number;
   costUsd: number;
+  /** Usado alguna vez desde OpenCode, dentro o fuera del filtro. */
+  opencode: boolean;
 }
 
 /** Zona horaria IANA del navegador: el backend agrupa cada fecha con sus reglas históricas. */

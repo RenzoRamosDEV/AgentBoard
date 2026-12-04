@@ -9,11 +9,8 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
-    /// `system`, `light` o `dark`.
-    #[serde(default = "default_theme")]
-    pub theme: String,
     /// `system`, `es`, `en`, `pt` o `fr`.
-    #[serde(default = "default_theme")]
+    #[serde(default = "default_system")]
     pub language: String,
     /// Presupuesto mensual en USD; `None` = sin presupuesto.
     pub monthly_budget: Option<f64>,
@@ -67,15 +64,14 @@ pub struct PriceOverride {
     pub cache_write_1h: f64,
 }
 
-fn default_theme() -> String {
+fn default_system() -> String {
     "system".into()
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme: default_theme(),
-            language: default_theme(),
+            language: default_system(),
             monthly_budget: None,
             daily_budget: None,
             budgets: Vec::new(),
@@ -90,9 +86,6 @@ impl Default for Settings {
 
 impl Settings {
     pub fn validate(&self) -> Result<()> {
-        if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
-            bail!("tema desconocido: {}", self.theme);
-        }
         if !matches!(self.language.as_str(), "system" | "es" | "en" | "pt" | "fr") {
             bail!("idioma desconocido: {}", self.language);
         }
@@ -183,7 +176,6 @@ mod tests {
         save_to(
             &path,
             &Settings {
-                theme: "light".into(),
                 language: "fr".into(),
                 monthly_budget: Some(50.0),
                 ..Default::default()
@@ -192,21 +184,9 @@ mod tests {
         .unwrap();
         let loaded = load_from(&path);
         assert_eq!(
-            (
-                loaded.theme.as_str(),
-                loaded.language.as_str(),
-                loaded.monthly_budget
-            ),
-            ("light", "fr", Some(50.0))
+            (loaded.language.as_str(), loaded.monthly_budget),
+            ("fr", Some(50.0))
         );
-        assert!(save_to(
-            &path,
-            &Settings {
-                theme: "neon".into(),
-                ..Default::default()
-            }
-        )
-        .is_err());
         assert!(save_to(
             &path,
             &Settings {

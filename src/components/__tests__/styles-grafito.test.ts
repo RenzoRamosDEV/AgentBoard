@@ -41,7 +41,6 @@ function declarations(source: string, selector: string): Record<string, string> 
 }
 
 const DARK = ":root";
-const LIGHT = ':root[data-theme="light"]';
 
 describe("helper declarations", () => {
   const sample = `
@@ -70,14 +69,14 @@ describe("colores de series intactos", () => {
   const seriesTokens = (selector: string) =>
     Object.fromEntries(Object.entries(declarations(css, selector)).filter(([prop]) => SERIES_TOKEN.test(prop)).sort(([a], [b]) => a.localeCompare(b)));
 
-  it("los --palette-*, --series-*, --act-* y --agent-* coinciden con el golden en ambos modos", () => {
+  it("los --palette-*, --series-*, --act-* y --agent-* coinciden con el golden", () => {
     const goldenUrl = new URL("./__golden__/series-tokens.json", import.meta.url);
-    const out = JSON.stringify({ dark: seriesTokens(DARK), light: seriesTokens(LIGHT) }, null, 2) + "\n";
+    const out = JSON.stringify({ dark: seriesTokens(DARK) }, null, 2) + "\n";
     if (process.env.UPDATE_GOLDEN === "1") writeFileSync(goldenUrl, out);
     expect(out).toBe(readFileSync(goldenUrl, "utf8"));
   });
 
-  it.each([DARK, LIGHT])("%s declara 30 tokens de series (8 palette, 6 series, 11 act, 5 agent)", (selector) => {
+  it.each([DARK])("%s declara 30 tokens de series (8 palette, 6 series, 11 act, 5 agent)", (selector) => {
     const counts = Object.keys(seriesTokens(selector)).reduce<Record<string, number>>((acc, prop) => {
       const family = prop.split("-")[2];
       acc[family] = (acc[family] ?? 0) + 1;
@@ -112,18 +111,6 @@ describe("paleta Grafito", () => {
       "--text-secondary": "#b4b4b8",
       "--track": "#232326",
     },
-    [LIGHT]: {
-      "--bg": "#f4f4f5",
-      "--sidebar": "#f4f4f5",
-      "--surface-1": "#ffffff",
-      "--surface-2": "#f0f0f2",
-      "--surface-3": "#ececef",
-      "--border": "#e4e4e7",
-      "--row-border": "#f0f0f2",
-      "--text-primary": "#111113",
-      "--text-secondary": "#4a4a50",
-      "--track": "#ececef",
-    },
   };
 
   it.each(Object.entries(palette))("%s usa los tokens neutros de Grafito", (selector, expected) => {
@@ -132,15 +119,12 @@ describe("paleta Grafito", () => {
     expect(actual).toEqual(expected);
   });
 
-  it.each([DARK, LIGHT])("%s: --text-muted contrasta al menos 4.5:1 con --bg", (selector) => {
+  it.each([DARK])("%s: --text-muted contrasta al menos 4.5:1 con --bg", (selector) => {
     const decls = declarations(css, selector);
     expect(contrast(decls["--text-muted"], decls["--bg"])).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each([
-    [DARK, "#848489"],
-    [LIGHT, "#6b6b73"],
-  ])("%s: --text-muted es el tono AA más cercano al de la maqueta (%s)", (selector, expected) => {
+  it.each([[DARK, "#848489"]])("%s: --text-muted es el tono AA más cercano al de la maqueta (%s)", (selector, expected) => {
     expect(declarations(css, selector)["--text-muted"]).toBe(expected);
   });
 
@@ -152,10 +136,7 @@ describe("paleta Grafito", () => {
 });
 
 describe("tarjetas rectas con borde degradado", () => {
-  it.each([
-    [DARK, "#f2a33a"],
-    [LIGHT, "#20b0f0"],
-  ])("%s: --card-edge vale %s", (selector, expected) => {
+  it.each([[DARK, "#f2a33a"]])("%s: --card-edge vale %s", (selector, expected) => {
     expect(declarations(css, selector)["--card-edge"]).toBe(expected);
   });
 
@@ -201,7 +182,7 @@ describe("tarjetas en ventanas estrechas", () => {
 });
 
 describe("contenedores tipo tarjeta sin borde degradado", () => {
-  it.each([".notice", ".today-session", ".theme-card"])("%s tiene esquinas rectas", (selector) => {
+  it.each([".notice", ".today-session"])("%s tiene esquinas rectas", (selector) => {
     expect(declarations(css, selector)["border-radius"]).toBe("0");
   });
 });
@@ -291,7 +272,6 @@ describe("controles rectos", () => {
 describe("elementos de interfaz rectos", () => {
   it.each([
     "kbd",
-    ".brand-version",
     ".nav-new",
     ".badge",
     ".tag",
@@ -304,10 +284,10 @@ describe("elementos de interfaz rectos", () => {
     ".select-option",
     ".palette-item",
     ".price-input",
+    ".price-group-head",
     ".range input",
     ".checklist li",
     ".today-session-row",
-    ".theme-preview",
     ":focus-visible",
     ".switch",
     ".switch::after",

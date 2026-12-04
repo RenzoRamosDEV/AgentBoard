@@ -1,16 +1,18 @@
 //! Tabla de precios embebida (USD por millón de tokens) y normalización de nombres de modelo.
 //!
-//! Los precios de Claude salen de la tabla oficial de modelos (revisada el 2026-10-09);
+//! Los precios de Claude salen de la tabla oficial de modelos (revisada el 2026-12-04);
 //! escritura de caché = 1,25× entrada (5 min) y 2× entrada (1 h), salvo que la propia tabla
 //! marque otro multiplicador de lectura de caché (p. ej. Opus 5.5 y Sonnet 5.5 van a 0,05×,
-//! Fable 5.1 y Mythos 5.1 a 0,025×, el resto al 0,1× estándar). Los de OpenAI salen de su
+//! Fable y Mythos 5.1 y 5.2 a 0,025×, el resto al 0,1× estándar). Los de OpenAI salen de su
 //! página de precios oficial (misma revisión); los Codex ya no comparten precio con su
-//! modelo base (gpt-5.3-codex cuesta más que gpt-5.3); desde GPT-5.6 la escritura en caché
-//! se cobra (1,25× la entrada, sin distinción de 5 min/1 h), antes era gratis. Claude
-//! Haiku 5.5 sube sus precios ×5 pasados los 100K tokens de prompt, y GPT-5.5 / GPT-5.6
-//! Terra tienen un recargo pasados los 272K tokens de entrada; esta tabla no modela
-//! precios por tramos de contexto. Los de Gemini son aproximados. Una fase posterior
-//! los actualizará desde LiteLLM sin reimportar.
+//! modelo base (gpt-5.3-codex cuesta más que gpt-5.3) y las variantes `-codex` antiguas ya no
+//! salen en ella, así que conservan su último precio conocido. Desde GPT-5.6 la escritura en
+//! caché se cobra (1,25× la entrada a 30 min, 2,5× a 12 h); Codex no separa ambas en sus logs,
+//! así que se usa la de 30 min en la columna de 5 min. Claude Haiku 5.5 sube sus precios ×5
+//! pasados los 100K tokens de prompt, y los GPT desde el 5.4 (salvo mini y nano) tienen un
+//! recargo pasados los 272K tokens de entrada; esta tabla no modela precios por tramos de
+//! contexto. Los de Gemini
+//! son aproximados. Una fase posterior los actualizará desde LiteLLM sin reimportar.
 
 use crate::providers::CallRec;
 use crate::queries::Filter;
@@ -22,8 +24,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// (modelo, entrada, salida, lectura de caché, escritura 5 min, escritura 1 h)
 pub const DEFAULT_PRICES: &[(&str, f64, f64, f64, f64, f64)] = &[
+    ("claude-fable-5-2", 8.0, 40.0, 0.20, 10.0, 16.0),
     ("claude-fable-5-1", 10.0, 50.0, 0.25, 12.5, 20.0),
     ("claude-fable-5", 10.0, 50.0, 1.0, 12.5, 20.0),
+    ("claude-mythos-5-2", 8.0, 40.0, 0.20, 10.0, 16.0),
     ("claude-mythos-5-1", 10.0, 50.0, 0.25, 12.5, 20.0),
     ("claude-mythos-5", 10.0, 50.0, 1.0, 12.5, 20.0),
     ("claude-opus-5-5", 4.0, 20.0, 0.20, 5.0, 8.0),
@@ -42,13 +46,16 @@ pub const DEFAULT_PRICES: &[(&str, f64, f64, f64, f64, f64)] = &[
     ("claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125, 0.20),
     ("claude-haiku-4-5", 1.0, 5.0, 0.1, 1.25, 2.0),
     ("claude-3-5-haiku", 0.8, 4.0, 0.08, 1.0, 1.6),
-    // Familia GPT-6 y GPT-5.6 (precio estándar, contexto corto; tabla oficial de octubre de 2026).
+    // Familia GPT-6 y GPT-5.6 (precio estándar, contexto corto; tabla oficial de diciembre de 2026).
     // Desde GPT-5.6 la escritura en caché sí se cobra (1,25× la entrada); antes era gratis.
+    ("gpt-6.2-astra", 8.0, 40.0, 0.40, 10.0, 0.0),
+    ("gpt-6.2-sol", 2.0, 10.0, 0.10, 2.5, 0.0),
     ("gpt-6-astra", 10.0, 50.0, 1.0, 12.5, 0.0),
     ("gpt-6.1-sol", 2.0, 10.0, 0.10, 2.5, 0.0),
+    ("gpt-6.1-terra", 1.0, 5.0, 0.05, 1.25, 0.0),
     ("gpt-6-sol", 2.0, 10.0, 0.2, 2.5, 0.0),
     ("gpt-6-luna", 0.10, 0.50, 0.01, 0.125, 0.0),
-    ("gpt-5.6-sol", 4.0, 20.0, 0.40, 5.0, 0.0),
+    ("gpt-5.6-sol", 5.0, 30.0, 0.50, 6.25, 0.0),
     ("gpt-5.6-terra", 2.0, 12.0, 0.20, 2.5, 0.0),
     ("gpt-5.6-luna", 0.20, 1.20, 0.02, 0.25, 0.0),
     ("gpt-5", 1.25, 10.0, 0.125, 0.0, 0.0),
@@ -61,8 +68,16 @@ pub const DEFAULT_PRICES: &[(&str, f64, f64, f64, f64, f64)] = &[
     ("gpt-5.3-codex", 1.75, 14.0, 0.175, 0.0, 0.0),
     ("gpt-5.5-pro", 30.0, 180.0, 0.0, 0.0, 0.0),
     ("gpt-5.5", 5.0, 30.0, 0.5, 0.0, 0.0),
+    ("gpt-5.4-pro", 30.0, 180.0, 0.0, 0.0, 0.0),
+    ("gpt-5.4", 2.5, 15.0, 0.25, 0.0, 0.0),
+    ("gpt-5.4-mini", 0.75, 4.5, 0.075, 0.0, 0.0),
+    ("gpt-5.4-nano", 0.20, 1.25, 0.02, 0.0, 0.0),
+    ("gpt-5.2-pro", 21.0, 168.0, 0.0, 0.0, 0.0),
+    ("gpt-5.2", 1.75, 14.0, 0.175, 0.0, 0.0),
+    ("gpt-5-pro", 15.0, 120.0, 0.0, 0.0, 0.0),
     ("gpt-5-mini", 0.25, 2.0, 0.025, 0.0, 0.0),
     ("gpt-5-nano", 0.05, 0.4, 0.005, 0.0, 0.0),
+    ("o3-pro", 20.0, 80.0, 0.0, 0.0, 0.0),
     ("o3", 2.0, 8.0, 0.5, 0.0, 0.0),
     ("o3-mini", 1.1, 4.4, 0.55, 0.0, 0.0),
     ("o4-mini", 1.1, 4.4, 0.275, 0.0, 0.0),
@@ -269,6 +284,8 @@ pub struct PriceRow {
     /// Llamadas y coste en el filtro (0 si el modelo no se usó).
     pub calls: i64,
     pub cost_usd: f64,
+    /// El modelo se ha usado alguna vez desde OpenCode, dentro o fuera del filtro.
+    pub opencode: bool,
 }
 
 /// Modelos usados en el filtro (sin precio primero, luego por llamadas) y después el resto con precio.
@@ -306,6 +323,15 @@ pub fn list_prices(
         }
     };
 
+    // Sobre el agregado diario: su coste no crece con cada llamada.
+    let opencode: HashSet<String> = conn
+        .prepare(
+            "SELECT DISTINCT d.model FROM daily_stats d JOIN sessions s ON s.id = d.session_id
+             WHERE s.agent_id = 'opencode'",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+
     let (w, args) = f.sql("c.ts");
     let mut stmt = conn.prepare(&format!(
         "SELECT c.model, COUNT(*), SUM(c.cost_usd), MAX(c.cost_reported IS NOT NULL)
@@ -320,6 +346,7 @@ pub fn list_prices(
                 source: source(&model, reported).to_string(),
                 calls: r.get(1)?,
                 cost_usd: r.get(2)?,
+                opencode: opencode.contains(&model),
                 model,
             })
         })?
@@ -340,6 +367,7 @@ pub fn list_prices(
             source: source(m, false).to_string(),
             calls: 0,
             cost_usd: 0.0,
+            opencode: opencode.contains(m),
         })
         .collect();
     rest.sort_by(|a, b| a.model.cmp(&b.model));
@@ -567,6 +595,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn listado_de_precios_marca_lo_usado_desde_opencode() {
+        let conn = db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('opencode','OpenCode','/',0), ('a','A','/',0);
+             INSERT INTO sessions (id, agent_id, started_at, ended_at)
+               VALUES ('oc','opencode',0,0), ('otra','a',0,0);
+             INSERT INTO calls (message_id, session_id, ts, model, input_tokens, cost_reported)
+               VALUES ('p', 'oc', 5000, 'big-pickle', 10, 0.01),
+                      ('g', 'oc', 1000, 'gemini-2.5-pro', 10, NULL),
+                      ('c', 'otra', 5000, 'claude-sonnet-4-5', 10, NULL);",
+        )
+        .unwrap();
+        crate::derived::refresh(&conn).unwrap();
+        // El filtro deja fuera la llamada a Gemini: el indicador no depende del periodo.
+        let filter = Filter {
+            from: Some(4000),
+            ..Default::default()
+        };
+        let rows = list_prices(&conn, &filter, &[]).unwrap();
+        let by = |m: &str| rows.iter().find(|r| r.model == m).unwrap();
+        assert!(by("big-pickle").opencode);
+        assert_eq!(by("gemini-2.5-pro").calls, 0);
+        assert!(by("gemini-2.5-pro").opencode, "usado fuera del filtro");
+        assert!(!by("claude-sonnet-4-5").opencode, "solo desde otro agente");
+        assert!(!by("gpt-5").opencode, "sin usar");
+    }
+
+    #[test]
     fn precios_de_gpt_6() {
         let conn = db::open_in_memory().unwrap();
         // 1M de entrada + 100K de salida en Astra: 10 + 5 = 15 USD.
@@ -641,6 +697,41 @@ pub(crate) mod tests {
         // 1M de entrada + 100K de salida: 1.75 + 1.40 = 3.15 USD (más caro que gpt-5, que daría 2.25).
         insert_call(&conn, "c", "gpt-5.3-codex", 1_000_000, 100_000);
         assert!((cost(&conn, "c") - 3.15).abs() < 1e-9);
+    }
+
+    #[test]
+    fn precios_de_fable_y_mythos_5_2() {
+        let conn = db::open_in_memory().unwrap();
+        // 1M de entrada + 100K de salida: 8 + 4 = 12 USD.
+        insert_call(&conn, "f", "claude-fable-5-2", 1_000_000, 100_000);
+        insert_call(&conn, "m", "claude-mythos-5-2", 1_000_000, 100_000);
+        assert!((cost(&conn, "f") - 12.0).abs() < 1e-9);
+        assert!((cost(&conn, "m") - 12.0).abs() < 1e-9);
+        // Lee caché al 0,025× (0,20 USD/M), como la familia 5.1.
+        conn.execute(
+            "INSERT INTO calls (message_id, session_id, ts, model, cache_read)
+             VALUES ('c', 's', 1000, 'claude-fable-5-2', 1000000)",
+            [],
+        )
+        .unwrap();
+        assert!((cost(&conn, "c") - 0.20).abs() < 1e-9);
+    }
+
+    #[test]
+    fn precios_de_openai_de_diciembre_de_2026() {
+        let conn = db::open_in_memory().unwrap();
+        // 1M de entrada + 100K de salida en cada modelo.
+        for (id, model, usd) in [
+            ("a", "gpt-6.2-astra", 12.0),
+            ("s", "gpt-6.2-sol", 3.0),
+            ("t", "gpt-6.1-terra", 1.5),
+            ("v", "gpt-5.6-sol", 8.0),
+            ("4", "gpt-5.4", 4.0),
+            ("2", "gpt-5.2", 3.15),
+        ] {
+            insert_call(&conn, id, model, 1_000_000, 100_000);
+            assert!((cost(&conn, id) - usd).abs() < 1e-9, "{model}");
+        }
     }
 
     /// Coste según la vista `call_costs` de la migración 0004: la referencia del precalculado.

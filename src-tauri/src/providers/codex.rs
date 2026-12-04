@@ -943,6 +943,20 @@ fn push_call(
     if st.thread_id.is_empty() || message_id.is_empty() {
         return;
     }
+    // Las sesiones internas emiten consumos con solo el total: sin desglose no hay llamada.
+    if [
+        usage.input_tokens.0,
+        usage.cached_input_tokens.0,
+        usage.cache_write_input_tokens.0,
+        usage.output_tokens.0,
+        usage.reasoning_output_tokens.0,
+    ]
+    .iter()
+    .all(|&n| n == 0)
+        && message_id.starts_with("tc:")
+    {
+        return;
+    }
     // `input_tokens` de Codex incluye los tokens leídos de caché.
     let cached = usage.cached_input_tokens.0;
     out.push(Record::Call(CallRec {
@@ -1138,6 +1152,26 @@ mod tests {
             })
             .collect();
         assert_eq!(models, vec!["gpt-6-luna"]);
+    }
+
+    #[test]
+    fn un_token_count_sin_consumo_no_es_una_llamada() {
+        let p = Codex::with_roots(vec![PathBuf::from("/h/.codex/sessions")]);
+        let f = PathBuf::from("/h/.codex/sessions/2026/11/29/rollout-x.jsonl");
+        let lines = [
+            r#"{"timestamp":"2026-11-29T20:50:25.000Z","type":"session_meta","payload":{"id":"t1","cwd":"/w","model_provider":"openai"}}"#,
+            r#"{"timestamp":"2026-11-29T20:50:26.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":0,"cached_input_tokens":0,"cache_write_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0,"total_tokens":3210}}}}"#,
+            r#"{"timestamp":"2026-11-29T20:50:27.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":0,"output_tokens":10}}}}"#,
+        ];
+        let outputs: Vec<i64> = lines
+            .iter()
+            .flat_map(|l| p.parse_line(&f, l).unwrap())
+            .filter_map(|r| match r {
+                Record::Call(c) => Some(c.output_tokens),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs, vec![10]);
     }
 
     #[test]

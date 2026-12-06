@@ -10,7 +10,10 @@ pub enum WindowChange {
     /// El panel de la bandeja pierde el foco y se oculta.
     PanelLostFocus,
     /// Cambio de tamaño (también al minimizar y restaurar).
-    Resized { minimized: bool, visible: bool },
+    Resized {
+        minimized: bool,
+        visible: bool,
+    },
     Other,
 }
 
@@ -45,19 +48,24 @@ mod tests {
     #[test]
     fn ocultar_la_ventana_marca_la_webview_no_visible() {
         assert_eq!(webview_visibility(WindowChange::CloseToTray), Some(false));
-        assert_eq!(webview_visibility(WindowChange::PanelLostFocus), Some(false));
+        assert_eq!(
+            webview_visibility(WindowChange::PanelLostFocus),
+            Some(false)
+        );
     }
 
     #[test]
     fn minimizar_la_marca_no_visible_y_restaurar_visible() {
-        let resized = |minimized, visible| webview_visibility(WindowChange::Resized { minimized, visible });
+        let resized =
+            |minimized, visible| webview_visibility(WindowChange::Resized { minimized, visible });
         assert_eq!(resized(true, true), Some(false));
         assert_eq!(resized(false, true), Some(true));
     }
 
     #[test]
     fn un_cambio_de_tamano_con_la_ventana_oculta_no_la_marca_visible() {
-        let resized = |minimized, visible| webview_visibility(WindowChange::Resized { minimized, visible });
+        let resized =
+            |minimized, visible| webview_visibility(WindowChange::Resized { minimized, visible });
         assert_eq!(resized(false, false), Some(false));
         assert_eq!(resized(true, false), Some(false));
     }

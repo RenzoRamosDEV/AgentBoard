@@ -1,4 +1,5 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useReducer, useState } from "react";
+import { agoParts, scheduleAgo } from "../lib/ago";
 import { filterStore, useFilterState, useLists } from "../lib/filterStore";
 import type { AgentRow, ProjectRow } from "../lib/api";
 import { fmt } from "../lib/format";
@@ -29,20 +30,19 @@ interface Props {
   onSearch: () => void;
 }
 
-/** «hace 12 s», «hace 3 min»… a partir de la hora de la última relectura. */
-function useAgo(ts: number | null) {
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-  if (ts == null) return null;
-  const s = Math.max(0, Math.round((now - ts) / 1000));
-  if (s < 60) return t("hace {n} s", { n: s });
-  const m = Math.round(s / 60);
-  if (m < 60) return t("hace {n} min", { n: m });
-  return t("hace {n} h", { n: Math.round(m / 60) });
-}
+const AGO_TEXT = {
+  s: (n: number) => t("hace {n} s", { n }),
+  min: (n: number) => t("hace {n} min", { n }),
+  h: (n: number) => t("hace {n} h", { n }),
+};
+
+/** «En vivo · hace 12 s»: se vuelve a pintar solo cuando cambia el texto, nunca con la ventana oculta. */
+export const Ago = memo(function Ago({ ts }: { ts: number }) {
+  const [, rerender] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => scheduleAgo(document, ts, rerender), [ts]);
+  const { unit, n } = agoParts(Date.now() - ts);
+  return <>{t("En vivo · {ago}", { ago: AGO_TEXT[unit](n) })}</>;
+});
 
 /** Barra superior conectada al filtro global: solo se vuelve a pintar con lo que muestra. */
 export const Topbar = memo(function Topbar(p: { lastScan: number | null; flash: boolean; onSearch: () => void; onExport: (format: "csv" | "json") => void }) {
@@ -73,7 +73,6 @@ export const Topbar = memo(function Topbar(p: { lastScan: number | null; flash: 
 /** Barra superior: periodo, agentes, proyectos, estado en vivo y exportar. */
 function TopbarView(p: Props) {
   const [projectQ, setProjectQ] = useState("");
-  const ago = useAgo(p.lastScan);
   const shownAgents = p.agents.filter((a) => !p.hiddenAgents.has(a.id)).length;
   const shownProjects = p.projects.filter((x) => !p.hiddenProjects.has(x.id));
   const projectsLabel =
@@ -173,7 +172,7 @@ function TopbarView(p: Props) {
 
       <div className={`live ${p.flash ? "flash" : ""}`} role="status" aria-live="polite">
         <span className="live-dot" />
-        <span>{ago ? t("En vivo · {ago}", { ago }) : t("En vivo")}</span>
+        <span>{p.lastScan == null ? t("En vivo") : <Ago ts={p.lastScan} />}</span>
       </div>
 
       <button type="button" className="chip-button search-button" onClick={p.onSearch} aria-label={t("Buscar")} aria-keyshortcuts="Control+K">

@@ -21,6 +21,10 @@ for lib in libwayland-client.so.0 libwayland-cursor.so.0 libwayland-egl.so.1 lib
   find "$WORK/squashfs-root" -name "$lib" -print -delete
 done
 
+# mktemp -d crea el directorio con 0700 y el AppImage se extrae con permisos restrictivos;
+# appimagetool (desde nov. 2026) rechaza empaquetar lo que otros usuarios no pueden leer.
+chmod -R a+rX "$WORK/squashfs-root"
+
 curl -fsSL -o "$WORK/appimagetool" \
   https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
 chmod +x "$WORK/appimagetool"

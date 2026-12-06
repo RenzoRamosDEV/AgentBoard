@@ -29,3 +29,37 @@ export function nextAgoDelay(elapsedMs: number): number {
   // Las horas cambian cuando los minutos redondeados llegan a la media hora siguiente.
   return (60 * n + 30 - Math.round(raw / 60)) * MINUTE;
 }
+
+/** Lo que usa `scheduleAgo` de `document` (inyectable en los tests). */
+export interface VisibilitySource {
+  visibilityState: string;
+  addEventListener(type: "visibilitychange", cb: () => void): void;
+  removeEventListener(type: "visibilitychange", cb: () => void): void;
+}
+
+/**
+ * Llama a `tick` cada vez que el texto «hace X» de `ts` cambia, solo con el documento visible; al
+ * volver a visible llama de inmediato. Devuelve la baja.
+ */
+export function scheduleAgo(doc: VisibilitySource, ts: number, tick: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => clearTimeout(timer);
+  const schedule = () => {
+    cancel();
+    timer = setTimeout(() => {
+      tick();
+      schedule();
+    }, nextAgoDelay(Date.now() - ts));
+  };
+  const onVisibility = () => {
+    if (doc.visibilityState === "hidden") return cancel();
+    tick();
+    schedule();
+  };
+  doc.addEventListener("visibilitychange", onVisibility);
+  if (doc.visibilityState !== "hidden") schedule();
+  return () => {
+    cancel();
+    doc.removeEventListener("visibilitychange", onVisibility);
+  };
+}

@@ -19,6 +19,7 @@ pub mod snapshot;
 pub mod telemetry;
 pub mod tray;
 pub mod tz;
+pub mod visibility;
 pub mod watcher;
 
 use alerts::Alerts;

@@ -15,9 +15,28 @@ pub enum WindowChange {
 }
 
 /// `Some(v)` si la webview debe marcarse visible (`v`) o no tras `change`; `None` si no cambia.
-pub fn webview_visibility(_change: WindowChange) -> Option<bool> {
-    None
+pub fn webview_visibility(change: WindowChange) -> Option<bool> {
+    match change {
+        WindowChange::CloseToTray | WindowChange::PanelLostFocus => Some(false),
+        WindowChange::Resized { minimized, visible } => Some(visible && !minimized),
+        WindowChange::Other => None,
+    }
 }
+
+/// Marca la webview de `window` visible o no. Solo hace falta en Windows (WebView2).
+#[cfg(windows)]
+pub fn set_webview_visible(window: &tauri::WebviewWindow, visible: bool) {
+    let _ = window.with_webview(move |w| {
+        // SAFETY: el controlador es válido mientras vive la webview y `with_webview` corre
+        // en el hilo de la interfaz, el que exige WebView2.
+        unsafe {
+            let _ = w.controller().SetIsVisible(visible);
+        }
+    });
+}
+
+#[cfg(not(windows))]
+pub fn set_webview_visible(_window: &tauri::WebviewWindow, _visible: bool) {}
 
 #[cfg(test)]
 mod tests {

@@ -57,6 +57,21 @@ Mientras el documento esté oculto, ningún temporizador de la interfaz SHALL pr
 - **WHEN** el documento vuelve a ser visible tras 5 min oculto
 - **THEN** el texto «hace X» muestra la antigüedad actual sin esperar al siguiente tic
 
+### Requirement: Webviews ocultas sin pintar
+En Windows, cuando una ventana de la app (principal o panel de la bandeja) se oculta o se minimiza, su webview SHALL marcarse como no visible para que su documento pase a oculto y deje de pintar; al mostrarse o restaurarse MUST volver a marcarse visible. El panel de la bandeja MUST empezar no visible hasta que se abre.
+
+#### Scenario: Panel de la bandeja cerrado
+- **WHEN** la app arranca y el panel de la bandeja no se ha abierto
+- **THEN** el documento del panel está oculto y su renderer no produce fotogramas
+
+#### Scenario: Ventana principal minimizada
+- **WHEN** la ventana principal se minimiza
+- **THEN** su documento pasa a oculto; al restaurarla vuelve a visible y se ve igual que antes
+
+#### Scenario: Ventana cerrada a la bandeja
+- **WHEN** se cierra la ventana principal (queda en la bandeja)
+- **THEN** su documento pasa a oculto hasta que se vuelve a mostrar
+
 ### Requirement: CPU de la interfaz en reposo documentada
 La auditoría de lo que repinta o recalcula en reposo y la CPU del árbol de procesos de la app (suma de todos los procesos descendientes durante 30 s sin interacción, tras 10 s de estabilización, en % del total de núcleos lógicos) SHALL quedar documentadas antes y después del cambio, con la ventana abierta en primer plano y minimizada.
 

@@ -10,6 +10,7 @@ Con la ventana abierta y sin tocar nada, AgentBoard v2.0.1 en Windows gasta ~4 %
 - Con `prefers-reduced-motion: reduce` el pulso no se anima (anillo estático de 3 px).
 - Con el documento oculto (ventana oculta o minimizada) las animaciones CSS infinitas quedan en pausa.
 - El texto «hace X» de la barra superior deja de re-renderizar toda la barra cada segundo: se aísla en su propio componente, programa el siguiente tic justo cuando el texto cambiaría y no programa ninguno con la ventana oculta (al volver se recalcula).
+- En Windows, las webviews de ventanas ocultas o minimizadas (panel de la bandeja, que se crea oculto, y ventana principal minimizada o cerrada a la bandeja) se marcan como no visibles en WebView2, para que su documento pase a oculto y dejen de pintar. Medido en v2.0.1: minimizar no bajaba la CPU (3,3 % → 3,5 %) y el renderer del panel oculto era el que más gastaba.
 - Se documenta la auditoría de todo lo que repinta o recalcula en reposo y la medición de CPU antes/después (ventana abierta y minimizada).
 - Sin cambios visibles: mismos textos, colores, degradados y tiempos.
 
@@ -28,4 +29,5 @@ Con la ventana abierta y sin tocar nada, AgentBoard v2.0.1 en Windows gasta ~4 %
 - `src/main.tsx` (o punto de arranque equivalente): instalación del reflejo de visibilidad.
 - Tests Vitest nuevos en `src/lib/__tests__/` y `src/components/__tests__/`.
 - `docs/perf/`: auditoría y tabla de CPU antes/después.
-- Sin cambios en el backend Rust, APIs ni dependencias.
+- `src-tauri/src/lib.rs` y `src-tauri/src/tray.rs`: marcar la visibilidad de la webview al ocultar, minimizar, restaurar y mostrar ventanas (solo Windows; sin dependencias nuevas).
+- Sin cambios en APIs ni dependencias.

@@ -2,8 +2,8 @@
 
 ## 1. Medición de partida
 
-- [ ] 1.1 Añadir `docs/perf/medir-cpu-reposo.ps1` (árbol de procesos de `agentboard.exe`, 10 s de estabilización, 30 s de muestra, % sobre núcleos lógicos, modo primer plano y minimizada) y verificar que imprime una cifra con la app abierta
-- [ ] 1.2 Construir la versión de `main` y medir ventana abierta y minimizada; anotar las cifras «antes»
+- [x] 1.1 Añadir `docs/perf/medir-cpu-reposo.ps1` (árbol de procesos de `agentboard.exe`, 10 s de estabilización, 30 s de muestra, % sobre núcleos lógicos, modo primer plano y minimizada) y verificar que imprime una cifra con la app abierta
+- [x] 1.2 Construir la versión de `main` y medir ventana abierta y minimizada; anotar las cifras «antes»
 
 ## 2. Reloj «hace X» sin tics innecesarios
 
@@ -27,4 +27,4 @@
 
 - [x] 5.1 `npm test` y `npm run build` pasan
 - [x] 5.2 Mutación sobre el diff (`src/lib/ago.ts`, `reflectVisibility`, programador de tics, `webview_visibility`) > 95 % o mutantes justificados, en ≤ 3 min; documentar en `mutation-testing.md` del cambio
-- [ ] 5.3 Construir la rama, medir ventana abierta y minimizada con el mismo script y documentar auditoría + tabla antes/después en `docs/perf/cpu-reposo-interfaz.md`
+- [x] 5.3 Construir la rama, medir ventana abierta y minimizada con el mismo script y documentar auditoría + tabla antes/después en `docs/perf/cpu-reposo-interfaz.md`

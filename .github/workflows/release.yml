@@ -1,15 +1,83 @@
 name: Release
 
+# Cada push a main publica una release nueva con todo lo descargable (instaladores de Linux,
+# Windows y macOS, y el servidor MCP suelto). La versión sube sola: un parche sobre la última
+# release (2.0.0 → 2.0.1 → 2.0.2…). Para saltar a una menor o mayor, pon la versión nueva en
+# package.json: si es mayor que la última release, se usa tal cual.
+# Un tag v* subido a mano también publica esa versión exacta.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
+    # Los cambios que solo tocan documentación no cambian nada descargable.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "openspec/**"
+      - ".github/workflows/ci.yml"
+  workflow_dispatch:
 
-# tauri-action crea el release y sube los instaladores: necesita escritura.
+# Una release cada vez y en orden; si llegan varios pushes seguidos, se publica el último.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Crear la release, subir los instaladores y publicarla: necesita escritura.
 permissions:
   contents: write
 
 jobs:
+  # Decide la versión y crea la release como borrador; se publica al final, cuando están todos
+  # los instaladores, para que nunca quede a la vista una release a medias.
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      release_id: ${{ steps.r.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Calcular versión
+        id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            BASE=$(node -p "require('./package.json').version")
+            # Tags y releases (también borradores de ejecuciones fallidas) para no repetir versión.
+            LAST=$( { git tag -l 'v*'; gh release list -L 200 --json tagName --jq '.[].tagName'; } |
+                    sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)
+            if [[ -z "$LAST" ]] || [[ "$(printf '%s\n%s\n' "$BASE" "$LAST" | sort -V | tail -1)" != "$LAST" ]]; then
+              V="$BASE"
+            else
+              IFS=. read -r MA MI PA <<< "$LAST"
+              V="$MA.$MI.$((PA + 1))"
+            fi
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+          echo "Versión: $V"
+      - name: Crear release (borrador)
+        id: r
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases" \
+            -f tag_name="${{ steps.v.outputs.tag }}" \
+            -f target_commitish="$GITHUB_SHA" \
+            -f name="AgentBoard ${{ steps.v.outputs.tag }}" \
+            -F generate_release_notes=true \
+            -F draft=true --jq .id)
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +95,9 @@ jobs:
             sidecar: universal
             mcp_asset: macos_universal
     runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.prepare.outputs.tag }}
+      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,6 +115,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev
       - run: npm ci
+      # La app y el MCP muestran la versión que se publica, no la que haya en el repo.
+      - name: Aplicar versión
+        shell: bash
+        run: bash scripts/set-version.sh "$VERSION"
       # El servidor MCP va dentro de cada instalador como sidecar (bundle.externalBin).
       # Compilarlo requiere el dist del frontend (generate_context! en la lib).
       - name: Compilar servidor MCP (sidecar)
@@ -55,10 +130,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "AgentBoard ${{ github.ref_name }}"
-          releaseDraft: true
-          prerelease: false
+          releaseId: ${{ needs.prepare.outputs.release_id }}
           args: ${{ matrix.args }} --config src-tauri/tauri.mcp.conf.json
 
       # Además, el MCP suelto para quien solo quiera registrarlo en su agente.
@@ -67,10 +139,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          V="${GITHUB_REF_NAME#v}"
           SRC=$(ls src-tauri/binaries/agentboard-mcp-* | grep -E '(universal-apple-darwin|linux-gnu|msvc\.exe)$' | head -1)
-          cp "$SRC" "AgentBoard-MCP_${V}_${{ matrix.mcp_asset }}"
-          gh release upload "$GITHUB_REF_NAME" "AgentBoard-MCP_${V}_${{ matrix.mcp_asset }}" --clobber
+          cp "$SRC" "AgentBoard-MCP_${VERSION}_${{ matrix.mcp_asset }}"
+          gh release upload "$TAG" "AgentBoard-MCP_${VERSION}_${{ matrix.mcp_asset }}" --clobber
 
       # linuxdeploy copia libwayland/libxkbcommon/libxcb de Ubuntu y rompen el EGL de Mesa moderno
       # (ventana en blanco en Fedora/Bazzite/Arch). Se quitan y se vuelve a subir el AppImage.
@@ -78,16 +149,23 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/fix-appimage.sh "${{ github.ref_name }}"
+        run: bash scripts/fix-appimage.sh "$TAG"
 
   # Cuando están los tres sistemas, renombra los instaladores a AgentBoard-App_<versión>_… para
-  # distinguirlos del servidor MCP suelto (AgentBoard-MCP_<versión>_…).
-  rename-assets:
-    needs: build
+  # distinguirlos del servidor MCP suelto (AgentBoard-MCP_<versión>_…) y publica la release
+  # como la última. Si algún sistema falla, la release se queda en borrador y no se publica.
+  publish:
+    needs: [prepare, build]
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - name: Renombrar assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash scripts/rename-release-assets.sh "${{ github.ref_name }}"
+        run: bash scripts/rename-release-assets.sh "${{ needs.prepare.outputs.tag }}"
+      - name: Publicar release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.prepare.outputs.release_id }}" \
+            -F draft=false -f make_latest=true --jq '.html_url'

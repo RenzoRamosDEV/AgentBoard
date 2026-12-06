@@ -4,7 +4,8 @@
 # «Could not create default EGL display: EGL_BAD_PARAMETER». Todas existen en cualquier
 # escritorio Linux, así que se usan las del sistema. Ver tauri-apps/tauri#15976.
 #
-# Uso: scripts/fix-appimage.sh [tag]   (con tag, sube el AppImage arreglado al release)
+# Uso: scripts/fix-appimage.sh [tag]   (con tag, sube el AppImage arreglado al release y, si hay
+#      clave del updater en TAURI_SIGNING_PRIVATE_KEY, también su firma nueva `.sig`)
 set -euo pipefail
 
 TAG="${1:-}"
@@ -31,10 +32,23 @@ chmod +x "$WORK/appimagetool"
 ARCH=x86_64 "$WORK/appimagetool" --no-appstream "$WORK/squashfs-root" "$APP"
 echo "AppImage arreglado: $APP"
 
+# La firma del updater que hizo tauri-action era del AppImage original: tras reempaquetarlo ya no
+# vale y el updater lo rechazaría. Se vuelve a firmar (TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]).
+SIGNED=""
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  npx tauri signer sign "$APP" >/dev/null
+  SIGNED=1
+  echo "AppImage firmado: $APP.sig"
+fi
+
 if [ -n "$TAG" ]; then
   # Se sube con el mismo nombre que ya tiene el asset del release para reemplazarlo.
   NAME=$(gh release view "$TAG" --json assets --jq '.assets[].name | select(endswith(".AppImage"))' | head -1)
   NAME="${NAME:-$(basename "$APP")}"
   cp "$APP" "$WORK/$NAME"
   gh release upload "$TAG" "$WORK/$NAME" --clobber
+  if [ -n "$SIGNED" ]; then
+    cp "$APP.sig" "$WORK/$NAME.sig"
+    gh release upload "$TAG" "$WORK/$NAME.sig" --clobber
+  fi
 fi

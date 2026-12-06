@@ -1,0 +1,43 @@
+{
+  "version": "2.1.0",
+  "notes": "Notas de la versión",
+  "pub_date": "2026-12-06T10:00:00.000Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "c2lnLW5zaXM=",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_windows_x64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "c2lnLW5zaXM=",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_windows_x64-setup.exe"
+    },
+    "windows-x86_64-msi": {
+      "signature": "c2lnLW1zaQ==",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_windows_x64.msi"
+    },
+    "linux-x86_64": {
+      "signature": "c2lnLWFwcGltYWdl",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_linux_x86_64.AppImage"
+    },
+    "linux-x86_64-appimage": {
+      "signature": "c2lnLWFwcGltYWdl",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_linux_x86_64.AppImage"
+    },
+    "darwin-aarch64": {
+      "signature": "c2lnLW1hYw==",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_macos_universal.app.tar.gz"
+    },
+    "darwin-x86_64": {
+      "signature": "c2lnLW1hYw==",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_macos_universal.app.tar.gz"
+    },
+    "darwin-aarch64-app": {
+      "signature": "c2lnLW1hYw==",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_macos_universal.app.tar.gz"
+    },
+    "darwin-x86_64-app": {
+      "signature": "c2lnLW1hYw==",
+      "url": "https://github.com/RenzoRamosDEV/AgentBoard/releases/download/v2.1.0/AgentBoard-App_2.1.0_macos_universal.app.tar.gz"
+    }
+  }
+}

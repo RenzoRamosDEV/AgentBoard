@@ -187,6 +187,16 @@ describe("contenedores tipo tarjeta sin borde degradado", () => {
   });
 });
 
+describe("aviso de actualización", () => {
+  it("es recto, con el acento naranja a la izquierda y los tokens de superficie", () => {
+    const decls = declarations(css, ".update-notice");
+    expect(decls["border-radius"]).toBe("0");
+    expect(decls["border-left"]).toBe("2px solid var(--accent)");
+    expect(decls.background).toBe("var(--surface-2)");
+    expect(decls.position).toBe("fixed");
+  });
+});
+
 describe("líneas internas finas", () => {
   it.each([
     [".table-head", "border-bottom", "0.5px solid var(--border)"],

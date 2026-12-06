@@ -457,6 +457,12 @@ const en: Dict = {
   "+{n} más": "+{n} more",
   "Aún no hay sesiones.": "No sessions yet.",
   "tipo = el subagente que eligió el agente al delegar una tarea (general, explore, code-reviewer…)": "type = the subagent the agent picked when delegating a task (general, explore, code-reviewer…)",
+  // Actualizaciones
+  "Versión {v} disponible": "Version {v} available",
+  Actualizar: "Update",
+  "Más tarde": "Later",
+  "Descargando…": "Downloading…",
+  "Descargando… {p} %": "Downloading… {p} %",
 };
 
 const pt: Dict = {
@@ -875,6 +881,12 @@ const pt: Dict = {
   "+{n} más": "+{n} mais",
   "Aún no hay sesiones.": "Ainda não há sessões.",
   "tipo = el subagente que eligió el agente al delegar una tarea (general, explore, code-reviewer…)": "tipo = o subagente que o agente escolheu ao delegar uma tarefa (general, explore, code-reviewer…)",
+  // Actualizaciones
+  "Versión {v} disponible": "Versão {v} disponível",
+  Actualizar: "Atualizar",
+  "Más tarde": "Mais tarde",
+  "Descargando…": "Baixando…",
+  "Descargando… {p} %": "Baixando… {p} %",
 };
 
 const fr: Dict = {
@@ -1293,6 +1305,12 @@ const fr: Dict = {
   "+{n} más": "+{n} de plus",
   "Aún no hay sesiones.": "Pas encore de sessions.",
   "tipo = el subagente que eligió el agente al delegar una tarea (general, explore, code-reviewer…)": "type = le sous-agent choisi par l'agent pour déléguer une tâche (general, explore, code-reviewer…)",
+  // Actualizaciones
+  "Versión {v} disponible": "Version {v} disponible",
+  Actualizar: "Mettre à jour",
+  "Más tarde": "Plus tard",
+  "Descargando…": "Téléchargement…",
+  "Descargando… {p} %": "Téléchargement… {p} %",
 };
 
 const DICTS: Record<Lang, Dict> = { es: {}, en, pt, fr };

@@ -19,6 +19,7 @@ pub mod snapshot;
 pub mod telemetry;
 pub mod tray;
 pub mod tz;
+pub mod visibility;
 pub mod watcher;
 
 use alerts::Alerts;
@@ -28,11 +29,14 @@ use std::sync::{Arc, RwLock};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{Emitter, Manager};
+use visibility::{webview_visibility, WindowChange};
 
 pub fn run() {
     telemetry::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             db::remove_legacy_db();
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
@@ -55,7 +59,7 @@ pub fn run() {
 
             // Panel emergente de la bandeja, como un applet: oculto hasta que se pide
             // desde el menú, y se esconde solo al perder el foco.
-            tauri::WebviewWindowBuilder::new(
+            let panel = tauri::WebviewWindowBuilder::new(
                 app,
                 tray::PANEL,
                 tauri::WebviewUrl::App("index.html?panel=1".into()),
@@ -68,6 +72,8 @@ pub fn run() {
             .resizable(false)
             .visible(false)
             .build()?;
+            // WebView2 la crea visible aunque la ventana esté oculta: sin esto pinta sin parar.
+            visibility::set_webview_visible(&panel, false);
 
             // Refresca la bandeja (tooltip y menú) y los avisos de presupuesto: al terminar el
             // escaneo inicial y con cada `data:changed` (como mucho uno por segundo).
@@ -129,17 +135,29 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            match event {
+            let change = match event {
                 // Al cerrar la ventana, seguir en segundo plano (queda en la bandeja).
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     let _ = window.hide();
                     api.prevent_close();
+                    WindowChange::CloseToTray
                 }
                 // El panel se esconde solo al perder el foco, como los applets.
                 tauri::WindowEvent::Focused(false) if window.label() == tray::PANEL => {
                     let _ = window.hide();
+                    WindowChange::PanelLostFocus
                 }
-                _ => {}
+                tauri::WindowEvent::Resized(_) => WindowChange::Resized {
+                    minimized: window.is_minimized().unwrap_or(false),
+                    visible: window.is_visible().unwrap_or(true),
+                },
+                _ => WindowChange::Other,
+            };
+            if let (Some(visible), Some(w)) = (
+                webview_visibility(change),
+                window.get_webview_window(window.label()),
+            ) {
+                visibility::set_webview_visible(&w, visible);
             }
         })
         .invoke_handler(tauri::generate_handler![

@@ -8,6 +8,8 @@ use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::{Emitter, Manager, Wry};
 
+use crate::visibility::set_webview_visible;
+
 /// Etiqueta de la ventana del panel emergente.
 pub const PANEL: &str = "panel";
 
@@ -47,8 +49,10 @@ fn build_menu(app: &tauri::AppHandle, today: &str) -> tauri::Result<Menu<Wry>> {
 pub fn show_main(app: tauri::AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL) {
         let _ = panel.hide();
+        set_webview_visible(&panel, false);
     }
     if let Some(w) = app.get_webview_window("main") {
+        set_webview_visible(&w, true);
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
@@ -62,6 +66,7 @@ pub fn show_panel(app: &tauri::AppHandle) {
         return;
     };
     position_panel(app, &panel);
+    set_webview_visible(&panel, true);
     let _ = panel.show();
     let _ = panel.set_focus();
     // El panel se refresca nada más abrirse, sin esperar a su recarga periódica.

@@ -10,6 +10,8 @@ import { useDashboardData } from "./lib/useData";
 import { Sidebar } from "./components/Sidebar";
 import { Topbar } from "./components/Topbar";
 import { TooltipProvider } from "./components/Tooltip";
+import { UpdateNotice } from "./components/UpdateNotice";
+import { useUpdater } from "./lib/useUpdater";
 import { Overview as OverviewView } from "./views/Overview";
 
 // Cada apartado distinto del Resumen se descarga al abrirlo por primera vez.
@@ -169,9 +171,16 @@ export default function App() {
       )}
       {showSettings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setShowSettings(false)} onExport={doExport} />}
       </Suspense>
+      <UpdateHost />
     </TooltipProvider>
     </LangContext.Provider>
   );
+}
+
+/** Aviso de versión nueva; solo la ventana principal monta `App`, el panel de la bandeja no. */
+function UpdateHost() {
+  const { state, install, dismiss } = useUpdater();
+  return <UpdateNotice state={state} onUpdate={install} onLater={dismiss} />;
 }
 
 /** Errores al cargar las listas de agentes y proyectos: al aviso de la barra. */

@@ -73,10 +73,35 @@ pub fn show_panel(app: &tauri::AppHandle) {
     let _ = app.emit_to(PANEL, "panel://shown", ());
 }
 
-/// Coloca el panel pegado al cursor sin salirse de su monitor. Sin cursor (Wayland),
-/// arriba a la derecha del monitor primario; sin monitor, se queda donde esté.
+/// Separación entre el panel y los bordes del área útil del monitor.
+const PANEL_MARGIN: i32 = 12;
+
+/// Área útil de un monitor (sin la barra de tareas), en píxeles físicos.
+#[derive(Clone, Copy)]
+struct WorkArea {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+}
+
+impl WorkArea {
+    fn of(m: &tauri::Monitor) -> Self {
+        let r = m.work_area();
+        Self {
+            x: r.position.x,
+            y: r.position.y,
+            width: r.size.width as i32,
+            height: r.size.height as i32,
+        }
+    }
+}
+
+/// Coloca el panel junto al cursor dentro del área útil de su monitor, como un menú
+/// flotante de la bandeja: encima del cursor si no cabe debajo y a su izquierda si no
+/// cabe a la derecha, sin tapar nunca la barra de tareas. Sin cursor (Wayland), arriba
+/// a la derecha del monitor primario; sin monitor, se queda donde esté.
 fn position_panel(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
-    const MARGIN: i32 = 12;
     let (w, h) = panel
         .outer_size()
         .map(|s| (s.width as i32, s.height as i32))
@@ -84,22 +109,44 @@ fn position_panel(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
     let pos = if let Ok(cursor) = app.cursor_position() {
         let (cx, cy) = (cursor.x as i32, cursor.y as i32);
         if let Ok(Some(m)) = app.monitor_from_point(cursor.x, cursor.y) {
-            // Si no cabe hacia abajo o la derecha, se pega al borde del monitor.
-            let (mx, my) = (m.position().x, m.position().y);
-            let (mw, mh) = (m.size().width as i32, m.size().height as i32);
-            Some((cx.min(mx + mw - w).max(mx), cy.min(my + mh - h).max(my)))
+            Some(panel_origin((cx, cy), (w, h), WorkArea::of(&m)))
         } else {
             Some(((cx - w).max(0), (cy - h).max(0)))
         }
     } else if let Ok(Some(m)) = app.primary_monitor() {
-        let x = m.position().x + m.size().width as i32 - w - MARGIN;
-        Some((x.max(m.position().x), m.position().y + MARGIN))
+        let area = WorkArea::of(&m);
+        let x = area.x + area.width - w - PANEL_MARGIN;
+        Some((x.max(area.x), area.y + PANEL_MARGIN))
     } else {
         None
     };
     if let Some((x, y)) = pos {
         let _ = panel.set_position(tauri::PhysicalPosition::new(x, y));
     }
+}
+
+/// Origen del panel: en el cursor si cabe, si no al otro lado de él, y siempre dentro
+/// del área útil con `PANEL_MARGIN` de holgura.
+fn panel_origin(cursor: (i32, i32), panel: (i32, i32), area: WorkArea) -> (i32, i32) {
+    (
+        axis_origin(cursor.0, panel.0, area.x, area.width),
+        axis_origin(cursor.1, panel.1, area.y, area.height),
+    )
+}
+
+fn axis_origin(cursor: i32, size: i32, start: i32, len: i32) -> i32 {
+    let far = start + len - PANEL_MARGIN;
+    let preferred = if cursor + size <= far {
+        cursor
+    } else {
+        cursor - size
+    };
+    // Si no cabe con márgenes, manda el borde lejano (la barra de tareas suele estar
+    // abajo/derecha) salvo que el panel se saliera por el inicio del área.
+    preferred
+        .max(start + PANEL_MARGIN)
+        .min(far - size)
+        .max(start)
 }
 
 #[cfg(test)]
@@ -110,5 +157,142 @@ mod tests {
     fn gasto_de_hoy_con_dos_decimales() {
         assert_eq!(today_line(12.339), "Hoy: $12.34");
         assert_eq!(today_line(0.0), "Hoy: $0.00");
+    }
+
+    const PANEL_SIZE: (i32, i32) = (360, 500);
+
+    /// 1920x1080 con la barra de tareas abajo (40 px): área útil 1920x1040.
+    fn bottom_taskbar() -> WorkArea {
+        WorkArea {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        }
+    }
+
+    #[test]
+    fn barra_abajo_cursor_en_la_bandeja_abre_encima_sin_tapar_la_barra() {
+        let (x, y) = panel_origin((1800, 1060), PANEL_SIZE, bottom_taskbar());
+        assert_eq!((x, y), (1800 - 360, 1040 - 12 - 500));
+        assert!(y + PANEL_SIZE.1 <= 1040 - 12);
+        assert!(y + PANEL_SIZE.1 < 1060);
+    }
+
+    #[test]
+    fn barra_arriba_cursor_en_la_bandeja_abre_debajo_de_la_barra() {
+        let area = WorkArea {
+            x: 0,
+            y: 40,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(
+            panel_origin((1800, 20), PANEL_SIZE, area),
+            (1800 - 360, 40 + 12)
+        );
+    }
+
+    #[test]
+    fn barra_a_la_derecha_abre_a_la_izquierda_del_cursor() {
+        let area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 1860,
+            height: 1080,
+        };
+        assert_eq!(
+            panel_origin((1890, 1000), PANEL_SIZE, area),
+            (1860 - 12 - 360, 1000 - 500)
+        );
+    }
+
+    #[test]
+    fn barra_a_la_izquierda_abre_a_la_derecha_de_la_barra() {
+        let area = WorkArea {
+            x: 60,
+            y: 0,
+            width: 1860,
+            height: 1080,
+        };
+        assert_eq!(
+            panel_origin((30, 1000), PANEL_SIZE, area),
+            (60 + 12, 1000 - 500)
+        );
+    }
+
+    #[test]
+    fn cursor_en_medio_abre_en_el_cursor() {
+        assert_eq!(
+            panel_origin((900, 400), PANEL_SIZE, bottom_taskbar()),
+            (900, 400)
+        );
+    }
+
+    #[test]
+    fn panel_que_cabe_justo_a_la_derecha_y_debajo_abre_en_el_cursor() {
+        let cursor = (1920 - 12 - 360, 1040 - 12 - 500);
+        assert_eq!(panel_origin(cursor, PANEL_SIZE, bottom_taskbar()), cursor);
+    }
+
+    #[test]
+    fn un_pixel_de_mas_abre_al_otro_lado_del_cursor() {
+        let cursor = (1920 - 12 - 360 + 1, 1040 - 12 - 500 + 1);
+        assert_eq!(
+            panel_origin(cursor, PANEL_SIZE, bottom_taskbar()),
+            (cursor.0 - 360, cursor.1 - 500)
+        );
+    }
+
+    #[test]
+    fn panel_que_ocupa_el_area_justa_con_margenes() {
+        let area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 360 + 24,
+            height: 500 + 24,
+        };
+        assert_eq!(panel_origin((300, 300), PANEL_SIZE, area), (12, 12));
+    }
+
+    #[test]
+    fn panel_un_pixel_mayor_que_el_area_con_margenes_respeta_el_borde_lejano() {
+        let area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 360 + 23,
+            height: 500 + 23,
+        };
+        assert_eq!(panel_origin((300, 300), PANEL_SIZE, area), (11, 11));
+    }
+
+    #[test]
+    fn panel_mayor_que_el_area_se_queda_en_su_origen() {
+        let area = WorkArea {
+            x: 100,
+            y: 50,
+            width: 300,
+            height: 400,
+        };
+        assert_eq!(panel_origin((350, 420), PANEL_SIZE, area), (100, 50));
+    }
+
+    #[test]
+    fn monitor_secundario_a_la_izquierda_con_origen_negativo() {
+        let area = WorkArea {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(
+            panel_origin((-100, 1060), PANEL_SIZE, area),
+            (-100 - 360, 1040 - 12 - 500)
+        );
+        assert_eq!(panel_origin((-1900, 10), PANEL_SIZE, area), (-1900, 12));
+        assert_eq!(
+            panel_origin((-1915, 10), PANEL_SIZE, area),
+            (-1920 + 12, 12)
+        );
     }
 }

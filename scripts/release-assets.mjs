@@ -1,0 +1,101 @@
+// Nombres finales de los assets de la release y su manifiesto del updater (`latest.json`).
+// Uso: node scripts/release-assets.mjs rename <tag>       renombra instaladores y firmas
+//      node scripts/release-assets.mjs latest-json <tag>  genera y sube latest.json (tras renombrar)
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const PREFIX = "AgentBoard-App_";
+
+const KINDS = [
+  { suffix: "-setup.exe", final: "windows_x64-setup.exe", signed: true },
+  { suffix: ".msi", final: "windows_x64.msi", signed: true },
+  { suffix: ".AppImage", final: "linux_x86_64.AppImage", signed: true },
+  { suffix: ".deb", final: "linux_x86_64.deb", signed: false },
+  { suffix: ".rpm", final: "linux_x86_64.rpm", signed: false },
+  { suffix: ".dmg", final: "macos_universal.dmg", signed: false },
+  { suffix: ".app.tar.gz", final: "macos_universal.app.tar.gz", signed: true },
+];
+
+const PLATFORMS = [
+  ["windows-x86_64", "windows_x64-setup.exe"],
+  ["windows-x86_64-nsis", "windows_x64-setup.exe"],
+  ["windows-x86_64-msi", "windows_x64.msi"],
+  ["linux-x86_64", "linux_x86_64.AppImage"],
+  ["linux-x86_64-appimage", "linux_x86_64.AppImage"],
+  ["darwin-aarch64", "macos_universal.app.tar.gz"],
+  ["darwin-x86_64", "macos_universal.app.tar.gz"],
+  ["darwin-aarch64-app", "macos_universal.app.tar.gz"],
+  ["darwin-x86_64-app", "macos_universal.app.tar.gz"],
+];
+
+export function finalName(name, version) {
+  if (name.startsWith(PREFIX)) return null;
+  const isSig = name.endsWith(".sig");
+  const base = isSig ? name.slice(0, -".sig".length) : name;
+  const kind = KINDS.find((k) => base.endsWith(k.suffix));
+  if (!kind || (isSig && !kind.signed)) return null;
+  return `${PREFIX}${version}_${kind.final}${isSig ? ".sig" : ""}`;
+}
+
+export function buildLatestJson({ version, tag, repo, pubDate, notes, assets }) {
+  const names = new Set(assets.map((a) => a.name));
+  const signatures = new Map(assets.map((a) => [a.name, a.content?.trim()]));
+  const platforms = {};
+  for (const [platform, final] of PLATFORMS) {
+    const name = `${PREFIX}${version}_${final}`;
+    const signature = signatures.get(`${name}.sig`);
+    if (names.has(name) && signature) {
+      platforms[platform] = { signature, url: `https://github.com/${repo}/releases/download/${tag}/${name}` };
+    }
+  }
+  if (Object.keys(platforms).length === 0) {
+    throw new Error(`latest.json: ninguna plataforma con instalador firmado en ${tag}`);
+  }
+  return { version, ...(notes ? { notes } : {}), pub_date: pubDate, platforms };
+}
+
+const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" });
+const versionOf = (tag) => tag.replace(/^v/, "");
+
+function rename(tag, repo) {
+  const { assets } = JSON.parse(gh("release", "view", tag, "--repo", repo, "--json", "assets"));
+  for (const { apiUrl, name } of assets) {
+    const target = finalName(name, versionOf(tag));
+    if (target) console.log(gh("api", "-X", "PATCH", apiUrl, "-f", `name=${target}`, "--jq", ".name").trim());
+  }
+}
+
+function latestJson(tag, repo) {
+  const { assets, body } = JSON.parse(gh("release", "view", tag, "--repo", repo, "--json", "assets,body"));
+  const sigDir = mkdtempSync(join(tmpdir(), "agentboard-sigs-"));
+  gh("release", "download", tag, "--repo", repo, "--pattern", "*.sig", "--dir", sigDir);
+  const downloaded = new Set(readdirSync(sigDir));
+  const manifest = buildLatestJson({
+    version: versionOf(tag),
+    tag,
+    repo,
+    pubDate: new Date().toISOString(),
+    notes: body,
+    assets: assets.map(({ name }) =>
+      downloaded.has(name) ? { name, content: readFileSync(join(sigDir, name), "utf8") } : { name },
+    ),
+  });
+  const file = join(mkdtempSync(join(tmpdir(), "agentboard-latest-")), "latest.json");
+  writeFileSync(file, `${JSON.stringify(manifest, null, 2)}\n`);
+  gh("release", "upload", tag, file, "--repo", repo, "--clobber");
+  console.log(`latest.json: ${Object.keys(manifest.platforms).join(", ")}`);
+}
+
+const COMMANDS = { rename, "latest-json": latestJson };
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const [command, tag] = process.argv.slice(2);
+  if (!COMMANDS[command] || !tag) {
+    console.error("Uso: node scripts/release-assets.mjs <rename|latest-json> <tag>");
+    process.exit(2);
+  }
+  COMMANDS[command](tag, process.env.GITHUB_REPOSITORY || "RenzoRamosDEV/AgentBoard");
+}

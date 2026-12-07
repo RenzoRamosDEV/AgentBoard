@@ -126,11 +126,16 @@ jobs:
         run: |
           npm run build
           bash scripts/build-mcp-sidecar.sh ${{ matrix.sidecar }}
+      # Firma los paquetes del updater (.sig) con la clave privada del secret; sin ella falla la build.
+      # Su latest.json no se usa: apuntaría a los nombres de antes del renombrado. Lo genera `publish`.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
+          includeUpdaterJson: false
           args: ${{ matrix.args }} --config src-tauri/tauri.mcp.conf.json
 
       # Además, el MCP suelto para quien solo quiera registrarlo en su agente.
@@ -144,11 +149,14 @@ jobs:
           gh release upload "$TAG" "AgentBoard-MCP_${VERSION}_${{ matrix.mcp_asset }}" --clobber
 
       # linuxdeploy copia libwayland/libxkbcommon/libxcb de Ubuntu y rompen el EGL de Mesa moderno
-      # (ventana en blanco en Fedora/Bazzite/Arch). Se quitan y se vuelve a subir el AppImage.
+      # (ventana en blanco en Fedora/Bazzite/Arch). Se quitan y se vuelve a subir el AppImage,
+      # firmado de nuevo: la firma de tauri-action era del AppImage original.
       - name: Arreglar AppImage (librerías de display)
         if: matrix.os == 'ubuntu-22.04'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: bash scripts/fix-appimage.sh "$TAG"
 
   # Cuando están los tres sistemas, renombra los instaladores a AgentBoard-App_<versión>_… para
@@ -159,10 +167,20 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Renombra también las firmas `.sig` del updater, a `<nombre final>.sig`.
       - name: Renombrar assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: bash scripts/rename-release-assets.sh "${{ needs.prepare.outputs.tag }}"
+      # Manifiesto del updater con los nombres ya finales y el contenido de cada `.sig`. Si no hay
+      # ningún instalador firmado falla aquí y la release se queda en borrador.
+      - name: Generar latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/release-assets.mjs latest-json "${{ needs.prepare.outputs.tag }}"
       - name: Publicar release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

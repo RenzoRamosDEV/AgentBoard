@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
-import { declarations } from "./css";
+import { declarations, topLevelBlocks } from "./css";
 
 const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 
@@ -148,6 +148,16 @@ describe("tarjetas en ventanas estrechas", () => {
 describe("contenedores tipo tarjeta sin borde degradado", () => {
   it.each([".notice", ".today-session"])("%s tiene esquinas rectas", (selector) => {
     expect(declarations(css, selector)["border-radius"]).toBe("0");
+  });
+});
+
+describe("aviso de actualización", () => {
+  it("es recto, con el acento naranja a la izquierda y los tokens de superficie", () => {
+    const decls = declarations(css, ".update-notice");
+    expect(decls["border-radius"]).toBe("0");
+    expect(decls["border-left"]).toBe("2px solid var(--accent)");
+    expect(decls.background).toBe("var(--surface-2)");
+    expect(decls.position).toBe("fixed");
   });
 });
 
@@ -314,5 +324,61 @@ describe("menú lateral con el acento de las tarjetas", () => {
   ])("el elemento activo no cambia padding, margen ni borde %s", (_, decls) => {
     const found = decls();
     expect(["padding", "padding-left", "margin", "margin-left", "border", "border-left"].filter((prop) => prop in found)).toEqual([]);
+  });
+});
+
+describe("helper topLevelBlocks", () => {
+  it("devuelve reglas y at-rules de primer nivel con el cuerpo anidado completo", () => {
+    const sample = "/* x { } */ .a { color: red; } @supports  not (x) { * { b: 1; } }";
+    expect(topLevelBlocks(sample)).toEqual([
+      { prelude: ".a", body: " color: red; " },
+      { prelude: "@supports not (x)", body: " * { b: 1; } " },
+    ]);
+  });
+});
+
+describe("barras de scroll finas en color de acento", () => {
+  const FALLBACK = "@supports not selector(::-webkit-scrollbar)";
+  const scrollbarBlocks = () => topLevelBlocks(css).filter(({ prelude }) => prelude.includes("scrollbar"));
+  const fallbackBody = () => topLevelBlocks(css).find(({ prelude }) => prelude === FALLBACK)?.body ?? "";
+
+  it.each([
+    ["::-webkit-scrollbar", { width: "6px", height: "6px" }],
+    ["::-webkit-scrollbar-track", { background: "transparent" }],
+    ["::-webkit-scrollbar-corner", { background: "transparent" }],
+    ["::-webkit-scrollbar-button", { display: "none", width: "0", height: "0" }],
+    ["::-webkit-scrollbar-thumb", { background: "color-mix(in srgb, var(--accent) 70%, transparent)", "border-radius": "3px" }],
+  ])("%s declara exactamente los valores esperados", (selector, expected) => {
+    expect(declarations(css, selector)).toEqual(expected);
+  });
+
+  it("::-webkit-scrollbar-thumb:hover pasa al acento opaco sin cambiar el grosor", () => {
+    const hover = declarations(css, "::-webkit-scrollbar-thumb:hover");
+    expect(hover.background).toBe("var(--accent)");
+    expect([hover.width, hover.height].filter((v) => v !== undefined && v !== "6px")).toEqual([]);
+  });
+
+  it(`el fallback estándar vive en ${FALLBACK} con barra fina en acento sobre carril transparente`, () => {
+    expect(declarations(fallbackBody(), "*")).toEqual({
+      "scrollbar-width": "thin",
+      "scrollbar-color": "var(--accent) transparent",
+    });
+  });
+
+  it("scrollbar-width y scrollbar-color no aparecen fuera del fallback", () => {
+    const outside = topLevelBlocks(css)
+      .filter(({ prelude }) => prelude !== FALLBACK)
+      .map(({ prelude, body }) => `${prelude}{${body}}`)
+      .join("\n");
+    expect(outside).not.toMatch(/scrollbar-(width|color)\s*:/);
+  });
+
+  it("el bloque de scrollbar no usa literales de color, solo el token de acento y transparent", () => {
+    const blocks = scrollbarBlocks();
+    expect(blocks.length).toBeGreaterThan(0);
+    const values = blocks.map(({ body }) => body.replace(/[\w-]+\s*:/g, " ").replace(/var\(--[\w-]+\)/g, " ")).join(" ");
+    const words = values.match(/[a-z][a-z-]*/gi) ?? [];
+    expect(words.filter((w) => !["transparent", "color-mix", "in", "srgb", "none", "thin", "px"].includes(w))).toEqual([]);
+    expect(values).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   });
 });

@@ -6,6 +6,7 @@ const read = (path) => readFileSync(url(path), "utf8");
 const conf = JSON.parse(read("tauri.conf.json"));
 const mcpConf = JSON.parse(read("tauri.mcp.conf.json"));
 const hooksPath = conf.bundle?.windows?.nsis?.installerHooks;
+const EXE = "$INSTDIR\\agentboard-mcp.exe";
 
 const macro = (name) => {
   const body = read(hooksPath).match(new RegExp(`!macro ${name}\\b([\\s\\S]*?)!macroend`));
@@ -27,13 +28,21 @@ describe("instalador de Windows con el MCP en uso", () => {
 
   it("antes de copiar archivos aparta el MCP renombrándolo y programa su borrado", () => {
     const preinstall = macro("NSIS_HOOK_PREINSTALL");
-    expect(preinstall).toMatch(/Rename\s+"\$INSTDIR\\agentboard-mcp\.exe"/);
-    expect(preinstall).toMatch(/Delete\s+\/REBOOTOK\s+"\$INSTDIR\\agentboard-mcp\.exe\./);
+    expect(preinstall).toContain(`Rename "${EXE}" "${EXE}.old"`);
+    expect(preinstall).toContain(`Delete /REBOOTOK "${EXE}.old"`);
+  });
+
+  // Si un MCP apartado en una actualización anterior sigue vivo, el .old no se puede borrar
+  // y el Rename fallaría por existir ya el destino.
+  it("aparta antes un .old que siga en uso para que el Rename no falle", () => {
+    const preinstall = macro("NSIS_HOOK_PREINSTALL");
+    const staleAside = preinstall.indexOf(`Rename "${EXE}.old" "${EXE}.`);
+    expect(staleAside).toBeGreaterThan(-1);
+    expect(staleAside).toBeLessThan(preinstall.indexOf(`Rename "${EXE}" "${EXE}.old"`));
   });
 
   it("al desinstalar no deja atrás el MCP aunque esté en uso", () => {
     const uninstall = macro("NSIS_HOOK_PREUNINSTALL") + macro("NSIS_HOOK_POSTUNINSTALL");
-    expect(uninstall).toMatch(/agentboard-mcp\.exe/);
-    expect(uninstall).toMatch(/Delete\s+\/REBOOTOK/);
+    expect(uninstall).toContain(`Delete /REBOOTOK "${EXE}"`);
   });
 });

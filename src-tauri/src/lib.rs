@@ -33,6 +33,8 @@ pub fn run() {
     telemetry::init();
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .setup(|app| {
             db::remove_legacy_db();
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Permisos de la ventana principal y del panel de la bandeja",
   "windows": ["main", "panel"],
-  "permissions": ["core:default", "notification:default"]
+  "permissions": ["core:default", "notification:default", "updater:default", "process:allow-restart"]
 }

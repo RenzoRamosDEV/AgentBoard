@@ -7,10 +7,12 @@ import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
 import "@fontsource/ibm-plex-mono/500.css";
 import App from "./App";
+import { reflectVisibility } from "./lib/live";
 import { TrayPanel } from "./views/TrayPanel";
 import "./styles.css";
 
 async function start() {
+  reflectVisibility(document);
   const params = new URLSearchParams(window.location.search);
   const probe = import.meta.env.DEV && params.get("probe") === "1";
   // En `npm run dev` (o en la build `perf` de medición) desde un navegador, fuera de Tauri, se usan datos de ejemplo.

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, subscribeApp, subscribeTray, whenVisible, type Listen } from "../live";
+import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, reflectVisibility, subscribeApp, subscribeTray, whenVisible, type Listen } from "../live";
 import { readFileSync } from "node:fs";
 import { createQueryStore } from "../query";
 
@@ -88,5 +88,56 @@ describe("Hoy en directo en reposo", () => {
     expect(fn).not.toHaveBeenCalled();
     whenVisible({ visibilityState: "visible" }, fn);
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** Doble de `document` con el elemento raíz y los oyentes de `visibilitychange`. */
+function fakeVisibilityDoc(visibilityState: "visible" | "hidden") {
+  const attrs = new Set<string>();
+  const listeners = new Set<() => void>();
+  return {
+    visibilityState: visibilityState as string,
+    documentElement: { toggleAttribute: (name: string, force: boolean) => (force ? attrs.add(name) : attrs.delete(name), force) },
+    addEventListener: (type: string, cb: () => void) => type === "visibilitychange" && listeners.add(cb),
+    removeEventListener: (type: string, cb: () => void) => type === "visibilitychange" && listeners.delete(cb),
+    attrs,
+    listeners,
+    set(state: "visible" | "hidden") {
+      this.visibilityState = state;
+      listeners.forEach((cb) => cb());
+    },
+  };
+}
+
+describe("reflectVisibility", () => {
+  it.each([
+    ["visible", false],
+    ["hidden", true],
+  ] as const)("al instalarse con el documento %s, data-hidden = %s", (state, hidden) => {
+    const doc = fakeVisibilityDoc(state);
+    reflectVisibility(doc);
+    expect(doc.attrs.has("data-hidden")).toBe(hidden);
+  });
+
+  it("marca y desmarca data-hidden con cada visibilitychange", () => {
+    const doc = fakeVisibilityDoc("visible");
+    reflectVisibility(doc);
+    doc.set("hidden");
+    expect([...doc.attrs]).toEqual(["data-hidden"]);
+    doc.set("visible");
+    expect([...doc.attrs]).toEqual([]);
+  });
+
+  it("la baja quita el oyente y deja de reflejar cambios", () => {
+    const doc = fakeVisibilityDoc("visible");
+    const off = reflectVisibility(doc);
+    off();
+    expect(doc.listeners.size).toBe(0);
+    doc.set("hidden");
+    expect(doc.attrs.size).toBe(0);
+  });
+
+  it("se instala al arrancar la interfaz", () => {
+    expect(source("../../main.tsx")).toMatch(/reflectVisibility\(document\)/);
   });
 });

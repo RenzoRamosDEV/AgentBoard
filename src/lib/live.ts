@@ -50,3 +50,19 @@ export function subscribeTray(listen: Listen, bump: () => void): () => void {
 export function whenVisible(doc: { visibilityState: string }, fn: () => void) {
   if (doc.visibilityState !== "hidden") fn();
 }
+
+/** Lo que usa `reflectVisibility` de `document` (inyectable en los tests). */
+export interface VisibilityRoot {
+  visibilityState: string;
+  documentElement: { toggleAttribute(name: string, force: boolean): boolean };
+  addEventListener(type: "visibilitychange", cb: () => void): void;
+  removeEventListener(type: "visibilitychange", cb: () => void): void;
+}
+
+/** Pone `data-hidden` en la raíz mientras el documento está oculto (el CSS pausa así las animaciones). */
+export function reflectVisibility(doc: VisibilityRoot): () => void {
+  const sync = () => doc.documentElement.toggleAttribute("data-hidden", doc.visibilityState === "hidden");
+  sync();
+  doc.addEventListener("visibilitychange", sync);
+  return () => doc.removeEventListener("visibilitychange", sync);
+}

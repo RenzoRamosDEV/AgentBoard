@@ -131,10 +131,17 @@ fn panel_origin(cursor: (i32, i32), panel: (i32, i32), area: WorkArea) -> (i32, 
 
 fn axis_origin(cursor: i32, size: i32, start: i32, len: i32) -> i32 {
     let far = start + len - PANEL_MARGIN;
-    let preferred = if cursor + size <= far { cursor } else { cursor - size };
+    let preferred = if cursor + size <= far {
+        cursor
+    } else {
+        cursor - size
+    };
     // Si no cabe con márgenes, manda el borde lejano (la barra de tareas suele estar
     // abajo/derecha) salvo que el panel se saliera por el inicio del área.
-    preferred.max(start + PANEL_MARGIN).min(far - size).max(start)
+    preferred
+        .max(start + PANEL_MARGIN)
+        .min(far - size)
+        .max(start)
 }
 
 #[cfg(test)]
@@ -151,7 +158,12 @@ mod tests {
 
     /// 1920x1080 con la barra de tareas abajo (40 px): área útil 1920x1040.
     fn bottom_taskbar() -> WorkArea {
-        WorkArea { x: 0, y: 0, width: 1920, height: 1040 }
+        WorkArea {
+            x: 0,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        }
     }
 
     #[test]
@@ -164,25 +176,52 @@ mod tests {
 
     #[test]
     fn barra_arriba_cursor_en_la_bandeja_abre_debajo_de_la_barra() {
-        let area = WorkArea { x: 0, y: 40, width: 1920, height: 1040 };
-        assert_eq!(panel_origin((1800, 20), PANEL_SIZE, area), (1800 - 360, 40 + 12));
+        let area = WorkArea {
+            x: 0,
+            y: 40,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(
+            panel_origin((1800, 20), PANEL_SIZE, area),
+            (1800 - 360, 40 + 12)
+        );
     }
 
     #[test]
     fn barra_a_la_derecha_abre_a_la_izquierda_del_cursor() {
-        let area = WorkArea { x: 0, y: 0, width: 1860, height: 1080 };
-        assert_eq!(panel_origin((1890, 1000), PANEL_SIZE, area), (1860 - 12 - 360, 1000 - 500));
+        let area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 1860,
+            height: 1080,
+        };
+        assert_eq!(
+            panel_origin((1890, 1000), PANEL_SIZE, area),
+            (1860 - 12 - 360, 1000 - 500)
+        );
     }
 
     #[test]
     fn barra_a_la_izquierda_abre_a_la_derecha_de_la_barra() {
-        let area = WorkArea { x: 60, y: 0, width: 1860, height: 1080 };
-        assert_eq!(panel_origin((30, 1000), PANEL_SIZE, area), (60 + 12, 1000 - 500));
+        let area = WorkArea {
+            x: 60,
+            y: 0,
+            width: 1860,
+            height: 1080,
+        };
+        assert_eq!(
+            panel_origin((30, 1000), PANEL_SIZE, area),
+            (60 + 12, 1000 - 500)
+        );
     }
 
     #[test]
     fn cursor_en_medio_abre_en_el_cursor() {
-        assert_eq!(panel_origin((900, 400), PANEL_SIZE, bottom_taskbar()), (900, 400));
+        assert_eq!(
+            panel_origin((900, 400), PANEL_SIZE, bottom_taskbar()),
+            (900, 400)
+        );
     }
 
     #[test]
@@ -202,27 +241,53 @@ mod tests {
 
     #[test]
     fn panel_que_ocupa_el_area_justa_con_margenes() {
-        let area = WorkArea { x: 0, y: 0, width: 360 + 24, height: 500 + 24 };
+        let area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 360 + 24,
+            height: 500 + 24,
+        };
         assert_eq!(panel_origin((300, 300), PANEL_SIZE, area), (12, 12));
     }
 
     #[test]
     fn panel_un_pixel_mayor_que_el_area_con_margenes_respeta_el_borde_lejano() {
-        let area = WorkArea { x: 0, y: 0, width: 360 + 23, height: 500 + 23 };
+        let area = WorkArea {
+            x: 0,
+            y: 0,
+            width: 360 + 23,
+            height: 500 + 23,
+        };
         assert_eq!(panel_origin((300, 300), PANEL_SIZE, area), (11, 11));
     }
 
     #[test]
     fn panel_mayor_que_el_area_se_queda_en_su_origen() {
-        let area = WorkArea { x: 100, y: 50, width: 300, height: 400 };
+        let area = WorkArea {
+            x: 100,
+            y: 50,
+            width: 300,
+            height: 400,
+        };
         assert_eq!(panel_origin((350, 420), PANEL_SIZE, area), (100, 50));
     }
 
     #[test]
     fn monitor_secundario_a_la_izquierda_con_origen_negativo() {
-        let area = WorkArea { x: -1920, y: 0, width: 1920, height: 1040 };
-        assert_eq!(panel_origin((-100, 1060), PANEL_SIZE, area), (-100 - 360, 1040 - 12 - 500));
+        let area = WorkArea {
+            x: -1920,
+            y: 0,
+            width: 1920,
+            height: 1040,
+        };
+        assert_eq!(
+            panel_origin((-100, 1060), PANEL_SIZE, area),
+            (-100 - 360, 1040 - 12 - 500)
+        );
         assert_eq!(panel_origin((-1900, 10), PANEL_SIZE, area), (-1900, 12));
-        assert_eq!(panel_origin((-1915, 10), PANEL_SIZE, area), (-1920 + 12, 12));
+        assert_eq!(
+            panel_origin((-1915, 10), PANEL_SIZE, area),
+            (-1920 + 12, 12)
+        );
     }
 }

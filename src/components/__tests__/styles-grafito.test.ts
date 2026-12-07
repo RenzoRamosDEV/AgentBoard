@@ -5,36 +5,43 @@ const css = readFileSync(new URL("../../styles.css", import.meta.url), "utf8");
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
+/** Bloques de primer nivel (reglas y at-rules) con su preludio normalizado y su cuerpo sin tocar. */
+function topLevelBlocks(source: string): { prelude: string; body: string }[] {
+  const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
+  const out: { prelude: string; body: string }[] = [];
+  let depth = 0;
+  let start = 0;
+  let prelude = "";
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "{") {
+      if (depth === 0) {
+        prelude = squash(text.slice(start, i));
+        start = i + 1;
+      }
+      depth++;
+    } else if (text[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        out.push({ prelude, body: text.slice(start, i) });
+        start = i + 1;
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * Declaraciones de primer nivel (fuera de @media) cuyo selector, o alguno de su lista
  * separada por comas, es exactamente `selector`. Si aparece varias veces, gana la última.
  */
 function declarations(source: string, selector: string): Record<string, string> {
-  const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
   const out: Record<string, string> = {};
-  let depth = 0;
-  let start = 0;
-  let prelude = "";
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === "{") {
-      if (depth === 0) prelude = text.slice(start, i);
-      depth++;
-      start = i + 1;
-    } else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        const body = text.slice(start, i);
-        const selectors = prelude.split(",").map(squash);
-        if (!prelude.trim().startsWith("@") && selectors.includes(squash(selector))) {
-          for (const decl of body.split(";")) {
-            const colon = decl.indexOf(":");
-            if (colon < 0) continue;
-            out[squash(decl.slice(0, colon))] = squash(decl.slice(colon + 1));
-          }
-        }
-      }
-      start = i + 1;
+  for (const { prelude, body } of topLevelBlocks(source)) {
+    if (prelude.startsWith("@") || !prelude.split(",").map(squash).includes(squash(selector))) continue;
+    for (const decl of body.split(";")) {
+      const colon = decl.indexOf(":");
+      if (colon < 0) continue;
+      out[squash(decl.slice(0, colon))] = squash(decl.slice(colon + 1));
     }
   }
   return out;
@@ -350,5 +357,61 @@ describe("menú lateral con el acento de las tarjetas", () => {
   ])("el elemento activo no cambia padding, margen ni borde %s", (_, decls) => {
     const found = decls();
     expect(["padding", "padding-left", "margin", "margin-left", "border", "border-left"].filter((prop) => prop in found)).toEqual([]);
+  });
+});
+
+describe("helper topLevelBlocks", () => {
+  it("devuelve reglas y at-rules de primer nivel con el cuerpo anidado completo", () => {
+    const sample = "/* x { } */ .a { color: red; } @supports  not (x) { * { b: 1; } }";
+    expect(topLevelBlocks(sample)).toEqual([
+      { prelude: ".a", body: " color: red; " },
+      { prelude: "@supports not (x)", body: " * { b: 1; } " },
+    ]);
+  });
+});
+
+describe("barras de scroll finas en color de acento", () => {
+  const FALLBACK = "@supports not selector(::-webkit-scrollbar)";
+  const scrollbarBlocks = () => topLevelBlocks(css).filter(({ prelude }) => prelude.includes("scrollbar"));
+  const fallbackBody = () => topLevelBlocks(css).find(({ prelude }) => prelude === FALLBACK)?.body ?? "";
+
+  it.each([
+    ["::-webkit-scrollbar", { width: "6px", height: "6px" }],
+    ["::-webkit-scrollbar-track", { background: "transparent" }],
+    ["::-webkit-scrollbar-corner", { background: "transparent" }],
+    ["::-webkit-scrollbar-button", { display: "none", width: "0", height: "0" }],
+    ["::-webkit-scrollbar-thumb", { background: "color-mix(in srgb, var(--accent) 70%, transparent)", "border-radius": "3px" }],
+  ])("%s declara exactamente los valores esperados", (selector, expected) => {
+    expect(declarations(css, selector)).toEqual(expected);
+  });
+
+  it("::-webkit-scrollbar-thumb:hover pasa al acento opaco sin cambiar el grosor", () => {
+    const hover = declarations(css, "::-webkit-scrollbar-thumb:hover");
+    expect(hover.background).toBe("var(--accent)");
+    expect([hover.width, hover.height].filter((v) => v !== undefined && v !== "6px")).toEqual([]);
+  });
+
+  it(`el fallback estándar vive en ${FALLBACK} con barra fina en acento sobre carril transparente`, () => {
+    expect(declarations(fallbackBody(), "*")).toEqual({
+      "scrollbar-width": "thin",
+      "scrollbar-color": "var(--accent) transparent",
+    });
+  });
+
+  it("scrollbar-width y scrollbar-color no aparecen fuera del fallback", () => {
+    const outside = topLevelBlocks(css)
+      .filter(({ prelude }) => prelude !== FALLBACK)
+      .map(({ prelude, body }) => `${prelude}{${body}}`)
+      .join("\n");
+    expect(outside).not.toMatch(/scrollbar-(width|color)\s*:/);
+  });
+
+  it("el bloque de scrollbar no usa literales de color, solo el token de acento y transparent", () => {
+    const blocks = scrollbarBlocks();
+    expect(blocks.length).toBeGreaterThan(0);
+    const values = blocks.map(({ body }) => body.replace(/[\w-]+\s*:/g, " ").replace(/var\(--[\w-]+\)/g, " ")).join(" ");
+    const words = values.match(/[a-z][a-z-]*/gi) ?? [];
+    expect(words.filter((w) => !["transparent", "color-mix", "in", "srgb", "none", "thin", "px"].includes(w))).toEqual([]);
+    expect(values).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
   });
 });

@@ -650,3 +650,14 @@ kbd,
   .page-title-row .compare-pill { display: none; }
   .split-table { min-width: 0; flex-basis: 100%; }
 }
+
+/* Barras de scroll: línea fina en el color de acento. */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--accent) 70%, transparent); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); }
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--accent) transparent; }
+}

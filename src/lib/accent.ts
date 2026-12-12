@@ -1,0 +1,76 @@
+/** Color de acento: lectura de HEX, contraste WCAG y ajuste automático hasta AA sobre el fondo. */
+
+export const DEFAULT_ACCENT = "#f2a33a";
+export const BACKGROUND = "#0f0f10";
+const WHITE = "#ffffff";
+const AA = 4.5;
+const MAX_STEPS = 30;
+const STEP = 0.06;
+
+export const PRESETS: { name: string; hex: string }[] = [
+  { name: "Naranja", hex: "#f2a33a" },
+  { name: "Ámbar", hex: "#e8c547" },
+  { name: "Verde", hex: "#57c785" },
+  { name: "Turquesa", hex: "#3cc7c0" },
+  { name: "Azul", hex: "#5b9cf5" },
+  { name: "Índigo", hex: "#7c86f0" },
+  { name: "Violeta", hex: "#a77cf0" },
+  { name: "Rosa", hex: "#ec6fb0" },
+  { name: "Coral", hex: "#f2735e" },
+];
+
+export interface AccentSet {
+  /** Color que se aplica (el elegido o su versión aclarada). */
+  accent: string;
+  /** Color elegido, normalizado a `#rrggbb`. */
+  raw: string;
+  adjusted: boolean;
+  /** Contraste del acento aplicado sobre el fondo, con un decimal. */
+  ratio: number;
+  /** Texto sobre el acento. */
+  ink: string;
+}
+
+/** `#RGB` o `#RRGGBB` (sin distinguir mayúsculas) a `#rrggbb`; `null` si no es un color. */
+export function parseHex(input: string): string | null {
+  const s = input.trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/.test(s)) return `#${[...s.slice(1)].map((c) => c + c).join("")}`;
+  return null;
+}
+
+const channels = (hex: string): [number, number, number] => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+
+const toHex = (rgb: number[]) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+const linear = (v: number) => {
+  const c = v / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+
+const luminance = (rgb: number[]) => 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
+
+const ratioOf = (a: number[], b: number[]) => {
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
+
+/** Contraste WCAG entre dos colores `#rrggbb`. */
+export const contrast = (a: string, b: string) => ratioOf(channels(a), channels(b));
+
+/** Texto de mayor contraste sobre `hex`: el del fondo o blanco. */
+export const inkFor = (hex: string) => (contrast(hex, BACKGROUND) >= contrast(hex, WHITE) ? BACKGROUND : WHITE);
+
+/** El acento a aplicar para `input`, aclarado con blanco en pasos del 6 % hasta `target` (como mucho `maxSteps`). */
+export function accentSet(input: string, target = AA, maxSteps = MAX_STEPS): AccentSet {
+  const raw = parseHex(input) ?? DEFAULT_ACCENT;
+  const bg = channels(BACKGROUND);
+  let rgb: number[] = channels(raw);
+  let steps = 0;
+  while (ratioOf(rgb, bg) < target && steps < maxSteps) {
+    rgb = rgb.map((c) => c + (255 - c) * STEP);
+    steps++;
+  }
+  const accent = steps ? toHex(rgb) : raw;
+  return { accent, raw, adjusted: steps > 0, ratio: Math.round(contrast(accent, BACKGROUND) * 10) / 10, ink: inkFor(accent) };
+}

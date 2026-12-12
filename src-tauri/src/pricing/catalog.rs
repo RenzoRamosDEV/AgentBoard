@@ -206,7 +206,8 @@ impl Catalog {
         Catalog::new(entries)
     }
 
-    /// Precio de un modelo guardado: pasos 2-8 y, sin acierto, los mismos sin sufijo de variante.
+    /// Precio de un modelo guardado: pasos 1-7 de la cascada y, sin acierto, los mismos sin sufijo
+    /// de variante (paso 8).
     pub fn resolve(&self, model: &str) -> Option<&Entry> {
         self.resolve_once(model)
             .or_else(|| self.resolve_once(strip_variant_suffix(model)?))

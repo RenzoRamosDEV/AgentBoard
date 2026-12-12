@@ -267,7 +267,8 @@ impl Target {
     }
 }
 
-/// Abre la conexión de escritura y deja la base lista (migraciones, precios, zona, derivados).
+/// Abre la conexión de escritura y deja la base lista (migraciones, zona y derivados); los
+/// precios los materializa después `pricing::sync_prices`.
 pub fn open_writer(target: &Target) -> Result<Connection> {
     let conn = target.connect()?;
     configure_writer(&conn, matches!(target, Target::File(_)))?;

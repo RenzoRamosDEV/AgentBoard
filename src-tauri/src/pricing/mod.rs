@@ -852,11 +852,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn un_precio_por_defecto_distinto_recalcula_solo_ese_modelo() {
+    fn un_precio_del_catalogo_distinto_recalcula_solo_ese_modelo() {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
         sync_prices(&conn, &old_table()).unwrap();
-        // Caché de una versión con otro precio por defecto de Haiku y sin el de Opus 4.5.
+        // Caché de una versión con otro precio de catálogo para Haiku y sin el de Opus 4.5.
         conn.execute_batch(
             "UPDATE prices SET input = 99 WHERE model = 'claude-haiku-4-5';
              DELETE FROM prices WHERE model = 'claude-opus-4-5';",

@@ -283,6 +283,25 @@ describe("reintentar una consulta", () => {
   });
 });
 
+describe("peticiones en curso", () => {
+  it("cuenta las pendientes y avisa al empezar y terminar", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    const b = fakeFetch<string>();
+    const seen: number[] = [];
+    store.onPending(() => seen.push(store.pending()));
+    expect(store.pending()).toBe(0);
+    store.subscribe("a", a.fetch, noop);
+    store.subscribe("b", b.fetch, noop);
+    expect(store.pending()).toBe(2);
+    a.calls[0].resolve("x");
+    b.calls[0].reject("e");
+    await flush();
+    expect(store.pending()).toBe(0);
+    expect(seen).toEqual([1, 2, 1, 0]);
+  });
+});
+
 describe("clave de un filtro", () => {
   const base = { from: 1, to: 2, agents: ["a", "b"], projects: [1, 2] };
 

@@ -39,6 +39,9 @@ export interface QueryStore {
   /** «Reintentar»: solo `id` queda obsoleto y se vuelve a pedir si está montado. */
   invalidate(id: string): void;
   onGeneration(listener: () => void): () => void;
+  /** Peticiones aún sin respuesta (indicador de actividad de la barra superior). */
+  pending(): number;
+  onPending(listener: () => void): () => void;
 }
 
 const EMPTY: QuerySnapshot = { data: undefined, error: null };
@@ -46,6 +49,12 @@ const EMPTY: QuerySnapshot = { data: undefined, error: null };
 export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 600_000 }: { now?: () => number; maxEntries?: number; staleMs?: number } = {}): QueryStore {
   const entries = new Map<string, Entry>();
   const generationListeners = new Set<() => void>();
+  const pendingListeners = new Set<() => void>();
+  let inFlight = 0;
+  const setInFlight = (n: number) => {
+    inFlight = n;
+    pendingListeners.forEach((l) => l());
+  };
   let gen = 0;
   let tick = 0;
 
@@ -60,7 +69,10 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
     if (fresh(e) || e.inflightGeneration === gen) return;
     const g = gen;
     e.inflightGeneration = g;
-    e.fetcher().then(
+    setInFlight(inFlight + 1);
+    e.fetcher()
+      .finally(() => setInFlight(inFlight - 1))
+      .then(
       (data) => {
         if (e.inflightGeneration === g) e.inflightGeneration = -1;
         if (g < e.dataGeneration) return;
@@ -125,6 +137,11 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
       e.dataGeneration = -1;
       e.inflightGeneration = -1;
       if (e.listeners.size) load(e);
+    },
+    pending: () => inFlight,
+    onPending(listener) {
+      pendingListeners.add(listener);
+      return () => pendingListeners.delete(listener);
     },
     onGeneration(listener) {
       generationListeners.add(listener);

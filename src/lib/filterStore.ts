@@ -87,6 +87,7 @@ export function createFilterStore(storage: Storage | null) {
       }
     },
     toggleAgent: (id: string) => set({ hiddenAgents: toggled(state.hiddenAgents, id) }),
+    showAllAgents: () => set({ hiddenAgents: new Set() }),
     toggleProject: (id: number) => set({ hiddenProjects: toggled(state.hiddenProjects, id) }),
     onlyProject: (id: number | null, all: number[]) => set({ hiddenProjects: new Set(id === null ? [] : all.filter((p) => p !== id)) }),
     /** El filtro de las consultas; el mismo objeto mientras no cambie su clave. */

@@ -52,6 +52,14 @@ describe("almacén de filtro: acciones", () => {
     expect(store.get().period).toEqual({ kind: "7d" });
   });
 
+  it("showAllAgents vuelve a mostrar todos los agentes", () => {
+    const store = createFilterStore(fakeStorage());
+    store.toggleAgent("a");
+    store.toggleAgent("b");
+    store.showAllAgents();
+    expect(store.get().hiddenAgents.size).toBe(0);
+  });
+
   it("setPeriod guarda el periodo y otro arranque lo recupera", () => {
     const storage = fakeStorage();
     createFilterStore(storage).setPeriod({ kind: "90d" });

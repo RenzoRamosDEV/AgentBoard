@@ -67,7 +67,7 @@ describe("CommandPalette", () => {
     render(<CommandPalette items={items} onPick={vi.fn()} onClose={onClose} />);
     const input = screen.getByRole("combobox");
     fireEvent.change(input, { target: { value: "zzz" } });
-    expect(screen.getByText("Sin resultados para «zzz»")).toBeTruthy();
+    expect(screen.getByText("Sin resultados. Prueba con el nombre de un proyecto o «7 días».")).toBeTruthy();
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
   });

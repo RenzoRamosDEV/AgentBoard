@@ -98,7 +98,7 @@ export function CommandPalette({ items, onPick, onClose }: { items: PaletteItem<
           <kbd>Esc</kbd>
         </div>
         <div className="palette-list" id={`${base}-list`} role="listbox" aria-label={t("Resultados")}>
-          {flat.length === 0 && <p className="palette-empty">{t("Sin resultados para «{q}»", { q: query })}</p>}
+          {flat.length === 0 && <p className="palette-empty">{t("Sin resultados. Prueba con el nombre de un proyecto o «7 días».")}</p>}
           {groups.map((g) => (
             <div key={g.group} role="group" aria-label={t(g.group)}>
               <div className="palette-group" aria-hidden>

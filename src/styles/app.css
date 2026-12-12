@@ -534,3 +534,4 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .insight-severity { font-size: var(--fs-label); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-label); }
 .insight-title { margin: 0; font-size: 13.5px; font-weight: 600; }
 .insight-text { margin: 0 0 6px; font-size: 12.5px; color: var(--text-secondary); }
+.filter-note { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-label); color: var(--accent); }

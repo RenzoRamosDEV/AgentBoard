@@ -20,6 +20,15 @@ const snapshotWith = (patch: (s: Record<string, unknown>) => void) => (a: Record
 };
 
 describe("Resumen", () => {
+  it("panel de GitHub en la columna lateral; «Conectar GitHub» abre su sección de Ajustes", async () => {
+    backend();
+    const { nav } = renderScreen(Overview, { settings: { ...SETTINGS, githubUser: null } });
+    const aside = await screen.findByRole("complementary", { name: "GitHub" });
+    expect(aside.closest(".overview-layout")).toBeTruthy();
+    fireEvent.click(within(aside).getByRole("button", { name: "Conectar GitHub" }));
+    expect(nav.openSettings).toHaveBeenCalledWith("github");
+  });
+
   it("seis KPIs en orden con el gasto en acento y asterisco por modelos sin precio", async () => {
     backend();
     renderScreen(Overview);

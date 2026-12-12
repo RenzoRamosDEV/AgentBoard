@@ -30,6 +30,16 @@ export const resolveLang = (setting: LangSetting): Lang => (setting === "system"
 type Dict = Record<string, string>;
 
 const en: Dict = {
+  "Snapshot": "Snapshot",
+  "Manual": "Manual",
+  "Catálogo: {origen} · actualizado {fecha}": "Catalog: {origen} · updated {fecha}",
+  "en vivo": "live",
+  "en caché": "cached",
+  "integrado": "built-in",
+  "Actualizar precios": "Update prices",
+  "Actualizando…": "Updating…",
+  "Precios actualizados.": "Prices updated.",
+  "No se pudieron actualizar los precios: {e}": "Could not update prices: {e}",
   // Panel lateral
   Apartados: "Sections",
   "Colapsar panel": "Collapse panel",
@@ -347,7 +357,6 @@ const en: Dict = {
   "Modelo nuevo": "New model",
   "Nombre del modelo, p. ej. kimi-k2": "Model name, e.g. kimi-k2",
   "Origen": "Source",
-  "Por defecto": "Default",
   "Por proyecto y agente": "By project and agent",
   "Precio restablecido.": "Price reset.",
   "Precios guardados: los costes ya están recalculados.": "Prices saved: costs are already recalculated.",
@@ -366,7 +375,6 @@ const en: Dict = {
   "Todos tienen ya presupuesto": "All already have a budget",
   "USD por millón de tokens · un cambio recalcula todos los costes al momento": "USD per million tokens · a change recalculates every cost instantly",
   "USD/mes": "USD/month",
-  "Ver también los {n} modelos con precio por defecto que no has usado": "Also show the {n} default-priced models you haven't used",
   "se guardan en settings.json": "saved in settings.json",
   "{campo} de {modelo}": "{campo} for {modelo}",
   "{s} de {b}": "{s} of {b}",
@@ -466,6 +474,16 @@ const en: Dict = {
 };
 
 const pt: Dict = {
+  "Snapshot": "Snapshot",
+  "Manual": "Manual",
+  "Catálogo: {origen} · actualizado {fecha}": "Catálogo: {origen} · atualizado {fecha}",
+  "en vivo": "ao vivo",
+  "en caché": "em cache",
+  "integrado": "integrado",
+  "Actualizar precios": "Atualizar preços",
+  "Actualizando…": "Atualizando…",
+  "Precios actualizados.": "Preços atualizados.",
+  "No se pudieron actualizar los precios: {e}": "Não foi possível atualizar os preços: {e}",
   Apartados: "Seções",
   "Colapsar panel": "Recolher painel",
   "Expandir panel": "Expandir painel",
@@ -771,7 +789,6 @@ const pt: Dict = {
   "Modelo nuevo": "Modelo novo",
   "Nombre del modelo, p. ej. kimi-k2": "Nome do modelo, ex. kimi-k2",
   "Origen": "Origem",
-  "Por defecto": "Padrão",
   "Por proyecto y agente": "Por projeto e agente",
   "Precio restablecido.": "Preço restaurado.",
   "Precios guardados: los costes ya están recalculados.": "Preços salvos: os custos já foram recalculados.",
@@ -790,7 +807,6 @@ const pt: Dict = {
   "Todos tienen ya presupuesto": "Todos já têm orçamento",
   "USD por millón de tokens · un cambio recalcula todos los costes al momento": "USD por milhão de tokens · uma mudança recalcula todos os custos na hora",
   "USD/mes": "USD/mês",
-  "Ver también los {n} modelos con precio por defecto que no has usado": "Ver também os {n} modelos com preço padrão que você não usou",
   "se guardan en settings.json": "salvos em settings.json",
   "{campo} de {modelo}": "{campo} de {modelo}",
   "{s} de {b}": "{s} de {b}",
@@ -890,6 +906,16 @@ const pt: Dict = {
 };
 
 const fr: Dict = {
+  "Snapshot": "Snapshot",
+  "Manual": "Manuel",
+  "Catálogo: {origen} · actualizado {fecha}": "Catalogue : {origen} · mis à jour {fecha}",
+  "en vivo": "en direct",
+  "en caché": "en cache",
+  "integrado": "intégré",
+  "Actualizar precios": "Mettre à jour les prix",
+  "Actualizando…": "Mise à jour…",
+  "Precios actualizados.": "Prix mis à jour.",
+  "No se pudieron actualizar los precios: {e}": "Impossible de mettre à jour les prix : {e}",
   Apartados: "Sections",
   "Colapsar panel": "Réduire le panneau",
   "Expandir panel": "Développer le panneau",
@@ -1195,7 +1221,6 @@ const fr: Dict = {
   "Modelo nuevo": "Nouveau modèle",
   "Nombre del modelo, p. ej. kimi-k2": "Nom du modèle, ex. kimi-k2",
   "Origen": "Origine",
-  "Por defecto": "Par défaut",
   "Por proyecto y agente": "Par projet et agent",
   "Precio restablecido.": "Prix réinitialisé.",
   "Precios guardados: los costes ya están recalculados.": "Prix enregistrés : les coûts sont déjà recalculés.",
@@ -1214,7 +1239,6 @@ const fr: Dict = {
   "Todos tienen ya presupuesto": "Tous ont déjà un budget",
   "USD por millón de tokens · un cambio recalcula todos los costes al momento": "USD par million de tokens · un changement recalcule tous les coûts immédiatement",
   "USD/mes": "USD/mois",
-  "Ver también los {n} modelos con precio por defecto que no has usado": "Voir aussi les {n} modèles à prix par défaut non utilisés",
   "se guardan en settings.json": "enregistrés dans settings.json",
   "{campo} de {modelo}": "{campo} de {modelo}",
   "{s} de {b}": "{s} sur {b}",
@@ -1322,6 +1346,9 @@ export const setLang = (l: Lang) => {
 export const getLang = () => current;
 
 /** Traduce `key` (texto en español) al idioma activo y sustituye `{var}`. */
+/** El idioma tiene traducción propia para `key` (el español es la clave y no la necesita). */
+export const hasTranslation = (lang: Exclude<Lang, "es">, key: string) => Object.hasOwn(DICTS[lang], key);
+
 export function t(key: string, vars?: Record<string, string | number>): string {
   let s = DICTS[current][key] ?? key;
   if (vars) for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, String(v));

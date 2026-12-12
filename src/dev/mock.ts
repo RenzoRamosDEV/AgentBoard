@@ -285,13 +285,20 @@ export function installMocks() {
         ];
         // Modelos usados alguna vez desde OpenCode; `big-pickle` además trae su coste.
         const fromOpencode = new Set(["big-pickle", "qwen3-coder", "claude-sonnet-5"]);
-        return base.map(([model, prices, calls]) => {
+        // Origen en el catálogo de algunos modelos; el resto viene de LiteLLM.
+        const origins: Record<string, string> = { "gpt-6.2-sol": "snapshot", "gemini-3.8-flash": "manual", "qwen3-coder": "modelsdev" };
+        // Solo los modelos usados y los editados, como el backend.
+        return base.filter(([model, , calls]) => calls > 0 || overrides.has(model)).map(([model, prices, calls]) => {
           const o = overrides.get(model);
           const p = o ? [o.input, o.output, o.cacheRead, o.cacheWrite, o.cacheWrite1h] : prices;
-          const source = o ? "edited" : prices ? "default" : model === "big-pickle" ? "reported" : "missing";
+          const source = o ? "edited" : prices ? (origins[model] ?? "litellm") : model === "big-pickle" ? "reported" : "missing";
           return { model, prices: p, source, calls, costUsd: p || source === "reported" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
         }).sort((a, b) => Number(b.source === "missing") - Number(a.source === "missing") || b.calls - a.calls);
       }
+      case "pricing_status":
+        return { catalog: "cache", updatedAt: Date.now() - 3 * 3_600_000 };
+      case "refresh_prices":
+        return { catalog: "live", updatedAt: Date.now() };
       case "list_project_summaries":
         return mockProjects();
       case "get_project_detail": {

@@ -273,7 +273,15 @@ export interface Settings {
   memoryOnly: boolean;
 }
 
-export type PriceSource = "default" | "edited" | "reported" | "missing";
+/** Origen de un precio: su entrada en el catálogo, editado por el usuario, coste del agente o sin precio. */
+export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "edited" | "reported" | "missing";
+
+/** Catálogo de precios vigente: descargado en esta sesión, leído de la caché o el integrado. */
+export interface PricingStatus {
+  catalog: "live" | "cache" | "snapshot";
+  /** Epoch ms de la descarga o de la generación del integrado. */
+  updatedAt: number;
+}
 
 export interface PriceRow {
   model: string;
@@ -307,6 +315,8 @@ export const api = {
   agents: (filter: Filter) => invoke<AgentRow[]>("list_agents", { filter }),
   projects: (filter: Filter) => invoke<ProjectRow[]>("list_projects", { filter }),
   prices: (filter: Filter) => invoke<PriceRow[]>("list_prices", { filter }),
+  pricingStatus: () => invoke<PricingStatus>("pricing_status"),
+  refreshPrices: () => invoke<PricingStatus>("refresh_prices"),
   sessions: (filter: Filter, page?: PageRequest, projectKey?: string) =>
     invoke<Page<SessionRow>>("list_sessions", { filter, page, projectKey }),
   sessionTurns: (id: string, page?: { limit?: number; offset?: number }) => invoke<Page<TurnRow>>("list_session_turns", { id, page }),

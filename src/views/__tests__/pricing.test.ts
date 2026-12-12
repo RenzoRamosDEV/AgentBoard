@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { PriceRow } from "../../lib/api";
-import { groupPrices, mergeOverrides, parsePrice } from "../Pricing";
+import type { PriceRow, PriceSource } from "../../lib/api";
+import { fmt } from "../../lib/format";
+import { setLang } from "../../lib/i18n";
+import { catalogStatusText, groupPrices, mergeOverrides, parsePrice, SOURCES, visibleRows } from "../Pricing";
 
 describe("parsePrice", () => {
   it("acepta coma decimal y vacío como 0", () => {
@@ -29,7 +31,7 @@ describe("mergeOverrides", () => {
 });
 
 describe("groupPrices", () => {
-  const row = (model: string, calls = 0, extra: Partial<PriceRow> = {}): PriceRow => ({ model, prices: [1, 2, 0, 0, 0], source: "default", calls, costUsd: calls / 100, opencode: false, ...extra });
+  const row = (model: string, calls = 0, extra: Partial<PriceRow> = {}): PriceRow => ({ model, prices: [1, 2, 0, 0, 0], source: "litellm", calls, costUsd: calls / 100, opencode: false, ...extra });
   const rows = [
     row("modelo-nuevo", 0, { prices: null, source: "missing" }),
     row("kimi-k2", 148, { prices: null, source: "missing" }),
@@ -85,3 +87,48 @@ describe("groupPrices", () => {
     expect(group("claude", out).dirty).toBe(false);
   });
 });
+
+describe("orígenes y catálogo", () => {
+  const row = (model: string, source: PriceSource, calls = 0): PriceRow => ({ model, prices: [1, 2, 0, 0, 0], source, calls, costUsd: calls / 100, opencode: false });
+
+  it("cada origen tiene etiqueta y ya no existe «Por defecto»", () => {
+    const sources: PriceSource[] = ["litellm", "snapshot", "manual", "modelsdev", "edited", "reported", "missing"];
+    expect(Object.keys(SOURCES).sort()).toEqual([...sources].sort());
+    expect([SOURCES.litellm.label, SOURCES.modelsdev.label, SOURCES.snapshot.label, SOURCES.manual.label]).toEqual(["LiteLLM", "models.dev", "Snapshot", "Manual"]);
+  });
+
+  it("reparte por marca los precios de cualquier origen del catálogo", () => {
+    const out = groupPrices([row("claude-x", "snapshot", 1), row("gpt-x", "manual", 1), row("gemini-x", "modelsdev", 1), row("kimi-k2", "missing", 1)], [], {});
+    expect(out.top.map((r) => r.model)).toEqual(["kimi-k2"]);
+    expect(out.groups.map((g) => [g.brand, g.rows.map((r) => r.model)])).toEqual([
+      ["claude", ["claude-x"]],
+      ["gpt", ["gpt-x"]],
+      ["other", ["gemini-x"]],
+    ]);
+  });
+
+  it("muestra todas las filas, sin ocultar las no usadas, y antes los modelos nuevos del borrador", () => {
+    const rows = [row("gpt-5.4", "litellm", 3), row("kimi-k2", "edited", 0)];
+    const out = visibleRows(rows, { "modelo-nuevo": ["", "", "", "", ""], "gpt-5.4": ["9", "", "", "", ""] });
+    expect(out.map((r) => [r.model, r.source])).toEqual([
+      ["modelo-nuevo", "missing"],
+      ["gpt-5.4", "litellm"],
+      ["kimi-k2", "edited"],
+    ]);
+  });
+
+  it("una marca con solo modelos editados sin uso aparece plegada", () => {
+    const out = groupPrices([row("kimi-k2", "edited", 0), row("claude-x", "litellm", 2)], [], {});
+    const other = out.groups.find((g) => g.brand === "other")!;
+    expect([other.rows.map((r) => r.model), other.open]).toEqual([["kimi-k2"], false]);
+  });
+
+  it("el estado del catálogo dice su origen y su fecha", () => {
+    setLang("es");
+    const at = Date.UTC(2026, 11, 12, 10);
+    expect(catalogStatusText({ catalog: "cache", updatedAt: at })).toBe(`Catálogo: en caché · actualizado ${fmt.date(at)}`);
+    expect(catalogStatusText({ catalog: "live", updatedAt: at })).toContain("en vivo");
+    expect(catalogStatusText({ catalog: "snapshot", updatedAt: at })).toContain("integrado");
+  });
+});
+

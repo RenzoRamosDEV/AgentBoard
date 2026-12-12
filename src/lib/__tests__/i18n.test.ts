@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resolveLang, setLang, systemLang, t } from "../i18n";
+import { hasTranslation, resolveLang, setLang, systemLang, t } from "../i18n";
 import { GROUPS, SECTIONS } from "../sections";
 
 describe("i18n", () => {
@@ -48,3 +48,28 @@ describe("textos del panel", () => {
     setLang("es");
   });
 });
+
+describe("textos del catálogo de precios", () => {
+  const texts = [
+    "Snapshot",
+    "Manual",
+    "Catálogo: {origen} · actualizado {fecha}",
+    "en vivo",
+    "en caché",
+    "integrado",
+    "Actualizar precios",
+    "Actualizando…",
+    "Precios actualizados.",
+    "No se pudieron actualizar los precios: {e}",
+  ];
+
+  it.each(["en", "pt", "fr"] as const)("existen en %s", (lang) => {
+    expect(texts.filter((k) => !hasTranslation(lang, k))).toEqual([]);
+  });
+
+  it("ya no quedan los textos de los precios por defecto sin usar", () => {
+    expect(hasTranslation("en", "Por defecto")).toBe(false);
+    expect(hasTranslation("en", "Ver también los {n} modelos con precio por defecto que no has usado")).toBe(false);
+  });
+});
+

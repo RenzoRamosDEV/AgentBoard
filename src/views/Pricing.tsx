@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type AgentRow, type BreakdownRow, type Filter, type PriceOverride, type PriceRow, type ScopedBudget, type Settings } from "../lib/api";
+import { api, type AgentRow, type BreakdownRow, type Filter, type PriceOverride, type PriceRow, type PriceSource, type PricingStatus, type ScopedBudget, type Settings } from "../lib/api";
 import { fmt } from "../lib/format";
 import { filterKey, useQuery } from "../lib/query";
 import { t } from "../lib/i18n";
@@ -14,12 +14,29 @@ const FIELD_LABELS = ["Entrada", "Salida", "Caché lect.", "Caché 5 min", "Cach
 
 type Draft = Record<string, string[]>;
 
-const SOURCES: Record<string, { label: string; className: string }> = {
-  default: { label: "Por defecto", className: "src-default" },
+/** Etiqueta de cada origen; LiteLLM y models.dev son nombres propios y no se traducen. */
+export const SOURCES: Record<PriceSource, { label: string; className: string }> = {
+  litellm: { label: "LiteLLM", className: "src-default" },
+  snapshot: { label: "Snapshot", className: "src-default" },
+  manual: { label: "Manual", className: "src-default" },
+  modelsdev: { label: "models.dev", className: "src-default" },
   edited: { label: "Editado", className: "src-edited" },
   reported: { label: "Coste del agente", className: "src-reported" },
   missing: { label: "Falta precio", className: "src-missing" },
 };
+
+const CATALOG_KINDS: Record<PricingStatus["catalog"], string> = { live: "en vivo", cache: "en caché", snapshot: "integrado" };
+
+/** «Catálogo: en caché · actualizado 12 dic 2026». */
+export function catalogStatusText(status: PricingStatus): string {
+  return t("Catálogo: {origen} · actualizado {fecha}", { origen: t(CATALOG_KINDS[status.catalog]), fecha: fmt.date(status.updatedAt) });
+}
+
+/** Filas de la tabla: primero los modelos nuevos del borrador (aún sin precio) y después todas las del listado. */
+export function visibleRows(rows: PriceRow[], draft: Draft): PriceRow[] {
+  const fresh = Object.keys(draft).filter((m) => !rows.some((r) => r.model === m));
+  return [...fresh.map((model): PriceRow => ({ model, prices: null, source: "missing", calls: 0, costUsd: 0, opencode: false })), ...rows];
+}
 
 /** Texto del campo → número válido (≥ 0); vacío cuenta como 0; `null` si no es válido. */
 export function parsePrice(v: string): number | null {
@@ -126,8 +143,11 @@ export function Pricing({
 }) {
   const pricesQ = useQuery<PriceRow[]>("list_prices", filterKey(filter), () => api.prices(filter));
   const rows = pricesQ.data ?? null;
+  const statusQ = useQuery<PricingStatus>("pricing_status", "", () => api.pricingStatus());
+  // El estado que devolvió el último «Actualizar precios», más reciente que el de la consulta.
+  const [refreshed, setRefreshed] = useState<PricingStatus | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [draft, setDraft] = useState<Draft>({});
-  const [showAll, setShowAll] = useState(false);
   // Solo lo que el usuario ha pulsado; el resto lo decide `groupPrices`.
   const [toggled, setToggled] = useState<Partial<Record<Brand, boolean>>>({});
   const [newModel, setNewModel] = useState("");
@@ -152,13 +172,8 @@ export function Pricing({
 
   const missing = rows.filter((r) => r.source === "missing");
   const missingCalls = missing.reduce((a, r) => a + r.calls, 0);
-  const draftModels = Object.keys(draft).filter((m) => !rows.some((r) => r.model === m));
-  const visible = [
-    ...draftModels.map((model): PriceRow => ({ model, prices: null, source: "missing", calls: 0, costUsd: 0, opencode: false })),
-    ...rows.filter((r) => showAll || r.calls > 0 || r.source !== "default" || draft[r.model]),
-  ];
-  const hidden = rows.length + draftModels.length - visible.length;
-  const { top, groups } = groupPrices(visible, Object.keys(draft), toggled);
+  const { top, groups } = groupPrices(visibleRows(rows, draft), Object.keys(draft), toggled);
+  const status = refreshed ?? statusQ.data ?? null;
   const dirty = Object.keys(draft).length > 0;
   const invalid = Object.values(draft).some((v) => v.some((x) => parsePrice(x) == null));
 
@@ -198,6 +213,20 @@ export function Pricing({
     if (!m || draft[m] || rows.some((r) => r.model === m)) return;
     setDraft({ ...draft, [m]: FIELDS.map(() => "") });
     setNewModel("");
+  };
+
+  const refreshPrices = async () => {
+    setRefreshing(true);
+    setOpError(null);
+    try {
+      setRefreshed(await api.refreshPrices());
+      setNotice(t("Precios actualizados."));
+      setTimeout(() => setNotice(null), 2500);
+    } catch (e) {
+      setOpError(t("No se pudieron actualizar los precios: {e}", { e: String(e) }));
+    } finally {
+      setRefreshing(false);
+    }
   };
 
   /** Lleva el foco al primer precio que falta. */
@@ -309,6 +338,11 @@ export function Pricing({
               <h2>{t("Precios por modelo")}</h2>
               <span className="muted">{t("USD por millón de tokens · un cambio recalcula todos los costes al momento")}</span>
             </div>
+            <div className="topbar-spacer" />
+            {status && <span className="muted small">{catalogStatusText(status)}</span>}
+            <button className="button" onClick={refreshPrices} disabled={refreshing}>
+              {t(refreshing ? "Actualizando…" : "Actualizar precios")}
+            </button>
           </header>
           <div className="toolbar">
             <label className="search">
@@ -341,13 +375,7 @@ export function Pricing({
             </div>
           ))}
           <footer className="pricing-foot">
-            {hidden > 0 ? (
-              <button className="link" onClick={() => setShowAll(true)}>
-                {t("Ver también los {n} modelos con precio por defecto que no has usado", { n: hidden })}
-              </button>
-            ) : (
-              <span />
-            )}
+            <span />
             {settings.priceOverrides.length > 0 &&
               (confirmReset ? (
                 <span className="confirm">

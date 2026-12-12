@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barGap, contribLevel, heatLevel, movingAverage7, niceMax, ticks } from "../chart";
+import { barGap, contribLevel, heatLevel, movingAverage7, niceMax, ticks, topAndRest } from "../chart";
 
 describe("niceMax", () => {
   it.each([
@@ -73,4 +73,19 @@ describe("movingAverage7", () => {
     expect(movingAverage7([2, 4])).toEqual([2, 3]);
     expect(movingAverage7([])).toEqual([]);
   });
+});
+
+describe("topAndRest", () => {
+  const items = [5, 1, 9, 3, 7, 2].map((v, i) => ({ key: `m${i}`, label: `m${i}`, value: v }));
+  it("los 4 mayores y el resto sumado", () => {
+    expect(topAndRest(items, 4, "Resto")).toEqual([
+      { key: "m2", label: "m2", value: 9 },
+      { key: "m4", label: "m4", value: 7 },
+      { key: "m0", label: "m0", value: 5 },
+      { key: "m3", label: "m3", value: 3 },
+      { key: "__rest", label: "Resto", value: 3 },
+    ]);
+  });
+  it("sin resto si caben", () => expect(topAndRest(items.slice(0, 4), 4, "Resto")).toHaveLength(4));
+  it("con 5 elementos el quinto también va a Resto", () => expect(topAndRest(items.slice(0, 5), 4, "Resto").at(-1)).toEqual({ key: "__rest", label: "Resto", value: 1 }));
 });

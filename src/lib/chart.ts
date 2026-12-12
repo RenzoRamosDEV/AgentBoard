@@ -35,3 +35,11 @@ export function movingAverage7(values: number[]): number[] {
     return win.reduce((a, b) => a + b, 0) / win.length;
   });
 }
+
+/** Los `n` de más valor y, si sobran, una fila `__rest` con la suma de los demás. */
+export function topAndRest<T extends { key: string; label: string; value: number }>(items: T[], n: number, restLabel: string): { key: string; label: string; value: number }[] {
+  const sorted = [...items].sort((a, b) => b.value - a.value);
+  const top = sorted.slice(0, n).map(({ key, label, value }) => ({ key, label, value }));
+  const rest = sorted.slice(n);
+  return rest.length ? [...top, { key: "__rest", label: restLabel, value: rest.reduce((a, x) => a + x.value, 0) }] : top;
+}

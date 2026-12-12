@@ -1,0 +1,174 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, ProgressBar, StackedBars, type StackedBar } from "../index";
+import { setLang } from "../../../lib/i18n";
+
+setLang("es");
+
+const bars: StackedBar[] = [
+  {
+    key: "d1",
+    label: "4 dic",
+    segments: [
+      { key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 6 },
+      { key: "codex", label: "Codex", color: "var(--cat-2)", value: 2 },
+    ],
+  },
+  { key: "d2", label: "5 dic", segments: [{ key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 3 }] },
+];
+
+const imgs = () => screen.getAllByRole("img");
+
+describe("StackedBars", () => {
+  it("descripción accesible y segmentos de abajo arriba en el orden dado", () => {
+    const { container } = render(<StackedBars bars={bars} ariaLabel="Coste por día" format={(v) => `${v} USD`} />);
+    expect(screen.getByRole("img", { name: "Coste por día" })).toBeTruthy();
+    const [cc, cx] = [...container.querySelectorAll("[data-bar='d1'] rect.seg")];
+    expect(cc.getAttribute("fill")).toBe("var(--cat-1)");
+    // El primero (Claude Code) está más abajo: su y es mayor.
+    expect(Number(cc.getAttribute("y"))).toBeGreaterThan(Number(cx.getAttribute("y")));
+  });
+
+  it("hover: atenúa las demás barras y el tooltip muestra fecha, series y total", () => {
+    const { container } = render(<StackedBars bars={bars} ariaLabel="x" format={(v) => `${v} USD`} />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d1'] .hit")!);
+    expect(container.querySelector("[data-bar='d2']")!.getAttribute("opacity")).toBe("0.55");
+    expect(container.querySelector("[data-bar='d1']")!.getAttribute("opacity")).toBe("1");
+    const tip = screen.getByRole("tooltip");
+    expect(tip.textContent).toContain("4 dic");
+    expect(tip.textContent).toContain("Claude Code");
+    expect(tip.textContent).toContain("6 USD");
+    expect(tip.querySelector(".tip-total")!.textContent).toContain("8 USD");
+  });
+
+  it("clic en una barra", () => {
+    const onBar = vi.fn();
+    const { container } = render(<StackedBars bars={bars} ariaLabel="x" onBarClick={onBar} />);
+    fireEvent.click(container.querySelector("[data-bar='d2'] .hit")!);
+    expect(onBar).toHaveBeenCalledWith(1);
+  });
+
+  it("líneas de media y presupuesto", () => {
+    const { container } = render(<StackedBars bars={bars} ariaLabel="x" lines={[{ key: "avg", label: "Media móvil 7 días", values: [8, 5.5] }]} threshold={{ value: 5, label: "Presupuesto diario" }} />);
+    expect(container.querySelector("[data-line='avg']")).toBeTruthy();
+    expect(container.querySelector(".threshold")).toBeTruthy();
+  });
+
+  it("sin transiciones de geometría", () => {
+    const { container } = render(<StackedBars bars={bars} ariaLabel="x" />);
+    expect(container.innerHTML).not.toContain("transition");
+  });
+});
+
+describe("AreaLine", () => {
+  it("con marcas en los índices pedidos", () => {
+    const { container } = render(<AreaLine values={[1, 3, 4, 8]} labels={["a", "b", "c", "d"]} ariaLabel="Coste acumulado" markers={[1, 3]} />);
+    expect(screen.getByRole("img", { name: "Coste acumulado" })).toBeTruthy();
+    expect(container.querySelectorAll(".marker")).toHaveLength(2);
+  });
+});
+
+describe("DualAxis", () => {
+  it("barras neutras y línea de acento con sus dos ejes", () => {
+    const { container } = render(<DualAxis labels={["1", "2"]} bars={[3, 5]} line={[1.5, 4]} ariaLabel="Commits y gasto" barLabel="Commits" lineLabel="Gasto en IA" />);
+    expect(screen.getByRole("img", { name: "Commits y gasto" })).toBeTruthy();
+    expect(container.querySelectorAll(".bar")).toHaveLength(2);
+    expect(container.querySelector("path.line")!.getAttribute("stroke")).toBe("var(--accent)");
+    expect(container.querySelector(".axis-left")!.textContent).toContain("Commits");
+    expect(container.querySelector(".axis-right")!.textContent).toContain("Gasto en IA");
+  });
+});
+
+describe("Donut", () => {
+  it("un arco por elemento y el centro", () => {
+    const { container } = render(
+      <Donut
+        ariaLabel="Reparto por modelo"
+        items={[
+          { key: "a", label: "a", value: 3, color: "var(--cat-1)" },
+          { key: "b", label: "b", value: 1, color: "var(--cat-2)" },
+        ]}
+        center="$4.00"
+        centerSub="2 modelos"
+      />,
+    );
+    expect(container.querySelectorAll("path.arc")).toHaveLength(2);
+    expect(screen.getByText("$4.00")).toBeTruthy();
+    expect(screen.getByText("2 modelos")).toBeTruthy();
+  });
+});
+
+describe("HBars y ProgressBar", () => {
+  it("barras proporcionales al máximo", () => {
+    const { container } = render(
+      <HBars
+        ariaLabel="Reparto por agente"
+        items={[
+          { key: "a", label: "Claude Code", value: 10, text: "$10" },
+          { key: "b", label: "Codex", value: 5, text: "$5" },
+        ]}
+      />,
+    );
+    const fills = [...container.querySelectorAll<HTMLElement>(".hbar-fill")].map((x) => x.style.width);
+    expect(fills).toEqual(["100%", "50%"]);
+  });
+
+  it("progreso acotado al 100 %", () => {
+    render(<ProgressBar value={262.4} max={250} label="Presupuesto" tone="error" />);
+    const bar = screen.getByRole("progressbar", { name: "Presupuesto" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("100");
+    expect(bar.className).toContain("progress-error");
+  });
+});
+
+describe("Heatmap", () => {
+  it("celdas con su nivel", () => {
+    const { container } = render(
+      <Heatmap
+        ariaLabel="Actividad por día"
+        rows={[{ key: "coding", label: "Coding" }]}
+        cols={[
+          { key: "1", label: "1 dic" },
+          { key: "2", label: "2 dic" },
+        ]}
+        value={(_, c) => (c === "1" ? 5 : 10)}
+        format={(v) => String(v)}
+      />,
+    );
+    expect([...container.querySelectorAll("[data-level]")].map((c) => c.getAttribute("data-level"))).toEqual(["3", "4"]);
+  });
+});
+
+describe("ContributionCalendar", () => {
+  const today = new Date(2026, 11, 12);
+  const days = [
+    { date: "2026-12-03", count: 12 },
+    { date: "2026-12-04", count: 7 },
+  ];
+
+  it("26 semanas, nivel por día y anuncio del día con foco", () => {
+    render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    const grid = screen.getByRole("grid", { name: /Contribuciones/ });
+    expect(grid.querySelectorAll("[role='gridcell']")).toHaveLength(26 * 7);
+    const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
+    expect(cell.getAttribute("data-level")).toBe("4");
+    fireEvent.focus(cell);
+    expect(screen.getByText("12 contribuciones el 3 dic 2026", { selector: "[aria-live]" })).toBeTruthy();
+  });
+
+  it("con las flechas se mueve al día siguiente", () => {
+    render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
+    cell.focus();
+    fireEvent.keyDown(cell, { key: "ArrowDown" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("7 contribuciones el 4 dic 2026");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("0 contribuciones el 27 nov 2026");
+  });
+});
+
+it("todos los gráficos tienen role img o grid con nombre", () => {
+  render(<StackedBars bars={bars} ariaLabel="uno" />);
+  expect(imgs().every((x) => x.getAttribute("aria-label"))).toBe(true);
+});

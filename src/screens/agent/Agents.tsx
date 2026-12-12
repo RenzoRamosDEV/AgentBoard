@@ -7,7 +7,7 @@ import { filterKey, useQuery } from "../../lib/query";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { HBars } from "../../components/charts/index";
+import { HBars } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 

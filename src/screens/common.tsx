@@ -5,7 +5,7 @@ import { api, type BreakdownRow, type PriceRow } from "../lib/api";
 import { useFilter, useFilterState } from "../lib/filterStore";
 import { fmt, modelName } from "../lib/format";
 import { topAndRest } from "../lib/chart";
-import { Donut } from "../components/charts/index";
+import { Donut } from "../components/charts";
 import { t } from "../lib/i18n";
 import { screenInfo, type ScreenId } from "../lib/nav";
 import { monthStart, periodRange, type Period } from "../lib/period";

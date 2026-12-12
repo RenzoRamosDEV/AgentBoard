@@ -10,7 +10,7 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Segmented } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { StackedBars } from "../../components/charts/index";
+import { StackedBars } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
 

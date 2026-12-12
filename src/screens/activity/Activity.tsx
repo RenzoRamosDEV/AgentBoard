@@ -5,7 +5,7 @@ import { t } from "../../lib/i18n";
 import { buckets } from "../../lib/series";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { DataTable, type Column } from "../../components/table";
-import { Heatmap } from "../../components/charts/index";
+import { Heatmap } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 

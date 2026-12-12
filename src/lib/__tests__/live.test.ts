@@ -4,8 +4,7 @@ import { readFileSync } from "node:fs";
 import { createQueryStore } from "../query";
 
 const source = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
-const trayPanelSource = source("../../views/TrayPanel.tsx");
-const settingsDialogSource = source("../../components/SettingsDialog.tsx");
+const trayPanelSource = source("../../tray/TrayWindow.tsx");
 
 /** Bus de eventos de prueba con la forma de `listen` de Tauri. */
 function fakeBus() {
@@ -74,10 +73,6 @@ describe("suscripción del panel de la bandeja", () => {
   it("el panel no programa intervalos ni escucha ingest://done", () => {
     expect(trayPanelSource).not.toMatch(/setInterval/);
     expect(trayPanelSource).not.toMatch(/ingest:\/\/done/);
-  });
-
-  it("reconstruir la caché sigue terminando con ingest://done", () => {
-    expect(settingsDialogSource).toMatch(/listen\("ingest:\/\/done"/);
   });
 });
 

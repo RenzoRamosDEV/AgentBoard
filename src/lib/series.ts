@@ -1,6 +1,6 @@
 /** Series temporales del backend convertidas en barras apiladas con cubos vacíos rellenos. */
 import type { SeriesPoint } from "./api";
-import type { StackedBar } from "../components/charts/index";
+import type { StackedBar } from "../components/charts";
 
 export type Bucket = "day" | "hour";
 

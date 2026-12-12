@@ -9,7 +9,7 @@ import { buckets } from "../../lib/series";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column, type Sort } from "../../components/table";
-import { AreaLine, HBars } from "../../components/charts/index";
+import { AreaLine, HBars } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 
 const PAGE = 25;

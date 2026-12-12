@@ -6,7 +6,7 @@ import { retryQuery, useQuery } from "../../lib/query";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { AreaLine } from "../../components/charts/index";
+import { AreaLine } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { sessionColumns } from "../project/ProjectDetail";
 

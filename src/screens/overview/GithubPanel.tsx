@@ -7,7 +7,7 @@ import { identicon } from "../../lib/identicon";
 import { retryQuery, useQuery } from "../../lib/query";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Dialog } from "../../components/controls";
-import { ContributionCalendar } from "../../components/charts/index";
+import { ContributionCalendar } from "../../components/charts";
 
 const CODES: GithubErrorCode[] = ["offline", "not_found", "unauthorized", "rate_limited"];
 export const errorCode = (error: string): GithubErrorCode | null => CODES.find((c) => error.includes(c)) ?? null;

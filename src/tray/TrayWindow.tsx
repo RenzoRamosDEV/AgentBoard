@@ -10,7 +10,7 @@ import { subscribeTray, type Listen } from "../lib/live";
 import { buckets } from "../lib/series";
 import { applyAccent } from "../lib/theme";
 import { todayRanges } from "../lib/today";
-import { AreaLine, ProgressBar } from "../components/charts/index";
+import { AreaLine, ProgressBar } from "../components/charts";
 import { Logo } from "../app/Sidebar";
 
 const HOUR_MS = 3_600_000;

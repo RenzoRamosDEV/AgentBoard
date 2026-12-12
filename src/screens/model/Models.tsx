@@ -5,7 +5,7 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { HBars } from "../../components/charts/index";
+import { HBars } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ModelsShare, Partial, ScreenHeader, useDashboard, usePrices } from "../common";
 

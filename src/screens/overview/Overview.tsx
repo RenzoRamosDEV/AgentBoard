@@ -15,7 +15,7 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { HBars, ProgressBar, StackedBars } from "../../components/charts/index";
+import { HBars, ProgressBar, StackedBars } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
 import { ModelsShare, Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";

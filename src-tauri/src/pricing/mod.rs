@@ -23,6 +23,7 @@ use crate::providers::CallRec;
 use crate::queries::Filter;
 use crate::settings::PriceOverride;
 use anyhow::Result;
+use catalog::Rates;
 use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -96,22 +97,7 @@ pub const DEFAULT_PRICES: &[(&str, f64, f64, f64, f64, f64)] = &[
     ("gemini-3.8-flash", 0.75, 3.75, 0.075, 0.0, 0.0),
 ];
 
-/// Precios que cambian en una fecha (epoch ms UTC): cada llamada usa el vigente en su día.
-/// (modelo, desde, entrada, salida, lectura de caché, escritura 5 min, escritura 1 h)
-pub const DATED_PRICES: &[(&str, i64, f64, f64, f64, f64, f64)] = &[
-    // Gemini 3.8 Flash dobla su precio el 1 de enero de 2027.
-    (
-        "gemini-3.8-flash",
-        1_798_761_600_000,
-        1.50,
-        7.50,
-        0.15,
-        0.0,
-        0.0,
-    ),
-];
-
-/// Inserta los precios por defecto (los de siempre y los que cambian en una fecha).
+/// Inserta los precios por defecto.
 fn insert_defaults(tx: &Connection) -> Result<()> {
     let mut insert = tx.prepare(
         "INSERT INTO prices (model, valid_from, input, output, cache_read, cache_write, cache_write_1h)
@@ -119,9 +105,6 @@ fn insert_defaults(tx: &Connection) -> Result<()> {
     )?;
     for (model, i, o, cr, cw, cw1h) in DEFAULT_PRICES {
         insert.execute(params![model, 0, i, o, cr, cw, cw1h])?;
-    }
-    for (model, from, i, o, cr, cw, cw1h) in DATED_PRICES {
-        insert.execute(params![model, from, i, o, cr, cw, cw1h])?;
     }
     Ok(())
 }
@@ -147,43 +130,51 @@ pub struct CallCost {
 }
 
 /// La tabla `prices` en memoria, para que el escritor calcule el coste de cada llamada sin
-/// consultar la base. Misma fórmula y orden de operaciones que `derived::REFRESH_COSTS` (la de la
-/// vista de 0004), así que el resultado en coma flotante es idéntico.
+/// consultar la base. Misma selección de tarifas, fórmula y orden de operaciones que
+/// `derived::REFRESH_COSTS`, así que el resultado en coma flotante es idéntico.
 #[derive(Debug, Default)]
 pub struct PriceBook {
-    /// Por modelo, `(valid_from, precios)` de menor a mayor fecha.
-    by_model: HashMap<String, Vec<(i64, [f64; 5])>>,
+    by_model: HashMap<String, ModelPrice>,
 }
+
+/// Tarifas base y, si hay tramo, `(umbral de tokens de prompt, tarifas del tramo)`.
+type ModelPrice = (Rates, Option<(i64, Rates)>);
 
 impl PriceBook {
     pub fn load(conn: &Connection) -> Result<Self> {
-        let mut book = Self::default();
         let mut stmt = conn.prepare_cached(
-            "SELECT model, valid_from, input, output, cache_read, cache_write, cache_write_1h
-             FROM prices ORDER BY model, valid_from",
+            "SELECT model, input, output, cache_read, cache_write, cache_write_1h, tier_threshold,
+                    tier_input, tier_output, tier_cache_read, tier_cache_write, tier_cache_write_1h
+             FROM prices",
         )?;
-        let mut rows = stmt.query([])?;
-        while let Some(r) = rows.next()? {
-            book.by_model.entry(r.get(0)?).or_default().push((
-                r.get(1)?,
-                [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?],
-            ));
-        }
-        Ok(book)
+        let by_model = stmt
+            .query_map([], |r| {
+                let base = [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?];
+                let tier = match r.get::<_, Option<i64>>(6)? {
+                    Some(threshold) => Some((
+                        threshold,
+                        [r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?],
+                    )),
+                    None => None,
+                };
+                Ok((r.get(0)?, (base, tier)))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(Self { by_model })
     }
 
-    /// Precio vigente en `ts`: el de mayor `valid_from` que no sea posterior.
-    fn price(&self, model: &str, ts: i64) -> Option<&[f64; 5]> {
-        self.by_model
-            .get(model)?
-            .iter()
-            .rev()
-            .find(|(from, _)| *from <= ts)
-            .map(|(_, p)| p)
+    /// Las tarifas del tramo si los tokens de prompt superan su umbral; si no, las base.
+    fn rates(&self, c: &CallRec) -> Option<&Rates> {
+        let (base, tier) = self.by_model.get(&c.model)?;
+        let prompt = c.input_tokens + c.cache_read + c.cache_write;
+        Some(match tier {
+            Some((threshold, rates)) if prompt > *threshold => rates,
+            _ => base,
+        })
     }
 
     pub fn cost(&self, c: &CallRec) -> CallCost {
-        match self.price(&c.model, c.ts) {
+        match self.rates(c) {
             Some(p) => CallCost {
                 has_price: true,
                 cost_usd: (c.input_tokens as f64 * p[0]
@@ -212,9 +203,6 @@ fn effective_prices(overrides: &[PriceOverride]) -> PriceTable {
     let mut table: PriceTable = DEFAULT_PRICES
         .iter()
         .map(|(m, i, o, cr, cw, cw1h)| ((m.to_string(), 0), [*i, *o, *cr, *cw, *cw1h]))
-        .chain(DATED_PRICES.iter().map(|(m, from, i, o, cr, cw, cw1h)| {
-            ((m.to_string(), *from), [*i, *o, *cr, *cw, *cw1h])
-        }))
         .collect();
     for p in overrides {
         let model = normalize_model(&p.model);
@@ -492,7 +480,7 @@ pub(crate) mod tests {
         insert_call(&conn, "c", "claude-sonnet-4-5", 1_000_000, 0);
         assert!((cost(&conn, "c") - 3.0).abs() < 1e-9);
         conn.execute(
-            "INSERT INTO prices (model, valid_from, input, output) VALUES ('claude-sonnet-4-5', 500, 1.0, 1.0)",
+            "UPDATE prices SET input = 1.0, output = 1.0 WHERE model = 'claude-sonnet-4-5'",
             [],
         )
         .unwrap();
@@ -756,23 +744,6 @@ pub(crate) mod tests {
         }
     }
 
-    /// Coste según la vista `call_costs` de la migración 0004: la referencia del precalculado.
-    const COSTE_0004: &str = "SELECT c.message_id,
-        (p.model IS NOT NULL OR c.cost_reported IS NOT NULL),
-        CASE WHEN p.model IS NOT NULL THEN (
-          c.input_tokens * p.input +
-          c.output_tokens * p.output +
-          c.cache_read * p.cache_read +
-          (c.cache_write - c.cache_write_1h) * p.cache_write +
-          c.cache_write_1h * p.cache_write_1h
-        ) / 1e6 ELSE COALESCE(c.cost_reported, 0) END,
-        COALESCE(c.cache_read * (p.input - p.cache_read) / 1e6, 0)
-      FROM calls c
-      LEFT JOIN prices p ON p.model = c.model
-       AND p.valid_from = (SELECT MAX(valid_from) FROM prices
-                           WHERE model = c.model AND valid_from <= c.ts)
-      ORDER BY c.message_id";
-
     type CostRow = (String, bool, f64, f64);
 
     fn rows(conn: &Connection, sql: &str) -> Vec<CostRow> {
@@ -783,13 +754,9 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    pub(crate) fn assert_cost_matches_0004(conn: &Connection) {
-        crate::derived::refresh(conn).unwrap();
-        let stored = rows(
-            conn,
-            "SELECT message_id, has_price, cost_usd, cache_savings_usd FROM calls ORDER BY message_id",
-        );
-        assert_eq!(stored, rows(conn, COSTE_0004));
+    /// El coste guardado es, bit a bit, el que calcula `PriceBook` con los precios actuales.
+    pub(crate) fn assert_cost_matches_book(conn: &Connection) {
+        assert_same_bits(conn);
     }
 
     /// Espía: cuenta los recálculos de coste por modelo y las escrituras en `prices`.
@@ -849,7 +816,7 @@ pub(crate) mod tests {
     fn el_coste_guardado_es_el_de_la_formula_de_la_vista_0004() {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
-        assert_cost_matches_0004(&conn);
+        assert_cost_matches_book(&conn);
         for change in [
             "UPDATE calls SET input_tokens = 5, cache_read = 99 WHERE message_id = 'a'",
             "UPDATE calls SET ts = 1798848000001 WHERE message_id = 'i'",
@@ -860,7 +827,7 @@ pub(crate) mod tests {
                ON CONFLICT(message_id) DO UPDATE SET output_tokens = excluded.output_tokens, ts = MIN(ts, excluded.ts)",
         ] {
             conn.execute(change, []).unwrap();
-            assert_cost_matches_0004(&conn);
+            assert_cost_matches_book(&conn);
         }
     }
 
@@ -870,26 +837,23 @@ pub(crate) mod tests {
         varied_calls(&conn);
         spy(&conn);
         conn.execute(
-            "INSERT INTO prices (model, valid_from, input, output) VALUES ('claude-sonnet-4-5', 1500, 1.0, 1.0)",
+            "UPDATE prices SET input = 1.0 WHERE model = 'claude-sonnet-4-5'",
             [],
         )
         .unwrap();
         assert_eq!(spied(&conn).0, vec![("claude-sonnet-4-5".to_string(), 3)]);
-        assert_cost_matches_0004(&conn);
+        assert_cost_matches_book(&conn);
         conn.execute(
             "UPDATE prices SET input = 0.5 WHERE model = 'claude-haiku-4-5'",
             [],
         )
         .unwrap();
         assert_eq!(spied(&conn).0, vec![("claude-haiku-4-5".to_string(), 1)]);
-        assert_cost_matches_0004(&conn);
-        conn.execute(
-            "DELETE FROM prices WHERE model = 'claude-sonnet-4-5' AND valid_from = 1500",
-            [],
-        )
-        .unwrap();
+        assert_cost_matches_book(&conn);
+        conn.execute("DELETE FROM prices WHERE model = 'claude-sonnet-4-5'", [])
+            .unwrap();
         assert_eq!(spied(&conn).0, vec![("claude-sonnet-4-5".to_string(), 3)]);
-        assert_cost_matches_0004(&conn);
+        assert_cost_matches_book(&conn);
         conn.execute(
             "INSERT INTO prices (model, valid_from, input, output) VALUES ('sin-llamadas', 0, 1.0, 1.0)",
             [],
@@ -914,7 +878,7 @@ pub(crate) mod tests {
         );
         apply_overrides(&conn, &overrides).unwrap();
         assert_eq!(spied(&conn), (vec![], 0), "los mismos precios del usuario");
-        assert_cost_matches_0004(&conn);
+        assert_cost_matches_book(&conn);
     }
 
     #[test]
@@ -938,7 +902,7 @@ pub(crate) mod tests {
             ]
         );
         assert_eq!(writes, 2);
-        assert_cost_matches_0004(&conn);
+        assert_cost_matches_book(&conn);
     }
 
     #[test]
@@ -946,14 +910,20 @@ pub(crate) mod tests {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
         conn.execute_batch(
-            "INSERT INTO prices (model, valid_from, input, output, cache_read, cache_write, cache_write_1h)
-               VALUES ('claude-opus-4-5', 2500, 0.1, 0.7, 0.03, 1.1, 2.3);
+            "UPDATE prices SET input = 0.1, output = 0.7, cache_read = 0.03, cache_write = 1.1,
+                               cache_write_1h = 2.3 WHERE model = 'claude-opus-4-5';
              INSERT INTO calls (message_id, session_id, ts, model, input_tokens, output_tokens, cache_read, cache_write, cache_write_1h, cost_reported)
                VALUES ('j', 's', 2500, 'claude-opus-4-5', 3, 5, 7, 11, 2, 0.25),
                       ('k', 's', 2499, 'claude-opus-4-5', 123456789, 98765, 4321, 999, 333, NULL);",
         )
         .unwrap();
-        let book = PriceBook::load(&conn).unwrap();
+        assert_eq!(assert_same_bits(&conn).len(), 11);
+    }
+
+    /// `(id, con precio, coste, ahorro)` de cada llamada según `PriceBook` y según la base.
+    fn book_and_sql_costs(conn: &Connection) -> (Vec<CostRow>, Vec<CostRow>) {
+        crate::derived::refresh(conn).unwrap();
+        let book = PriceBook::load(conn).unwrap();
         let mut stmt = conn
             .prepare(
                 "SELECT message_id, ts, model, input_tokens, output_tokens, cache_read, cache_write,
@@ -985,13 +955,66 @@ pub(crate) mod tests {
             .unwrap()
             .collect::<rusqlite::Result<_>>()
             .unwrap();
-        let expected = rows(&conn, COSTE_0004);
-        assert_eq!(computed.len(), 11);
-        for (c, e) in computed.iter().zip(&expected) {
+        let stored = rows(
+            conn,
+            "SELECT message_id, has_price, cost_usd, cache_savings_usd FROM calls ORDER BY message_id",
+        );
+        (computed, stored)
+    }
+
+    fn assert_same_bits(conn: &Connection) -> Vec<CostRow> {
+        let (computed, stored) = book_and_sql_costs(conn);
+        assert_eq!(computed.len(), stored.len());
+        for (c, e) in computed.iter().zip(&stored) {
             assert_eq!((&c.0, c.1), (&e.0, e.1));
             assert_eq!(c.2.to_bits(), e.2.to_bits(), "coste de {}", c.0);
             assert_eq!(c.3.to_bits(), e.3.to_bits(), "ahorro de {}", c.0);
         }
+        stored
+    }
+
+    #[test]
+    fn el_tramo_se_aplica_igual_en_rust_y_en_sql() {
+        let conn = db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('a','A','/',0);
+             INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);
+             INSERT INTO prices (model, valid_from, input, output, cache_read, cache_write, cache_write_1h,
+                                 tier_threshold, tier_input, tier_output, tier_cache_read, tier_cache_write,
+                                 tier_cache_write_1h)
+               VALUES ('m-tramo', 0, 3.0, 15.0, 0.3, 3.75, 6.0, 200000, 6.0, 22.5, 0.6, 7.5, 12.0),
+                      ('m-base', 0, 0.1, 0.7, 0.03, 1.1, 2.3, NULL, NULL, NULL, NULL, NULL, NULL);
+             INSERT INTO calls (message_id, session_id, ts, model, input_tokens, output_tokens,
+                                cache_read, cache_write, cache_write_1h, cost_reported)
+               VALUES ('a-igual', 's', 1, 'm-tramo', 150000, 1000, 50000, 0, 0, NULL),
+                      ('b-mas-uno', 's', 1, 'm-tramo', 150001, 1000, 50000, 0, 0, NULL),
+                      ('c-escritura', 's', 1, 'm-tramo', 100000, 7, 60000, 40001, 0, NULL),
+                      ('d-una-hora', 's', 1, 'm-tramo', 3, 5, 7, 11, 2, NULL),
+                      ('e-una-hora-tramo', 's', 1, 'm-tramo', 123456789, 98765, 4321, 999, 333, NULL),
+                      ('f-sin-tramo', 's', 1, 'm-base', 123456789, 98765, 4321, 999, 333, NULL),
+                      ('g-reportado', 's', 1, 'sin-precio', 10, 10, 0, 0, 0, 0.42),
+                      ('h-sin-nada', 's', 1, 'sin-precio', 10, 10, 0, 0, 0, NULL);",
+        )
+        .unwrap();
+        let stored = assert_same_bits(&conn);
+        let row = |id: &str| stored.iter().find(|r| r.0 == id).unwrap().clone();
+        let base = (150_000.0 * 3.0 + 1000.0 * 15.0 + 50_000.0 * 0.3) / 1e6;
+        assert!(
+            (row("a-igual").2 - base).abs() < 1e-12,
+            "umbral alcanzado: base"
+        );
+        let tier = (150_001.0 * 6.0 + 1000.0 * 22.5 + 50_000.0 * 0.6) / 1e6;
+        assert!(
+            (row("b-mas-uno").2 - tier).abs() < 1e-12,
+            "un token más: tramo"
+        );
+        let written = (100_000.0 * 6.0 + 7.0 * 22.5 + 60_000.0 * 0.6 + 40_001.0 * 7.5) / 1e6;
+        assert!(
+            (row("c-escritura").2 - written).abs() < 1e-12,
+            "la escritura cuenta en el prompt"
+        );
+        assert_eq!((row("g-reportado").1, row("g-reportado").2), (true, 0.42));
+        assert_eq!((row("h-sin-nada").1, row("h-sin-nada").2), (false, 0.0));
     }
 
     #[test]
@@ -1009,19 +1032,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn precio_con_fecha_de_gemini_3_8_flash() {
+    fn una_llamada_antigua_se_valora_con_el_precio_actual() {
         let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "a", "gemini-3.8-flash", 1_000_000, 0);
-        assert!((cost(&conn, "a") - 0.75).abs() < 1e-9, "2026: 0,75 USD/M");
-        // La misma llamada el 2 de enero de 2027 cuesta el doble.
+        assert!((cost(&conn, "a") - 0.75).abs() < 1e-9);
         conn.execute(
             "UPDATE calls SET ts = 1798848000000 WHERE message_id = 'a'",
             [],
         )
         .unwrap();
-        assert!((cost(&conn, "a") - 1.50).abs() < 1e-9, "2027: 1,50 USD/M");
-        // Y sobrevive a aplicar los precios del usuario.
-        apply_overrides(&conn, &[]).unwrap();
-        assert!((cost(&conn, "a") - 1.50).abs() < 1e-9);
+        assert!(
+            (cost(&conn, "a") - 0.75).abs() < 1e-9,
+            "la fecha no cambia el precio"
+        );
     }
 }

@@ -29,6 +29,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         11,
         include_str!("../migrations/0011_sin_llamadas_vacias.sql"),
     ),
+    (12, include_str!("../migrations/0012_tramos_de_precio.sql")),
 ];
 
 /// Versión de esquema que espera esta versión de la app (la de la última migración).
@@ -629,6 +630,29 @@ mod tests {
         assert_eq!(runs.len(), 3);
         assert_eq!(runs.iter().filter(|e| e.compiled).count(), 1);
         assert!(runs[0].sql.starts_with("UPDATE settings"));
+    }
+
+    #[test]
+    fn los_precios_tienen_columnas_de_tramo_nulables() {
+        let conn = open_in_memory().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name, type, \"notnull\" FROM pragma_table_info('prices') WHERE name LIKE 'tier_%' ORDER BY cid")
+            .unwrap();
+        let columns: Vec<(String, String, bool)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let expected = [
+            ("tier_threshold", "INTEGER"),
+            ("tier_input", "REAL"),
+            ("tier_output", "REAL"),
+            ("tier_cache_read", "REAL"),
+            ("tier_cache_write", "REAL"),
+            ("tier_cache_write_1h", "REAL"),
+        ]
+        .map(|(n, t)| (n.to_string(), t.to_string(), false));
+        assert_eq!(columns, expected);
     }
 
     #[test]

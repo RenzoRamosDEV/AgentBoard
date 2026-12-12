@@ -1525,11 +1525,11 @@ mod tests {
         let body = [line("a", 100, "2026-09-25T10:00:00Z"), haiku, unknown].join("\n") + "\n";
         fs::write(&file, body).unwrap();
         ingest_file(&mut conn, &p, &file).unwrap();
-        crate::pricing::tests::assert_cost_matches_0004(&conn);
+        crate::pricing::tests::assert_cost_matches_book(&conn);
         let mut f = fs::OpenOptions::new().append(true).open(&file).unwrap();
         writeln!(f, "{}", line("a", 300, "2026-09-25T09:00:00Z")).unwrap();
         ingest_file(&mut conn, &p, &file).unwrap();
-        crate::pricing::tests::assert_cost_matches_0004(&conn);
+        crate::pricing::tests::assert_cost_matches_book(&conn);
     }
 
     #[test]
@@ -1558,7 +1558,7 @@ mod tests {
             vec![("claude-sonnet-4-5".to_string(), 1)],
             "cambian los tokens"
         );
-        crate::pricing::tests::assert_cost_matches_0004(&conn);
+        crate::pricing::tests::assert_cost_matches_book(&conn);
     }
 
     #[test]
@@ -1588,7 +1588,7 @@ mod tests {
             "solo cuando cambian los tokens"
         );
         assert_eq!(count(&conn, "SELECT output_tokens FROM calls"), 120);
-        crate::pricing::tests::assert_cost_matches_0004(&conn);
+        crate::pricing::tests::assert_cost_matches_book(&conn);
     }
 
     #[test]

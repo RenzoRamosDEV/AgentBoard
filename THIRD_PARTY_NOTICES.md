@@ -17,14 +17,14 @@ licencia MIT. El texto de la licencia está al final de este fichero.
 - Proyecto: https://github.com/BerriAI/litellm
 - Uso: datos de precios de `model_prices_and_context_window.json`, embebidos en
   `src-tauri/data/litellm-snapshot.json` y descargados en tiempo de ejecución.
-- Copyright (c) 2023 Berri AI
+- Copyright (c) 2023 Berri AI (MIT; excepto `litellm/enterprise/`, que no se usa)
 
 ## models.dev
 
 - Proyecto: https://github.com/sst/models.dev
 - Uso: precios de modelos de fabricantes que LiteLLM no trae, en `src-tauri/data/pricing-fallback.json`
   (entradas con `"agentboard_source": "modelsdev"`).
-- Copyright (c) SST
+- Copyright (c) 2025 models.dev
 
 ## Licencia MIT
 

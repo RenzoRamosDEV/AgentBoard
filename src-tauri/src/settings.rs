@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 /// Sin `deny_unknown_fields`: un `settings.json` antiguo con campos retirados (como
 /// `priceOverrides`) se sigue leyendo; esos campos se ignoran y no se vuelven a escribir.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
     /// `system`, `es`, `en`, `pt` o `fr`.
@@ -31,6 +31,46 @@ pub struct Settings {
     /// No guardar la caché en disco: los datos viven solo en memoria y al abrir la app se
     /// vuelven a leer todos los logs.
     pub memory_only: bool,
+    /// Color de acento de la interfaz en `#RRGGBB`.
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    /// Usuario de GitHub del panel de perfil; `None` = sin cuenta.
+    pub github_user: Option<String>,
+    /// Token personal de GitHub (opcional); se guarda solo en este equipo.
+    pub github_token: Option<String>,
+}
+
+/// A mano para que el token nunca acabe en logs ni en mensajes de error.
+impl std::fmt::Debug for Settings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Settings")
+            .field("language", &self.language)
+            .field("monthly_budget", &self.monthly_budget)
+            .field("daily_budget", &self.daily_budget)
+            .field("budgets", &self.budgets)
+            .field("alert_at_80", &self.alert_at_80)
+            .field("alert_at_100", &self.alert_at_100)
+            .field("tray_shows_today", &self.tray_shows_today)
+            .field("memory_only", &self.memory_only)
+            .field("accent", &self.accent)
+            .field("github_user", &self.github_user)
+            .field("github_token", &MaskedToken(self.github_token.is_some()))
+            .finish()
+    }
+}
+
+struct MaskedToken(bool);
+
+impl std::fmt::Debug for MaskedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0 { "\"***\"" } else { "None" })
+    }
+}
+
+pub const DEFAULT_ACCENT: &str = "#f2a33a";
+
+fn default_accent() -> String {
+    DEFAULT_ACCENT.into()
 }
 
 fn yes() -> bool {
@@ -64,12 +104,40 @@ impl Default for Settings {
             alert_at_100: true,
             tray_shows_today: false,
             memory_only: false,
+            accent: default_accent(),
+            github_user: None,
+            github_token: None,
         }
     }
 }
 
 impl Settings {
+    /// Usuario y token vacíos (o solo espacios) equivalen a no tenerlos.
+    pub fn normalized(mut self) -> Self {
+        let blank_to_none = |v: Option<String>| v.filter(|x| !x.trim().is_empty());
+        self.github_user = blank_to_none(self.github_user);
+        self.github_token = blank_to_none(self.github_token);
+        self
+    }
+
     pub fn validate(&self) -> Result<()> {
+        if !is_hex_color(&self.accent) {
+            bail!("color de acento no válido");
+        }
+        if self
+            .github_user
+            .as_deref()
+            .is_some_and(|u| !is_github_login(u))
+        {
+            bail!("usuario de GitHub no válido");
+        }
+        if self
+            .github_token
+            .as_deref()
+            .is_some_and(|t| t.chars().any(char::is_whitespace))
+        {
+            bail!("token de GitHub no válido");
+        }
         if !matches!(self.language.as_str(), "system" | "es" | "en" | "pt" | "fr") {
             bail!("idioma desconocido: {}", self.language);
         }
@@ -96,6 +164,20 @@ impl Settings {
     }
 }
 
+fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Reglas de GitHub: 1–39 caracteres alfanuméricos ASCII o guiones, sin guion al principio,
+/// al final ni dos seguidos.
+fn is_github_login(s: &str) -> bool {
+    (1..=39).contains(&s.len())
+        && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !s.starts_with('-')
+        && !s.ends_with('-')
+        && !s.contains("--")
+}
+
 pub fn default_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("agentboard").join("settings.json"))
 }
@@ -108,6 +190,7 @@ pub fn load_from(path: &std::path::Path) -> Settings {
 }
 
 pub fn save_to(path: &std::path::Path, s: &Settings) -> Result<()> {
+    let s = &s.clone().normalized();
     s.validate()?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)
@@ -286,5 +369,139 @@ mod tests {
             load_from(&dir.path().join("no-existe.json")).monthly_budget,
             None
         );
+    }
+    #[test]
+    fn archivo_antiguo_sin_acento_ni_github_usa_los_valores_por_defecto() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r#"{"language":"es","monthlyBudget":40}"#).unwrap();
+        let s = load_from(&path);
+        assert_eq!(
+            (s.accent.as_str(), s.github_user, s.github_token),
+            ("#f2a33a", None, None)
+        );
+    }
+
+    #[test]
+    fn acento_y_cuenta_de_github_se_guardan_y_se_leen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let s = Settings {
+            accent: "#3cc7c0".into(),
+            github_user: Some("octocat".into()),
+            github_token: Some("ghp_x".into()),
+            ..Default::default()
+        };
+        save_to(&path, &s).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("\"accent\": \"#3cc7c0\""), "{saved}");
+        assert!(saved.contains("\"githubUser\": \"octocat\""), "{saved}");
+        assert!(saved.contains("\"githubToken\": \"ghp_x\""), "{saved}");
+        assert_eq!(load_from(&path), s);
+    }
+    fn error_de(s: Settings) -> Option<String> {
+        s.normalized().validate().err().map(|e| e.to_string())
+    }
+
+    fn con_acento(a: &str) -> Settings {
+        Settings {
+            accent: a.into(),
+            ..Default::default()
+        }
+    }
+
+    fn con_usuario(u: &str) -> Settings {
+        Settings {
+            github_user: Some(u.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn acento_valido_en_minusculas_o_mayusculas() {
+        assert_eq!(error_de(con_acento("#f2a33a")), None);
+        assert_eq!(error_de(con_acento("#F2A33A")), None);
+    }
+
+    #[test]
+    fn acento_mal_formado_se_rechaza() {
+        for a in ["#f2a33", "f2a33a", "ff2a33a", "#gggggg", "#f2a33a0", ""] {
+            assert_eq!(
+                error_de(con_acento(a)).as_deref(),
+                Some("color de acento no válido"),
+                "{a}"
+            );
+        }
+    }
+
+    #[test]
+    fn usuarios_de_github_validos() {
+        for u in ["a", &"a".repeat(39), "a-b", "Octo-Cat9"] {
+            assert_eq!(error_de(con_usuario(u)), None, "{u}");
+        }
+    }
+
+    #[test]
+    fn usuarios_de_github_no_validos() {
+        for u in ["-a", "a-", "a--b", &"a".repeat(40), "a_b", "a b", "ñ"] {
+            assert_eq!(
+                error_de(con_usuario(u)).as_deref(),
+                Some("usuario de GitHub no válido"),
+                "{u}"
+            );
+        }
+    }
+
+    #[test]
+    fn usuario_y_token_vacios_se_normalizan_a_none() {
+        let s = Settings {
+            github_user: Some("".into()),
+            github_token: Some("  ".into()),
+            ..Default::default()
+        }
+        .normalized();
+        assert_eq!((s.github_user, s.github_token), (None, None));
+    }
+
+    #[test]
+    fn token_con_espacios_se_rechaza() {
+        let s = Settings {
+            github_token: Some("ghp x".into()),
+            ..Default::default()
+        };
+        assert_eq!(error_de(s).as_deref(), Some("token de GitHub no válido"));
+        let ok = Settings {
+            github_token: Some("ghp_x".into()),
+            ..Default::default()
+        };
+        assert_eq!(error_de(ok), None);
+    }
+
+    #[test]
+    fn guardar_normaliza_los_vacios() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        save_to(
+            &path,
+            &Settings {
+                github_user: Some("".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(load_from(&path).github_user, None);
+    }
+    #[test]
+    fn debug_oculta_el_token() {
+        let s = Settings {
+            github_token: Some("ghp_secreto".into()),
+            ..Default::default()
+        };
+        let out = format!("{s:?}");
+        assert!(out.contains(r#"github_token: "***""#), "{out}");
+        assert!(!out.contains("ghp_secreto"), "{out}");
+        assert!(out.contains("accent: \"#f2a33a\""), "{out}");
+        let sin = format!("{:?}", Settings::default());
+        assert!(sin.contains("github_token: None"), "{sin}");
     }
 }

@@ -535,3 +535,10 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .insight-title { margin: 0; font-size: 13.5px; font-weight: 600; }
 .insight-text { margin: 0 0 6px; font-size: 12.5px; color: var(--text-secondary); }
 .filter-note { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-label); color: var(--accent); }
+.agent-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.agent-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; min-width: 0; }
+.agent-excluded { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin: 0; }
+.facts dt { font-size: var(--fs-label); color: var(--text-label); }
+.facts dd { margin: 2px 0 0; font-weight: 500; }
+.cell-icon { display: inline-flex; align-items: center; gap: 8px; }

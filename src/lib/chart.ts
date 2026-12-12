@@ -1,0 +1,37 @@
+/** Escalas y geometría de los gráficos SVG, sin DOM. */
+
+const NICE = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+
+/** El menor valor «redondo» (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 o 10 × 10ⁿ) mayor o igual que `v`; 1 sin datos. */
+export function niceMax(v: number): number {
+  if (!(v > 0)) return 1;
+  const mag = 10 ** Math.floor(Math.log10(v));
+  const f = v / mag;
+  // Tolerancia para que 1, 10, 100… no salten al escalón siguiente por redondeo.
+  const step = NICE.find((s) => s >= f - 1e-9) ?? 10;
+  return step * mag;
+}
+
+/** Marcas del eje: 0 y cuatro tramos iguales hasta `max`. */
+export const ticks = (max: number, n = 4) => Array.from({ length: n + 1 }, (_, i) => (max * i) / n);
+
+/** Separación entre barras según cuántas hay. */
+export const barGap = (n: number) => (n <= 40 ? 3 : n <= 100 ? 2 : 1);
+
+/** Nivel 0–4 del mapa de calor según la fracción del máximo. */
+export function heatLevel(v: number, max: number): number {
+  if (!(v > 0) || !(max > 0)) return 0;
+  const f = v / max;
+  return f < 0.2 ? 1 : f < 0.45 ? 2 : f < 0.7 ? 3 : 4;
+}
+
+/** Nivel 0–4 del calendario de contribuciones. */
+export const contribLevel = (n: number) => (n <= 0 ? 0 : n <= 3 ? 1 : n <= 6 ? 2 : n <= 10 ? 3 : 4);
+
+/** Media móvil de hasta 7 valores terminando en cada posición. */
+export function movingAverage7(values: number[]): number[] {
+  return values.map((_, i) => {
+    const win = values.slice(Math.max(0, i - 6), i + 1);
+    return win.reduce((a, b) => a + b, 0) / win.length;
+  });
+}

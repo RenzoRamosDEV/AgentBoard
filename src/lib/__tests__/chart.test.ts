@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+import { barGap, contribLevel, heatLevel, movingAverage7, niceMax, ticks } from "../chart";
+
+describe("niceMax", () => {
+  it.each([
+    [0, 1],
+    [-3, 1],
+    [0.7, 0.8],
+    [1, 1],
+    [1.01, 1.5],
+    [1.6, 2],
+    [2.2, 2.5],
+    [2.6, 3],
+    [3.5, 4],
+    [4.1, 5],
+    [5.5, 6],
+    [7, 8],
+    [8.1, 10],
+    [42, 50],
+    [101, 150],
+    [262.4, 300],
+  ])("%s → %s", (v, out) => expect(niceMax(v)).toBeCloseTo(out, 10));
+});
+
+describe("ticks", () => {
+  it("cuatro tramos iguales de 0 al máximo", () => expect(ticks(300)).toEqual([0, 75, 150, 225, 300]));
+});
+
+describe("barGap", () => {
+  it.each([
+    [1, 3],
+    [40, 3],
+    [41, 2],
+    [100, 2],
+    [101, 1],
+  ])("%s barras → %s px", (n, gap) => expect(barGap(n)).toBe(gap));
+});
+
+describe("heatLevel", () => {
+  it.each([
+    [0, 0],
+    [0.19, 1],
+    [0.2, 2],
+    [0.44, 2],
+    [0.45, 3],
+    [0.69, 3],
+    [0.7, 4],
+    [1, 4],
+  ])("fracción %s → nivel %s", (f, level) => expect(heatLevel(f * 10, 10)).toBe(level));
+
+  it("con máximo 0 todo es nivel 0", () => expect(heatLevel(0, 0)).toBe(0));
+  it("el máximo $10 y una celda de $5 → nivel 3", () => expect(heatLevel(5, 10)).toBe(3));
+  it("un valor positivo minúsculo no es nivel 0", () => expect(heatLevel(0.001, 10)).toBe(1));
+});
+
+describe("contribLevel", () => {
+  it.each([
+    [0, 0],
+    [1, 1],
+    [3, 1],
+    [4, 2],
+    [6, 2],
+    [7, 3],
+    [10, 3],
+    [11, 4],
+    [40, 4],
+  ])("%s contribuciones → nivel %s", (n, level) => expect(contribLevel(n)).toBe(level));
+});
+
+describe("movingAverage7", () => {
+  it("media de hasta los 7 últimos días, incluido el actual", () => {
+    expect(movingAverage7([7, 7, 7, 7, 7, 7, 7, 14])).toEqual([7, 7, 7, 7, 7, 7, 7, 8]);
+    expect(movingAverage7([2, 4])).toEqual([2, 3]);
+    expect(movingAverage7([])).toEqual([]);
+  });
+});

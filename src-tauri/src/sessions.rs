@@ -966,7 +966,6 @@ pub fn exists(conn: &Connection, id: &str) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
     use crate::queries::testdata;
 
     fn seed_detail(conn: &Connection) {
@@ -990,7 +989,7 @@ mod tests {
 
     #[test]
     fn listado_con_metricas_por_sesion() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         let l = list_sessions(&conn, &Filter::default(), None).unwrap();
         assert_eq!(l.total, 3);
@@ -1013,7 +1012,7 @@ mod tests {
 
     #[test]
     fn detalle_de_sin_proyecto_con_series_y_desgloses() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         conn.execute_batch(
             "INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('sn','claude-code',1000,2000);
@@ -1033,7 +1032,7 @@ mod tests {
 
     #[test]
     fn listado_respeta_el_periodo() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         let f = Filter {
             from: Some(3500),
@@ -1057,7 +1056,7 @@ mod tests {
 
     #[test]
     fn detalle_de_sesion() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         let d = session_detail(&conn, "s1").unwrap();
         assert_eq!(d.timeline.len(), 3);
@@ -1079,7 +1078,7 @@ mod tests {
 
     #[test]
     fn sesion_inexistente() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         assert!(session_detail(&conn, "nada").is_err());
         assert!(!exists(&conn, "nada").unwrap());
@@ -1097,7 +1096,7 @@ mod tests {
 
     #[test]
     fn proyectos_agregan_sesiones_y_worktrees() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         // Worktree del repo de «web» (/w) y una sesión sin proyecto.
         conn.execute_batch(
@@ -1128,7 +1127,7 @@ mod tests {
 
     #[test]
     fn detalle_de_proyecto() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         let d = project_detail(&conn, "/w", &Filter::default(), "UTC").unwrap();
         assert_eq!(d.sessions.len(), 2);
@@ -1231,7 +1230,7 @@ mod tests {
 
     #[test]
     fn paginas_sin_repetir_ni_omitir_con_el_total() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         many(&conn);
         let f = Filter::default();
         let mut seen = Vec::new();
@@ -1270,7 +1269,7 @@ mod tests {
 
     #[test]
     fn cada_orden_es_el_de_ordenar_la_lista_completa_con_desempate_por_id() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         many(&conn);
         let f = Filter::default();
         let all = list_sessions(&conn, &f, Some(500)).unwrap().sessions;
@@ -1323,7 +1322,7 @@ mod tests {
 
     #[test]
     fn las_sesiones_de_un_proyecto_por_paginas_y_sus_cifras_sobre_todas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         many(&conn);
         let f = Filter::default();
         // «web» incluye su worktree (repo_root /w); «» son las sesiones sin proyecto.
@@ -1356,7 +1355,7 @@ mod tests {
 
     #[test]
     fn el_resumen_de_sesion_trae_la_linea_en_columnas_y_los_turnos_por_paginas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         seed_detail(&conn);
         let d = session_detail(&conn, "s1").unwrap();
         let o = session_overview(&conn, "s1").unwrap();

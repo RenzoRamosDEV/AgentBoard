@@ -42,11 +42,13 @@ pub fn run() {
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
             let mode = db::startup_mode(settings::load().memory_only, db::default_cache_path());
             let storage = db::Storage::open(mode)?;
-            // Precios fijados por el usuario en Ajustes, encima de los de por defecto; con una
-            // caché existente solo se tocan los que cambiaron.
-            if let Err(e) =
-                pricing::apply_overrides(&storage.writer, &settings::load().price_overrides)
-            {
+            // Precios del catálogo embebido con los del usuario encima; con una caché existente
+            // solo se tocan los que cambiaron.
+            if let Err(e) = pricing::sync_prices(
+                &storage.writer,
+                &settings::load().price_overrides,
+                &pricing::source::current().catalog,
+            ) {
                 tracing::warn!("agentboard: no se pudieron aplicar los precios del usuario: {e:#}");
             }
             let readers: commands::Readers =

@@ -688,13 +688,12 @@ fn cache_savings(s: &queries::Summary) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db;
     use crate::queries::testdata;
 
     const DAY: i64 = 86_400_000;
 
     fn conn() -> Connection {
-        let c = db::open_in_memory().unwrap();
+        let c = crate::pricing::tests::open_with_old_prices();
         c.execute_batch(
             "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
              INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'web','/w','/w');",
@@ -733,7 +732,7 @@ mod tests {
     #[test]
     fn sin_avisos() {
         // Sin actividad no hay nada que contar.
-        let c = db::open_in_memory().unwrap();
+        let c = crate::pricing::tests::open_with_old_prices();
         assert!(compute(&c, &Filter::default(), 10_000, "UTC")
             .unwrap()
             .is_empty());
@@ -902,7 +901,7 @@ mod tests {
 
     #[test]
     fn avisos_informativos_con_datos_normales() {
-        let c = db::open_in_memory().unwrap();
+        let c = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&c);
         // s1: web (4.5 USD) · s2: api (1 USD) · s3: web, modelo sin precio.
         let k = kinds(&c, &Filter::default());
@@ -926,7 +925,7 @@ mod tests {
 
     #[test]
     fn gravedades_ordenadas_con_good_al_final() {
-        let c = db::open_in_memory().unwrap();
+        let c = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&c);
         // Mucha lectura de caché: el ahorro supera al coste.
         c.execute(

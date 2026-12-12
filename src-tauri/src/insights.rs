@@ -644,7 +644,7 @@ mod tests {
 
     #[test]
     fn el_dia_a_dia_conserva_el_gasto_de_turnos_que_cruzan_el_filtro() {
-        let conn = crate::db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         conn.execute_batch(
             "INSERT INTO agents VALUES ('a','A','',0);
              INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',500,2000);
@@ -775,7 +775,7 @@ mod tests {
 
     #[test]
     fn tipos_de_subagente_de_todos_los_agentes() {
-        let conn = crate::db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         conn.execute_batch(
             "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0),('opencode','OpenCode','/o',0);
              INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('c','claude-code',0,0),('o','opencode',0,0);

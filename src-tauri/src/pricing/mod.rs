@@ -1,18 +1,9 @@
-//! Tabla de precios embebida (USD por millón de tokens) y normalización de nombres de modelo.
+//! Precios de modelos (USD por millón de tokens) y normalización de nombres de modelo.
 //!
-//! Los precios de Claude salen de la tabla oficial de modelos (revisada el 2026-12-04);
-//! escritura de caché = 1,25× entrada (5 min) y 2× entrada (1 h), salvo que la propia tabla
-//! marque otro multiplicador de lectura de caché (p. ej. Opus 5.5 y Sonnet 5.5 van a 0,05×,
-//! Fable y Mythos 5.1 y 5.2 a 0,025×, el resto al 0,1× estándar). Los de OpenAI salen de su
-//! página de precios oficial (misma revisión); los Codex ya no comparten precio con su
-//! modelo base (gpt-5.3-codex cuesta más que gpt-5.3) y las variantes `-codex` antiguas ya no
-//! salen en ella, así que conservan su último precio conocido. Desde GPT-5.6 la escritura en
-//! caché se cobra (1,25× la entrada a 30 min, 2,5× a 12 h); Codex no separa ambas en sus logs,
-//! así que se usa la de 30 min en la columna de 5 min. Claude Haiku 5.5 sube sus precios ×5
-//! pasados los 100K tokens de prompt, y los GPT desde el 5.4 (salvo mini y nano) tienen un
-//! recargo pasados los 272K tokens de entrada; esta tabla no modela precios por tramos de
-//! contexto. Los de Gemini
-//! son aproximados. Una fase posterior los actualizará desde LiteLLM sin reimportar.
+//! Los precios salen del catálogo de LiteLLM (`catalog`), descargado en segundo plano con caché
+//! de 24 h o, sin red, del snapshot embebido (`source`). `prices` materializa solo los modelos
+//! usados y los que tienen precio del usuario (`sync_prices`), con su tramo de contexto largo; el
+//! coste de cada llamada se calcula con el precio actual, sin depender de su fecha.
 
 pub mod aliases;
 pub mod catalog;
@@ -27,99 +18,6 @@ use catalog::Rates;
 use rusqlite::{params, params_from_iter, Connection};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-
-/// (modelo, entrada, salida, lectura de caché, escritura 5 min, escritura 1 h)
-pub const DEFAULT_PRICES: &[(&str, f64, f64, f64, f64, f64)] = &[
-    ("claude-fable-5-2", 8.0, 40.0, 0.20, 10.0, 16.0),
-    ("claude-fable-5-1", 10.0, 50.0, 0.25, 12.5, 20.0),
-    ("claude-fable-5", 10.0, 50.0, 1.0, 12.5, 20.0),
-    ("claude-mythos-5-2", 8.0, 40.0, 0.20, 10.0, 16.0),
-    ("claude-mythos-5-1", 10.0, 50.0, 0.25, 12.5, 20.0),
-    ("claude-mythos-5", 10.0, 50.0, 1.0, 12.5, 20.0),
-    ("claude-opus-5-5", 4.0, 20.0, 0.20, 5.0, 8.0),
-    ("claude-opus-5", 5.0, 25.0, 0.5, 6.25, 10.0),
-    ("claude-opus-4-8", 5.0, 25.0, 0.5, 6.25, 10.0),
-    ("claude-opus-4-7", 5.0, 25.0, 0.5, 6.25, 10.0),
-    ("claude-opus-4-6", 5.0, 25.0, 0.5, 6.25, 10.0),
-    ("claude-opus-4-5", 5.0, 25.0, 0.5, 6.25, 10.0),
-    ("claude-opus-4-1", 15.0, 75.0, 1.5, 18.75, 30.0),
-    ("claude-opus-4", 15.0, 75.0, 1.5, 18.75, 30.0),
-    ("claude-sonnet-5-5", 2.0, 10.0, 0.1, 2.5, 4.0),
-    ("claude-sonnet-5", 2.0, 10.0, 0.2, 2.5, 4.0),
-    ("claude-sonnet-4-6", 3.0, 15.0, 0.3, 3.75, 6.0),
-    ("claude-sonnet-4-5", 3.0, 15.0, 0.3, 3.75, 6.0),
-    ("claude-sonnet-4", 3.0, 15.0, 0.3, 3.75, 6.0),
-    ("claude-haiku-5-5", 0.10, 0.50, 0.01, 0.125, 0.20),
-    ("claude-haiku-4-5", 1.0, 5.0, 0.1, 1.25, 2.0),
-    ("claude-3-5-haiku", 0.8, 4.0, 0.08, 1.0, 1.6),
-    // Familia GPT-6 y GPT-5.6 (precio estándar, contexto corto; tabla oficial de diciembre de 2026).
-    // Desde GPT-5.6 la escritura en caché sí se cobra (1,25× la entrada); antes era gratis.
-    ("gpt-6.2-astra", 8.0, 40.0, 0.40, 10.0, 0.0),
-    ("gpt-6.2-sol", 2.0, 10.0, 0.10, 2.5, 0.0),
-    ("gpt-6-astra", 10.0, 50.0, 1.0, 12.5, 0.0),
-    ("gpt-6.1-sol", 2.0, 10.0, 0.10, 2.5, 0.0),
-    ("gpt-6.1-terra", 1.0, 5.0, 0.05, 1.25, 0.0),
-    ("gpt-6-sol", 2.0, 10.0, 0.2, 2.5, 0.0),
-    ("gpt-6-luna", 0.10, 0.50, 0.01, 0.125, 0.0),
-    ("gpt-5.6-sol", 5.0, 30.0, 0.50, 6.25, 0.0),
-    ("gpt-5.6-terra", 2.0, 12.0, 0.20, 2.5, 0.0),
-    ("gpt-5.6-luna", 0.20, 1.20, 0.02, 0.25, 0.0),
-    ("gpt-5", 1.25, 10.0, 0.125, 0.0, 0.0),
-    ("gpt-5-codex", 1.25, 10.0, 0.125, 0.0, 0.0),
-    ("gpt-5.1", 1.25, 10.0, 0.125, 0.0, 0.0),
-    ("gpt-5.1-codex", 1.25, 10.0, 0.125, 0.0, 0.0),
-    ("gpt-5.1-codex-max", 1.25, 10.0, 0.125, 0.0, 0.0),
-    ("gpt-5.1-codex-mini", 0.25, 2.0, 0.025, 0.0, 0.0),
-    ("gpt-5.2-codex", 1.25, 10.0, 0.125, 0.0, 0.0),
-    ("gpt-5.3-codex", 1.75, 14.0, 0.175, 0.0, 0.0),
-    ("gpt-5.5-pro", 30.0, 180.0, 0.0, 0.0, 0.0),
-    ("gpt-5.5", 5.0, 30.0, 0.5, 0.0, 0.0),
-    ("gpt-5.4-pro", 30.0, 180.0, 0.0, 0.0, 0.0),
-    ("gpt-5.4", 2.5, 15.0, 0.25, 0.0, 0.0),
-    ("gpt-5.4-mini", 0.75, 4.5, 0.075, 0.0, 0.0),
-    ("gpt-5.4-nano", 0.20, 1.25, 0.02, 0.0, 0.0),
-    ("gpt-5.2-pro", 21.0, 168.0, 0.0, 0.0, 0.0),
-    ("gpt-5.2", 1.75, 14.0, 0.175, 0.0, 0.0),
-    ("gpt-5-pro", 15.0, 120.0, 0.0, 0.0, 0.0),
-    ("gpt-5-mini", 0.25, 2.0, 0.025, 0.0, 0.0),
-    ("gpt-5-nano", 0.05, 0.4, 0.005, 0.0, 0.0),
-    ("o3-pro", 20.0, 80.0, 0.0, 0.0, 0.0),
-    ("o3", 2.0, 8.0, 0.5, 0.0, 0.0),
-    ("o3-mini", 1.1, 4.4, 0.55, 0.0, 0.0),
-    ("o4-mini", 1.1, 4.4, 0.275, 0.0, 0.0),
-    ("codex-mini-latest", 1.5, 6.0, 0.375, 0.0, 0.0),
-    ("gemini-2.5-pro", 1.25, 10.0, 0.31, 0.0, 0.0),
-    ("gemini-2.5-flash", 0.30, 2.50, 0.075, 0.0, 0.0),
-    ("gemini-2.5-flash-lite", 0.10, 0.40, 0.025, 0.0, 0.0),
-    ("gemini-3-pro-preview", 2.0, 12.0, 0.20, 0.0, 0.0),
-    ("gemini-3-pro", 2.0, 12.0, 0.20, 0.0, 0.0),
-    ("gemini-3-flash", 0.50, 3.0, 0.05, 0.0, 0.0),
-    ("gemini-3.8-flash", 0.75, 3.75, 0.075, 0.0, 0.0),
-];
-
-/// Inserta los precios por defecto.
-fn insert_defaults(tx: &Connection) -> Result<()> {
-    let mut insert = tx.prepare(
-        "INSERT INTO prices (model, valid_from, input, output, cache_read, cache_write, cache_write_1h)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-    )?;
-    for (model, i, o, cr, cw, cw1h) in DEFAULT_PRICES {
-        insert.execute(params![model, 0, i, o, cr, cw, cw1h])?;
-    }
-    Ok(())
-}
-
-/// Carga los precios por defecto si la tabla está vacía.
-pub fn seed_if_empty(conn: &Connection) -> Result<()> {
-    let n: i64 = conn.query_row("SELECT COUNT(*) FROM prices", [], |r| r.get(0))?;
-    if n > 0 {
-        return Ok(());
-    }
-    let tx = conn.unchecked_transaction()?;
-    insert_defaults(&tx)?;
-    tx.commit()?;
-    Ok(())
-}
 
 /// Coste de una llamada tal como lo guarda `calls` (migración 0005).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,29 +36,23 @@ pub struct PriceBook {
 }
 
 /// Tarifas base y, si hay tramo, `(umbral de tokens de prompt, tarifas del tramo)`.
-type ModelPrice = (Rates, Option<(i64, Rates)>);
+pub type ModelPrice = (Rates, Option<(i64, Rates)>);
 
 impl PriceBook {
     pub fn load(conn: &Connection) -> Result<Self> {
-        let mut stmt = conn.prepare_cached(
-            "SELECT model, input, output, cache_read, cache_write, cache_write_1h, tier_threshold,
-                    tier_input, tier_output, tier_cache_read, tier_cache_write, tier_cache_write_1h
-             FROM prices",
-        )?;
-        let by_model = stmt
-            .query_map([], |r| {
-                let base = [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?];
-                let tier = match r.get::<_, Option<i64>>(6)? {
-                    Some(threshold) => Some((
-                        threshold,
-                        [r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?],
-                    )),
-                    None => None,
-                };
-                Ok((r.get(0)?, (base, tier)))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
+        let by_model = stored_prices(conn)?
+            .into_iter()
+            .map(|((model, _), price)| (model, price))
+            .collect();
         Ok(Self { by_model })
+    }
+
+    pub fn contains(&self, model: &str) -> bool {
+        self.by_model.contains_key(model)
+    }
+
+    pub fn insert(&mut self, model: String, price: ModelPrice) {
+        self.by_model.insert(model, price);
     }
 
     /// Las tarifas del tramo si los tokens de prompt superan su umbral; si no, las base.
@@ -194,76 +86,146 @@ impl PriceBook {
     }
 }
 
-/// Precio de un modelo desde una fecha: `[entrada, salida, lectura caché, escritura 5 min, 1 h]`.
-type PriceTable = BTreeMap<(String, i64), [f64; 5]>;
-
-/// Precios por defecto con los del usuario encima: cada precio del usuario sustituye a todos los
-/// del modelo (para todas las fechas).
-fn effective_prices(overrides: &[PriceOverride]) -> PriceTable {
-    let mut table: PriceTable = DEFAULT_PRICES
-        .iter()
-        .map(|(m, i, o, cr, cw, cw1h)| ((m.to_string(), 0), [*i, *o, *cr, *cw, *cw1h]))
-        .collect();
-    for p in overrides {
-        let model = normalize_model(&p.model);
-        table.retain(|(m, _), _| *m != model);
-        table.insert(
-            (model, 0),
-            [
-                p.input,
-                p.output,
-                p.cache_read,
-                p.cache_write,
-                p.cache_write_1h,
-            ],
-        );
-    }
-    table
-}
-
-fn stored_prices(conn: &Connection) -> Result<PriceTable> {
-    let mut stmt = conn.prepare(
-        "SELECT model, valid_from, input, output, cache_read, cache_write, cache_write_1h FROM prices",
+/// Filas de `prices` por `(modelo, valid_from)`.
+fn stored_prices(conn: &Connection) -> Result<HashMap<(String, i64), ModelPrice>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT model, valid_from, input, output, cache_read, cache_write, cache_write_1h,
+                tier_threshold, tier_input, tier_output, tier_cache_read, tier_cache_write,
+                tier_cache_write_1h
+         FROM prices",
     )?;
     let rows = stmt.query_map([], |r| {
-        Ok((
-            (r.get(0)?, r.get(1)?),
-            [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?],
-        ))
+        let base = [r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?];
+        let tier = match r.get::<_, Option<i64>>(7)? {
+            Some(threshold) => Some((
+                threshold,
+                [r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?],
+            )),
+            None => None,
+        };
+        Ok(((r.get(0)?, r.get(1)?), (base, tier)))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Deja en `prices` los precios por defecto con los del usuario encima, tocando solo las filas
-/// que cambian: los disparadores dejan pendiente el coste de las llamadas de esos modelos y
-/// `derived::refresh` lo recalcula en la misma transacción.
-#[tracing::instrument(level = "debug", skip_all)]
-pub fn apply_overrides(conn: &Connection, overrides: &[PriceOverride]) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
-    let want = effective_prices(overrides);
-    let have = stored_prices(&tx)?;
-    for (model, from) in have.keys().filter(|k| !want.contains_key(*k)) {
-        tx.prepare_cached("DELETE FROM prices WHERE model = ?1 AND valid_from = ?2")?
-            .execute(params![model, from])?;
+/// Precio materializado de un modelo del catálogo (el umbral cabe siempre en SQLite).
+fn entry_price(entry: &catalog::Entry) -> ModelPrice {
+    let tier = entry
+        .tier
+        .map(|(threshold, rates)| (i64::try_from(threshold).unwrap_or(i64::MAX), rates));
+    (entry.rates, tier)
+}
+
+fn override_price(p: &PriceOverride) -> ModelPrice {
+    (
+        [
+            p.input,
+            p.output,
+            p.cache_read,
+            p.cache_write,
+            p.cache_write_1h,
+        ],
+        None,
+    )
+}
+
+/// Un precio por modelo usado con precio en el catálogo y por modelo con precio del usuario, que
+/// sustituye al del catálogo (tramo incluido).
+fn wanted_prices(
+    conn: &Connection,
+    overrides: &[PriceOverride],
+    catalog: &catalog::Catalog,
+) -> Result<BTreeMap<String, ModelPrice>> {
+    let mut want = BTreeMap::new();
+    let mut stmt = conn.prepare("SELECT DISTINCT model FROM calls")?;
+    for model in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        let model = model?;
+        if let Some(entry) = catalog.resolve(&model) {
+            want.insert(model, entry_price(entry));
+        }
     }
-    for ((model, from), p) in &want {
-        let sql = match have.get(&(model.clone(), *from)) {
-            Some(old) if old == p => continue,
-            Some(_) => {
-                "UPDATE prices SET input = ?3, output = ?4, cache_read = ?5, cache_write = ?6,
-                   cache_write_1h = ?7 WHERE model = ?1 AND valid_from = ?2"
-            }
-            None => {
-                "INSERT INTO prices (model, valid_from, input, output, cache_read, cache_write, cache_write_1h)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
-            }
+    for p in overrides {
+        want.insert(normalize_model(&p.model), override_price(p));
+    }
+    Ok(want)
+}
+
+const INSERT_PRICE: &str = "INSERT INTO prices (model, valid_from, input, output, cache_read,
+       cache_write, cache_write_1h, tier_threshold, tier_input, tier_output, tier_cache_read,
+       tier_cache_write, tier_cache_write_1h)
+     VALUES (?1, 0, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)";
+
+const UPDATE_PRICE: &str = "UPDATE prices SET input = ?2, output = ?3, cache_read = ?4,
+       cache_write = ?5, cache_write_1h = ?6, tier_threshold = ?7, tier_input = ?8,
+       tier_output = ?9, tier_cache_read = ?10, tier_cache_write = ?11, tier_cache_write_1h = ?12
+     WHERE model = ?1 AND valid_from = 0";
+
+fn write_price(conn: &Connection, sql: &str, model: &str, (base, tier): &ModelPrice) -> Result<()> {
+    let tier_rates = tier.map(|(_, rates)| rates.map(Some)).unwrap_or([None; 5]);
+    conn.prepare_cached(sql)?.execute(params![
+        model,
+        base[0],
+        base[1],
+        base[2],
+        base[3],
+        base[4],
+        tier.map(|(threshold, _)| threshold),
+        tier_rates[0],
+        tier_rates[1],
+        tier_rates[2],
+        tier_rates[3],
+        tier_rates[4],
+    ])?;
+    Ok(())
+}
+
+/// Guarda en `prices` el precio del catálogo de un modelo que aún no lo tiene y lo devuelve.
+pub fn materialize_price(
+    conn: &Connection,
+    model: &str,
+    catalog: &catalog::Catalog,
+) -> Result<Option<ModelPrice>> {
+    let Some(entry) = catalog.resolve(model) else {
+        return Ok(None);
+    };
+    let price = entry_price(entry);
+    write_price(conn, INSERT_PRICE, model, &price)?;
+    Ok(Some(price))
+}
+
+/// Deja en `prices` un precio (con `valid_from = 0`) por modelo usado con precio y por precio del
+/// usuario, tocando solo las filas que cambian: los disparadores dejan pendiente el coste de las
+/// llamadas de esos modelos y `derived::refresh` lo recalcula en la misma transacción. Devuelve
+/// si escribió algo.
+#[tracing::instrument(level = "debug", skip_all)]
+pub fn sync_prices(
+    conn: &Connection,
+    overrides: &[PriceOverride],
+    catalog: &catalog::Catalog,
+) -> Result<bool> {
+    let tx = conn.unchecked_transaction()?;
+    let want = wanted_prices(&tx, overrides, catalog)?;
+    let have = stored_prices(&tx)?;
+    let mut wrote = false;
+    for (model, from) in have.keys() {
+        if *from != 0 || !want.contains_key(model) {
+            tx.prepare_cached("DELETE FROM prices WHERE model = ?1 AND valid_from = ?2")?
+                .execute(params![model, from])?;
+            wrote = true;
+        }
+    }
+    for (model, price) in &want {
+        let sql = match have.get(&(model.clone(), 0)) {
+            Some(old) if old == price => continue,
+            Some(_) => UPDATE_PRICE,
+            None => INSERT_PRICE,
         };
-        tx.prepare_cached(sql)?
-            .execute(params![model, from, p[0], p[1], p[2], p[3], p[4]])?;
+        write_price(&tx, sql, model, price)?;
+        wrote = true;
     }
     crate::derived::refresh(&tx)?;
     tx.commit()?;
-    Ok(())
+    Ok(wrote)
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -426,14 +388,14 @@ pub(crate) mod tests {
 
     #[test]
     fn coste_con_precio_conocido() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "a", "claude-sonnet-4-5", 1_000_000, 100_000);
         assert!((cost(&conn, "a") - 4.5).abs() < 1e-9);
     }
 
     #[test]
     fn modelo_sin_precio_cuesta_cero() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "b", "modelo-inventado", 1000, 1000);
         assert_eq!(cost(&conn, "b"), 0.0);
         let has: bool = conn
@@ -448,7 +410,7 @@ pub(crate) mod tests {
 
     #[test]
     fn coste_reportado_cuando_no_hay_precio() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "r", "big-pickle", 1000, 10);
         conn.execute(
             "UPDATE calls SET cost_reported = 0.0123 WHERE message_id = 'r'",
@@ -476,7 +438,7 @@ pub(crate) mod tests {
 
     #[test]
     fn nuevo_precio_recalcula_sin_reimportar() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "c", "claude-sonnet-4-5", 1_000_000, 0);
         assert!((cost(&conn, "c") - 3.0).abs() < 1e-9);
         conn.execute(
@@ -488,32 +450,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn la_base_nueva_trae_precios_de_claude() {
-        let conn = db::open_in_memory().unwrap();
-        let n: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM prices WHERE model LIKE 'claude-%'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert!(n >= 10);
-    }
-
-    #[test]
     fn las_entradas_manuales_y_el_catalogo_de_pruebas_conservan_la_tabla_anterior() {
-        for json in [
-            include_str!("../../../scripts/pricing-manual.json"),
-            include_str!("../../tests/data/catalogo-pruebas.json"),
-        ] {
-            let catalog = catalog::parse_litellm(json, catalog::Origin::Manual).unwrap();
-            assert_eq!(catalog.len(), DEFAULT_PRICES.len());
-            for (model, i, o, cr, cw, _) in DEFAULT_PRICES {
-                let rates = catalog.get(model).unwrap().rates;
-                for (got, want) in rates.iter().zip([i, o, cr, cw]) {
-                    assert!((got - want).abs() < 1e-9, "{model}: {rates:?}");
-                }
-            }
+        let manual = include_str!("../../../scripts/pricing-manual.json");
+        let fixture = include_str!("../../tests/data/catalogo-pruebas.json");
+        let parsed = |json: &str| serde_json::from_str::<serde_json::Value>(json).unwrap();
+        assert_eq!(parsed(manual), parsed(fixture));
+        let table = old_table();
+        assert_eq!(table.len(), 63, "las filas de la antigua DEFAULT_PRICES");
+        let rates = table.get("claude-sonnet-4-5").unwrap().rates;
+        for (got, want) in rates.iter().zip([3.0, 15.0, 0.3, 3.75, 6.0]) {
+            assert!((got - want).abs() < 1e-9, "{rates:?}");
         }
     }
 
@@ -534,6 +480,27 @@ pub(crate) mod tests {
         assert_eq!(normalize_model("gpt-5.3-codex"), "gpt-5.3-codex");
     }
 
+    /// Catálogo con la antigua tabla de precios embebida (`tests/data/catalogo-pruebas.json`).
+    pub(crate) fn old_table() -> catalog::Catalog {
+        catalog::parse_litellm(
+            include_str!("../../tests/data/catalogo-pruebas.json"),
+            catalog::Origin::Litellm,
+        )
+        .unwrap()
+    }
+
+    /// Base en memoria con todos los precios de la antigua tabla embebida, como antes de que
+    /// `prices` materializase solo los modelos usados.
+    pub(crate) fn open_with_old_prices() -> Connection {
+        let conn = db::open_in_memory().unwrap();
+        let table = old_table();
+        for model in table.keys() {
+            let entry = table.get(model).unwrap();
+            write_price(&conn, INSERT_PRICE, model, &entry_price(entry)).unwrap();
+        }
+        conn
+    }
+
     fn price(model: &str, input: f64) -> PriceOverride {
         PriceOverride {
             model: model.into(),
@@ -547,13 +514,14 @@ pub(crate) mod tests {
 
     #[test]
     fn precio_del_usuario_completa_y_sustituye() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "a", "kimi-k2", 1_000_000, 0);
         insert_call(&conn, "b", "claude-sonnet-4-5", 1_000_000, 0);
         assert_eq!(cost(&conn, "a"), 0.0);
-        apply_overrides(
+        sync_prices(
             &conn,
             &[price("kimi-k2", 1.0), price("claude-sonnet-4-5", 2.0)],
+            &old_table(),
         )
         .unwrap();
         assert!(
@@ -565,14 +533,14 @@ pub(crate) mod tests {
             "sustituye al de por defecto"
         );
         // Restablecer: sin precios del usuario vuelve el de por defecto (3 USD) y kimi a 0.
-        apply_overrides(&conn, &[]).unwrap();
+        sync_prices(&conn, &[], &old_table()).unwrap();
         assert!((cost(&conn, "b") - 3.0).abs() < 1e-9);
         assert_eq!(cost(&conn, "a"), 0.0);
     }
 
     #[test]
     fn listado_de_precios_con_origen() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "a", "kimi-k2", 10, 0);
         insert_call(&conn, "b", "claude-sonnet-4-5", 10, 0);
         insert_call(&conn, "c", "claude-sonnet-4-5", 10, 0);
@@ -583,7 +551,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let overrides = [price("claude-haiku-4-5", 0.5)];
-        apply_overrides(&conn, &overrides).unwrap();
+        sync_prices(&conn, &overrides, &old_table()).unwrap();
         let rows = list_prices(&conn, &Filter::default(), &overrides).unwrap();
         let by = |m: &str| rows.iter().find(|r| r.model == m).unwrap();
         assert_eq!(rows[0].model, "kimi-k2", "sin precio, primero");
@@ -598,15 +566,12 @@ pub(crate) mod tests {
         );
         assert_eq!(by("claude-haiku-4-5").source, "edited");
         assert_eq!(by("claude-haiku-4-5").prices.unwrap()[0], 0.5);
-        assert!(
-            rows.len() > 4,
-            "incluye también los modelos con precio no usados"
-        );
+        assert_eq!(rows.len(), 4, "solo los usados y los editados");
     }
 
     #[test]
     fn listado_de_precios_marca_lo_usado_desde_opencode() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         conn.execute_batch(
             "INSERT INTO agents VALUES ('opencode','OpenCode','/',0), ('a','A','/',0);
              INSERT INTO sessions (id, agent_id, started_at, ended_at)
@@ -634,7 +599,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_gpt_6() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         // 1M de entrada + 100K de salida en Astra: 10 + 5 = 15 USD.
         insert_call(&conn, "a", "gpt-6-astra", 1_000_000, 100_000);
         insert_call(&conn, "l", "gpt-6-luna", 1_000_000, 100_000);
@@ -644,7 +609,7 @@ pub(crate) mod tests {
 
     #[test]
     fn gpt_6_cobra_la_escritura_en_cache() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         conn.execute_batch(
             "INSERT OR IGNORE INTO agents VALUES ('a','A','/',0);
              INSERT OR IGNORE INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);",
@@ -662,7 +627,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_la_familia_5_5() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         // 1M de entrada + 100K de salida en Sonnet 5.5: 2 + 1 = 3 USD.
         insert_call(&conn, "s", "claude-sonnet-5-5", 1_000_000, 100_000);
         // 1M de entrada + 100K de salida en Haiku 5.5: 0.10 + 0.05 = 0.15 USD.
@@ -676,7 +641,7 @@ pub(crate) mod tests {
 
     #[test]
     fn multiplicador_de_cache_de_sonnet_5_5_y_mythos() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         conn.execute_batch(
             "INSERT OR IGNORE INTO agents VALUES ('a','A','/',0);
              INSERT OR IGNORE INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);",
@@ -703,7 +668,7 @@ pub(crate) mod tests {
 
     #[test]
     fn gpt_5_3_codex_no_comparte_precio_con_su_base() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         // 1M de entrada + 100K de salida: 1.75 + 1.40 = 3.15 USD (más caro que gpt-5, que daría 2.25).
         insert_call(&conn, "c", "gpt-5.3-codex", 1_000_000, 100_000);
         assert!((cost(&conn, "c") - 3.15).abs() < 1e-9);
@@ -711,7 +676,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_fable_y_mythos_5_2() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         // 1M de entrada + 100K de salida: 8 + 4 = 12 USD.
         insert_call(&conn, "f", "claude-fable-5-2", 1_000_000, 100_000);
         insert_call(&conn, "m", "claude-mythos-5-2", 1_000_000, 100_000);
@@ -729,7 +694,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_openai_de_diciembre_de_2026() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         // 1M de entrada + 100K de salida en cada modelo.
         for (id, model, usd) in [
             ("a", "gpt-6.2-astra", 12.0),
@@ -814,7 +779,7 @@ pub(crate) mod tests {
 
     #[test]
     fn el_coste_guardado_es_el_de_la_formula_de_la_vista_0004() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         varied_calls(&conn);
         assert_cost_matches_book(&conn);
         for change in [
@@ -833,7 +798,7 @@ pub(crate) mod tests {
 
     #[test]
     fn cambiar_un_precio_recalcula_solo_las_llamadas_de_ese_modelo() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         varied_calls(&conn);
         spy(&conn);
         conn.execute(
@@ -866,17 +831,18 @@ pub(crate) mod tests {
     fn aplicar_los_mismos_precios_no_escribe_nada() {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
+        sync_prices(&conn, &[], &old_table()).unwrap();
         spy(&conn);
-        apply_overrides(&conn, &[]).unwrap();
+        sync_prices(&conn, &[], &old_table()).unwrap();
         assert_eq!(spied(&conn), (vec![], 0));
         let overrides = [price("claude-sonnet-4-5", 2.0), price("kimi-k2", 1.0)];
-        apply_overrides(&conn, &overrides).unwrap();
+        sync_prices(&conn, &overrides, &old_table()).unwrap();
         assert_eq!(
             spied(&conn).0,
             vec![("claude-sonnet-4-5".to_string(), 3)],
             "solo el modelo cambiado (kimi no tiene llamadas)"
         );
-        apply_overrides(&conn, &overrides).unwrap();
+        sync_prices(&conn, &overrides, &old_table()).unwrap();
         assert_eq!(spied(&conn), (vec![], 0), "los mismos precios del usuario");
         assert_cost_matches_book(&conn);
     }
@@ -885,6 +851,7 @@ pub(crate) mod tests {
     fn un_precio_por_defecto_distinto_recalcula_solo_ese_modelo() {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
+        sync_prices(&conn, &[], &old_table()).unwrap();
         // Caché de una versión con otro precio por defecto de Haiku y sin el de Opus 4.5.
         conn.execute_batch(
             "UPDATE prices SET input = 99 WHERE model = 'claude-haiku-4-5';
@@ -892,7 +859,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         spy(&conn);
-        apply_overrides(&conn, &[]).unwrap();
+        sync_prices(&conn, &[], &old_table()).unwrap();
         let (recalc, writes) = spied(&conn);
         assert_eq!(
             recalc,
@@ -907,7 +874,7 @@ pub(crate) mod tests {
 
     #[test]
     fn el_libro_de_precios_calcula_lo_mismo_que_la_formula_sql() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         varied_calls(&conn);
         conn.execute_batch(
             "UPDATE prices SET input = 0.1, output = 0.7, cache_read = 0.03, cache_write = 1.1,
@@ -975,7 +942,7 @@ pub(crate) mod tests {
 
     #[test]
     fn el_tramo_se_aplica_igual_en_rust_y_en_sql() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         conn.execute_batch(
             "INSERT INTO agents VALUES ('a','A','/',0);
              INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);
@@ -1019,7 +986,7 @@ pub(crate) mod tests {
 
     #[test]
     fn la_vista_de_costes_no_tiene_asterisco_ni_subconsultas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         let sql: String = conn
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'call_costs'",
@@ -1033,7 +1000,7 @@ pub(crate) mod tests {
 
     #[test]
     fn una_llamada_antigua_se_valora_con_el_precio_actual() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = open_with_old_prices();
         insert_call(&conn, "a", "gemini-3.8-flash", 1_000_000, 0);
         assert!((cost(&conn, "a") - 0.75).abs() < 1e-9);
         conn.execute(
@@ -1045,5 +1012,143 @@ pub(crate) mod tests {
             (cost(&conn, "a") - 0.75).abs() < 1e-9,
             "la fecha no cambia el precio"
         );
+    }
+
+    /// Catálogo de pruebas: `claude-sonnet-4-5` con tramo a partir de 200 000 tokens y `gpt-x`.
+    fn test_catalog(gpt_input_per_token: f64) -> catalog::Catalog {
+        catalog::parse_litellm(
+            &format!(
+                r#"{{"anthropic/claude-sonnet-4-5": {{"input_cost_per_token": 3e-6, "output_cost_per_token": 1.5e-5,
+                      "cache_read_input_token_cost": 3e-7,
+                      "input_cost_per_token_above_200k_tokens": 6e-6,
+                      "output_cost_per_token_above_200k_tokens": 2.25e-5}},
+                    "gpt-x": {{"input_cost_per_token": {gpt_input_per_token}, "output_cost_per_token": 8e-6}},
+                    "sin-usar": {{"input_cost_per_token": 1e-6, "output_cost_per_token": 1e-6}}}}"#
+            ),
+            catalog::Origin::Litellm,
+        )
+        .unwrap()
+    }
+
+    type StoredPrice = (String, i64, f64, Option<i64>, Option<f64>);
+
+    /// `(modelo, valid_from, entrada, umbral, entrada del tramo)` de cada fila de `prices`.
+    fn stored(conn: &Connection) -> Vec<StoredPrice> {
+        let mut stmt = conn
+            .prepare("SELECT model, valid_from, input, tier_threshold, tier_input FROM prices ORDER BY model")
+            .unwrap();
+        stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+    }
+
+    fn used_models(conn: &Connection) {
+        insert_call(conn, "a", "claude-sonnet-4-5", 150_001, 0);
+        conn.execute(
+            "UPDATE calls SET cache_read = 50000 WHERE message_id = 'a'",
+            [],
+        )
+        .unwrap();
+        insert_call(conn, "b", "gpt-x-preview", 1_000_000, 0);
+        insert_call(conn, "c", "kimi-k2", 1_000_000, 0);
+    }
+
+    #[test]
+    fn sincronizar_materializa_solo_lo_usado_y_lo_editado() {
+        let conn = db::open_in_memory().unwrap();
+        used_models(&conn);
+        conn.execute(
+            "INSERT OR REPLACE INTO prices (model, valid_from, input, output) VALUES ('claude-sonnet-4-5', 5, 9.0, 9.0)",
+            [],
+        )
+        .unwrap();
+        let wrote = sync_prices(&conn, &[price("mi-modelo", 7.0)], &test_catalog(2e-6)).unwrap();
+        assert!(wrote);
+        assert_eq!(
+            stored(&conn),
+            vec![
+                ("claude-sonnet-4-5".into(), 0, 3.0, Some(200_000), Some(6.0)),
+                ("gpt-x-preview".into(), 0, 2.0, None, None),
+                ("mi-modelo".into(), 0, 7.0, None, None),
+            ]
+        );
+        assert!((cost(&conn, "b") - 2.0).abs() < 1e-9);
+        let tier = (150_001.0 * 6.0 + 50_000.0 * 0.6) / 1e6;
+        assert!((cost(&conn, "a") - tier).abs() < 1e-9, "tramo aplicado");
+        assert_eq!(cost(&conn, "c"), 0.0, "kimi-k2 sigue sin precio");
+        assert_cost_matches_book(&conn);
+    }
+
+    #[test]
+    fn sincronizar_actualiza_las_filas_distintas() {
+        let conn = db::open_in_memory().unwrap();
+        used_models(&conn);
+        sync_prices(&conn, &[], &test_catalog(2e-6)).unwrap();
+        conn.execute(
+            "UPDATE prices SET output = 99 WHERE model = 'gpt-x-preview'",
+            [],
+        )
+        .unwrap();
+        assert!(sync_prices(&conn, &[], &test_catalog(2e-6)).unwrap());
+        let output: f64 = conn
+            .query_row(
+                "SELECT output FROM prices WHERE model = 'gpt-x-preview'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!((output - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn refresco_sin_cambios_no_escribe_ni_recalcula() {
+        let conn = db::open_in_memory().unwrap();
+        used_models(&conn);
+        let overrides = [price("mi-modelo", 7.0)];
+        sync_prices(&conn, &overrides, &test_catalog(2e-6)).unwrap();
+        spy(&conn);
+        let changes = conn.total_changes();
+        assert!(!sync_prices(&conn, &overrides, &test_catalog(2e-6)).unwrap());
+        assert_eq!(conn.total_changes(), changes);
+        let pending: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM calls WHERE has_price IS NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(pending, 0);
+        assert_eq!(spied(&conn), (vec![], 0));
+    }
+
+    #[test]
+    fn el_precio_del_usuario_quita_el_tramo() {
+        let conn = db::open_in_memory().unwrap();
+        used_models(&conn);
+        sync_prices(
+            &conn,
+            &[price("claude-sonnet-4-5", 1.0)],
+            &test_catalog(2e-6),
+        )
+        .unwrap();
+        assert_eq!(
+            stored(&conn)[0],
+            ("claude-sonnet-4-5".into(), 0, 1.0, None, None)
+        );
+        assert!((cost(&conn, "a") - 0.150_001).abs() < 1e-9, "sin tramo");
+    }
+
+    #[test]
+    fn un_precio_nuevo_del_catalogo_recalcula_solo_ese_modelo() {
+        let conn = db::open_in_memory().unwrap();
+        used_models(&conn);
+        sync_prices(&conn, &[], &test_catalog(2e-6)).unwrap();
+        spy(&conn);
+        assert!(sync_prices(&conn, &[], &test_catalog(4e-6)).unwrap());
+        assert_eq!(spied(&conn), (vec![("gpt-x-preview".to_string(), 1)], 1));
+        assert!((cost(&conn, "b") - 4.0).abs() < 1e-9);
     }
 }

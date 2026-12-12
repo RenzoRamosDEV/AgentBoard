@@ -844,7 +844,7 @@ mod tests {
 
     #[test]
     fn resumen_general() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let s = summary(&conn, &Filter::default(), 0).unwrap();
         assert_eq!((s.calls, s.sessions), (4, 3));
@@ -855,7 +855,7 @@ mod tests {
 
     #[test]
     fn filtros_por_agente_proyecto_y_periodo() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let by_agent = summary(
             &conn,
@@ -902,7 +902,7 @@ mod tests {
 
     #[test]
     fn cache_hit_y_burn_rate() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         conn.execute(
             "INSERT INTO calls (message_id,session_id,ts,model,input_tokens,cache_read,cache_write) VALUES ('c','s1',100000,'claude-sonnet-4-5',100,800,100)",
@@ -930,7 +930,7 @@ mod tests {
     #[test]
     fn serie_diaria_agrupa_cada_fecha_con_su_horario() {
         use chrono::{TimeZone, Utc};
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         // Enero es UTC+1 en Madrid y julio UTC+2: ambas llamadas son las 00:30 locales del 16.
         let enero = Utc
@@ -966,7 +966,7 @@ mod tests {
 
     #[test]
     fn desglose_por_modelo_proyecto_y_rama() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let models = breakdown(&conn, &Filter::default(), "model").unwrap();
         assert_eq!(models[0].key, "claude-sonnet-4-5");
@@ -989,7 +989,7 @@ mod tests {
 
     #[test]
     fn serie_diaria_por_agente() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let rows = timeseries_by(&conn, &Filter::default(), "agent", "UTC").unwrap();
         assert_eq!(rows.len(), 2, "un día, dos agentes");
@@ -1023,7 +1023,7 @@ mod tests {
 
     #[test]
     fn desglose_por_agente() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let rows = breakdown(&conn, &Filter::default(), "agent").unwrap();
         assert_eq!(
@@ -1036,7 +1036,7 @@ mod tests {
 
     #[test]
     fn comandos_agrupados_por_primera_palabra() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         for (i, (tool, target, err)) in [
             ("Bash", "git status", 0),
@@ -1067,7 +1067,7 @@ mod tests {
 
     #[test]
     fn listas_de_agentes_y_proyectos() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let agents = list_agents(
             &conn,
@@ -1094,7 +1094,7 @@ mod tests {
 
     #[test]
     fn worktrees_cuentan_en_su_proyecto() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         conn.execute_batch(
             "INSERT INTO projects (id,name,cwd,repo_root) VALUES (3,'web','/w/.claude/worktrees/x','/w');
@@ -1138,7 +1138,7 @@ mod tests {
 
     #[test]
     fn la_primera_llamada_de_la_sesion_es_la_de_menor_ts_y_orden() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         assert_eq!(first_call(&conn, "s1").as_deref(), Some("m1"));
         assert_eq!(first_call(&conn, "s3").as_deref(), Some("m4"));
@@ -1164,7 +1164,7 @@ mod tests {
 
     #[test]
     fn una_llamada_de_subagente_nunca_es_la_primera() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         add_call(&conn, "sub", "s2", 1, true);
         assert_eq!(first_call(&conn, "s2").as_deref(), Some("m3"));
@@ -1178,7 +1178,7 @@ mod tests {
 
     #[test]
     fn el_desglose_no_numera_todas_las_llamadas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let log = db::trace::start(&conn);
         for by in ["agent", "project", "branch", "model", "activity"] {
@@ -1212,7 +1212,7 @@ mod tests {
 
     #[test]
     fn la_ruta_de_agregados_exige_dias_completos_de_la_zona_de_la_cache() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         madrid(&conn);
         let days = |from, to| Source::Days { from, to };
         for (f, tz, expected) in [
@@ -1256,7 +1256,7 @@ mod tests {
 
     #[test]
     fn con_dias_completos_las_consultas_no_leen_las_llamadas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         madrid(&conn);
         testdata::seed(&conn);
         let f = range(None, Some(MIDNIGHT));
@@ -1365,7 +1365,7 @@ mod tests {
 
     #[test]
     fn las_dos_rutas_dan_lo_mismo_en_cada_particion_del_filtro() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         madrid(&conn);
         testdata::seed(&conn);
         // Llamadas y herramientas en varios días alrededor del cambio de hora del 25 de octubre.
@@ -1463,7 +1463,7 @@ mod tests {
 
     #[test]
     fn consultas_usan_indices() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         madrid(&conn);
         testdata::seed(&conn);
         let thirty = range(Some(MIDNIGHT - 30 * DAY_MS), Some(MIDNIGHT));
@@ -1534,7 +1534,7 @@ mod tests {
 
     #[test]
     fn info_de_datos() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let info = data_info(&conn).unwrap();
         assert_eq!(
@@ -1626,11 +1626,10 @@ fn csv_cell(s: &str) -> String {
 #[cfg(test)]
 mod export_tests {
     use super::*;
-    use crate::db;
 
     #[test]
     fn exporta_csv_y_json() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::pricing::tests::open_with_old_prices();
         testdata::seed(&conn);
         let csv = export(&conn, &Filter::default(), "csv").unwrap();
         assert!(csv
@@ -1692,14 +1691,14 @@ pub fn month_progress(conn: &Connection, f: &Filter) -> Result<(f64, f64)> {
 mod span_tests {
     use super::*;
     use crate::providers::{claude_code::ClaudeCode, Provider};
-    use crate::{db, ingest, insights, sessions};
+    use crate::{ingest, insights, sessions};
 
     #[test]
     fn cada_consulta_de_los_comandos_abre_su_span() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/fixtures/claude_code");
         let providers: Vec<Box<dyn Provider>> = vec![Box::new(ClaudeCode::with_roots(vec![root]))];
-        let mut conn = db::open_in_memory().unwrap();
+        let mut conn = crate::pricing::tests::open_with_old_prices();
         ingest::scan_all(&mut conn, &providers).unwrap();
         let f = Filter::default();
         let spans = crate::telemetry::tests::closed_spans(|| {

@@ -55,8 +55,12 @@ fn main() {
 /// Lee el historial del disco a una base en memoria (una sola vez, al arrancar).
 fn scan() -> Result<Connection> {
     let mut conn = db::open_in_memory()?;
-    // Mismos precios que la app: los de por defecto más los que fijó el usuario en Ajustes.
-    pricing::apply_overrides(&conn, price_overrides())?;
+    // Mismos precios que la app: los del catálogo más los que fijó el usuario en Ajustes.
+    pricing::sync_prices(
+        &conn,
+        price_overrides(),
+        &pricing::source::current().catalog,
+    )?;
     ingest::scan_all(&mut conn, &providers::all())?;
     Ok(conn)
 }
@@ -402,7 +406,7 @@ mod tests {
                ('m2', 's2', {ts2}, 'modelo-fantasma', 1000000);"
         ))
         .unwrap();
-        agentboard_lib::derived::refresh(&conn).unwrap();
+        pricing::sync_prices(&conn, &[], &pricing::source::current().catalog).unwrap();
         conn
     }
 

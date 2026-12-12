@@ -34,6 +34,7 @@ fn check_golden(name: &str, actual: &str) {
 }
 
 fn scan(providers: &[Box<dyn Provider>]) -> String {
+    common::install_test_catalog();
     let mut conn = db::open_in_memory().unwrap();
     let stats = ingest::scan_all(&mut conn, providers).unwrap();
     assert_eq!(stats.errors, 0, "{stats:?}");
@@ -96,6 +97,7 @@ fn fixtures_versionados_iguales_que_el_golden() {
 }
 
 fn scan_threads(providers: &[Box<dyn Provider>], threads: usize) -> String {
+    common::install_test_catalog();
     let mut conn = db::open_in_memory().unwrap();
     let stats = ingest::scan_all_with_threads(&mut conn, providers, threads).unwrap();
     assert_eq!(stats.errors, 0, "{stats:?}");

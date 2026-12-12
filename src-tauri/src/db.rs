@@ -336,10 +336,9 @@ impl ReadPool {
     }
 }
 
-/// Migraciones, precios por defecto, zona de la caché (la del sistema) y derivados pendientes.
+/// Migraciones, zona de la caché (la del sistema) y derivados pendientes.
 fn prepare(conn: &Connection) -> Result<()> {
     migrate(conn)?;
-    crate::pricing::seed_if_empty(conn)?;
     set_cache_tz(conn, &crate::tz::system_name())?;
     crate::derived::refresh(conn)?;
     Ok(())

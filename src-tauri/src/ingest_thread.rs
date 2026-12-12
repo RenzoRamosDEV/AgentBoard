@@ -218,7 +218,8 @@ impl BatchHooks for Between<'_> {
 
 /// Aplica los precios y responde; devuelve si se confirmaron.
 fn apply_prices(conn: &Connection, overrides: &[PriceOverride], reply: &Reply) -> bool {
-    let result = crate::pricing::apply_overrides(conn, overrides);
+    let catalog = crate::pricing::source::current();
+    let result = crate::pricing::sync_prices(conn, overrides, &catalog.catalog).map(|_| ());
     if let Err(e) = &result {
         tracing::error!("agentboard: no se pudieron aplicar los precios: {e:#}");
     }
@@ -245,7 +246,11 @@ fn rebuild(
         crate::db::delete_cache_files(&old);
     }
     let storage = Storage::open(mode)?;
-    crate::pricing::apply_overrides(&storage.writer, &(state.prices)())?;
+    crate::pricing::sync_prices(
+        &storage.writer,
+        &(state.prices)(),
+        &crate::pricing::source::current().catalog,
+    )?;
     publish(state, Arc::new(storage.readers(ReadPool::SIZE)?));
     state.storage = storage;
     state.changed(generation, &Touched::everything());
@@ -1009,7 +1014,8 @@ mod tests {
         writer
             .writer
             .execute_batch(
-                "CREATE TRIGGER sin_precios BEFORE INSERT ON prices BEGIN SELECT RAISE(ABORT, 'no'); END;",
+                "CREATE TRIGGER sin_precios BEFORE INSERT ON prices WHEN NEW.model = 'modelo-nuevo'
+                   BEGIN SELECT RAISE(ABORT, 'no'); END;",
             )
             .unwrap();
         let (tx, rx) = mpsc::channel();

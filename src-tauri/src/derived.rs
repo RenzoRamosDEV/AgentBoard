@@ -728,7 +728,12 @@ mod tests {
                         .unwrap();
                     }
                     _ => {
-                        crate::pricing::apply_overrides(&conn, &[]).unwrap();
+                        crate::pricing::sync_prices(
+                            &conn,
+                            &[],
+                            &crate::pricing::tests::old_table(),
+                        )
+                        .unwrap();
                     }
                 }
                 if rng.next(3) == 0 || step == 299 {

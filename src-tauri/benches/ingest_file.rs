@@ -31,6 +31,7 @@ fn bench(c: &mut Criterion) {
     };
     let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
     let claude_root = root.join("claude_code");
+    common::install_test_catalog();
     let mut group = c.benchmark_group("ingest_file");
     group.sample_size(10);
     group.throughput(Throughput::Bytes(bytes));

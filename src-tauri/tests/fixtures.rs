@@ -487,7 +487,11 @@ fn cursor_fixture() {
     assert_eq!(s.calls, 5, "4 respuestas + 1 del subagente");
     assert_eq!(s.sessions, 1);
     assert!(s.output_tokens > 0, "tokens estimados por caracteres");
-    assert_eq!(s.unpriced_models, vec!["cursor-auto".to_string()]);
+    assert_eq!(
+        s.unpriced_models,
+        Vec::<String>::new(),
+        "cursor-auto se valora por su alias incorporado"
+    );
 
     let q = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(q("SELECT COUNT(*) FROM turns"), 2);

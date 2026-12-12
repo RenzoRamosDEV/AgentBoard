@@ -223,6 +223,10 @@ impl Catalog {
         self.entries.get(key)
     }
 
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.entries.keys()
+    }
+
     pub fn get(&self, key: &str) -> Option<&Entry> {
         self.entries.get(key)
     }

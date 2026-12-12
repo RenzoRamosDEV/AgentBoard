@@ -765,7 +765,11 @@ fn warm(
     if storage.mode == db::CacheMode::Memoria {
         bail!("no se pudo abrir la caché {}", path.display());
     }
-    agentboard_lib::pricing::apply_overrides(&storage.writer, &[])?;
+    agentboard_lib::pricing::sync_prices(
+        &storage.writer,
+        &[],
+        &agentboard_lib::pricing::source::current().catalog,
+    )?;
     let readers = storage.readers(db::ReadPool::SIZE)?;
     let opened = t.elapsed();
     readers.with(|c| common::full_summary(c, &common::last_30_days()))?;

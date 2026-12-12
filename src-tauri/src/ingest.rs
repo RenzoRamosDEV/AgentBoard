@@ -2,17 +2,19 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use crate::pricing::PriceBook;
+use crate::pricing::catalog::Catalog;
+use crate::pricing::{CallCost, PriceBook};
 use crate::providers::{CallRec, Provider, Record, Source};
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{mpsc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use tracing::field::Empty;
 
 #[derive(Debug, Default, Clone, Serialize)]
@@ -906,18 +908,47 @@ fn read_db(provider: &dyn Provider, path: &Path, prev: Option<&FileState>) -> Re
 }
 
 /// Lo que el escritor necesita de la base para calcular columnas derivadas sin consultarla en cada
-/// registro: los precios y la zona de la caché. Se carga una vez por lote.
+/// registro: los precios, el catálogo vigente y la zona de la caché. Se carga una vez por lote.
 pub struct WriteContext {
-    prices: PriceBook,
+    prices: RefCell<PriceBook>,
+    catalog: Arc<Catalog>,
+    /// Modelos que no resuelven en el catálogo: no se repite la cascada en el lote.
+    unpriced: RefCell<HashSet<String>>,
     zone: chrono_tz::Tz,
 }
 
 impl WriteContext {
     pub fn load(conn: &Connection) -> Result<Self> {
+        Self::with_catalog(conn, crate::pricing::source::current().catalog.clone())
+    }
+
+    pub fn with_catalog(conn: &Connection, catalog: Arc<Catalog>) -> Result<Self> {
         Ok(Self {
-            prices: PriceBook::load(conn)?,
+            prices: RefCell::new(PriceBook::load(conn)?),
+            catalog,
+            unpriced: RefCell::default(),
             zone: crate::db::cache_zone(conn)?,
         })
+    }
+
+    /// Coste de una llamada; si su modelo aún no tiene precio materializado, lo resuelve con el
+    /// catálogo y lo guarda en `prices` dentro de la transacción del lote.
+    fn cost(&self, conn: &Connection, c: &CallRec) -> Result<CallCost> {
+        let known = self.prices.borrow().contains(&c.model);
+        if !known && !self.unpriced.borrow().contains(&c.model) {
+            match crate::pricing::materialize_price(conn, &c.model, &self.catalog)? {
+                Some(price) => self.prices.borrow_mut().insert(c.model.clone(), price),
+                None => {
+                    self.unpriced.borrow_mut().insert(c.model.clone());
+                }
+            }
+        }
+        Ok(self.prices.borrow().cost(c))
+    }
+
+    #[cfg(test)]
+    fn is_unpriced(&self, model: &str) -> bool {
+        self.unpriced.borrow().contains(model)
     }
 }
 
@@ -1289,7 +1320,7 @@ impl<'a> Writer<'a> {
                 let seen = self.calls_seen.get(&c.message_id);
                 if seen != Some(c) {
                     let written = seen.is_some();
-                    let cost = self.ctx.prices.cost(c);
+                    let cost = self.ctx.cost(self.tx, c)?;
                     let day = crate::tz::day_number(c.ts, &self.ctx.zone);
                     let values = params![
                         c.message_id,
@@ -1530,6 +1561,62 @@ mod tests {
         writeln!(f, "{}", line("a", 300, "2026-09-25T09:00:00Z")).unwrap();
         ingest_file(&mut conn, &p, &file).unwrap();
         crate::pricing::tests::assert_cost_matches_book(&conn);
+    }
+
+    #[test]
+    fn un_modelo_nuevo_toma_su_precio_del_catalogo_en_la_misma_transaccion() {
+        let (_d, file, p, mut conn) = setup();
+        let luna = |id: &str, out: i64| {
+            line(id, out, "2026-09-25T10:00:00Z").replace("claude-sonnet-4-5", "gpt-5.6-luna")
+        };
+        let unknown =
+            |id: &str| line(id, 7, "2026-09-25T10:01:00Z").replace("claude-sonnet-4-5", "modelo-x");
+        let body = [luna("a", 100), luna("b", 200), unknown("x"), unknown("y")].join("\n") + "\n";
+        fs::write(&file, body).unwrap();
+        let catalog = crate::pricing::catalog::parse_litellm(
+            r#"{"openai/gpt-5.6-luna": {"input_cost_per_token": 2e-7, "output_cost_per_token": 1.2e-6}}"#,
+            crate::pricing::catalog::Origin::Litellm,
+        )
+        .unwrap();
+        let parsed = read_file(&p, &file, None).unwrap().unwrap();
+        let tx = conn.transaction().unwrap();
+        let ctx = WriteContext::with_catalog(&tx, std::sync::Arc::new(catalog)).unwrap();
+        let log = db::trace::start(&tx);
+        write_file(&tx, &p, &parsed, &ctx).unwrap();
+        let inserts = db::trace::take(log)
+            .iter()
+            .filter(|e| e.sql.trim_start().starts_with("INSERT INTO prices"))
+            .count();
+        assert_eq!(inserts, 1, "una fila de precio para las dos llamadas");
+        assert_eq!(
+            count(
+                &tx,
+                "SELECT COUNT(*) FROM prices WHERE model = 'gpt-5.6-luna'"
+            ),
+            1
+        );
+        assert_eq!(
+            count(&tx, "SELECT COUNT(*) FROM prices WHERE model = 'modelo-x'"),
+            0
+        );
+        assert_eq!(
+            count(
+                &tx,
+                "SELECT COUNT(*) FROM calls WHERE model = 'gpt-5.6-luna' AND has_price = 1"
+            ),
+            2
+        );
+        let cost: f64 = tx
+            .query_row(
+                "SELECT cost_usd FROM calls WHERE message_id = 'a'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!((cost - (10.0 * 0.2 + 100.0 * 1.2) / 1e6).abs() < 1e-15);
+        assert!(ctx.is_unpriced("modelo-x"));
+        crate::derived::refresh(&tx).unwrap();
+        crate::pricing::tests::assert_cost_matches_book(&tx);
     }
 
     #[test]

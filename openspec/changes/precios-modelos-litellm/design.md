@@ -37,7 +37,7 @@ Motivación: ver proposal.md (Why). Comportamiento: ver `specs/`.
 - `mod.rs`: `PriceBook`, `CallCost`, `Rates`, `sync_prices`, `list_prices`, `PriceRow`, `normalize_model` (sin cambios).
 - `catalog.rs` (dominio puro): `parse_litellm(&str, Origin) -> Result<Catalog>`, saneamiento, indexado, derivados, tramos, `Catalog::merge_missing(&Catalog)`, `Catalog::resolve(&str) -> Option<(&Entry)>`.
 - `aliases.rs`: `BUILTIN_ALIASES` y `ROUTER_PREFIXES` copiados de codeburn (L662+ y L1311–1328), con cabecera de atribución MIT.
-- `source.rs` (aplicación): traits `Fetcher { fn fetch(&self) -> Result<String> }` y `Clock { fn now_ms(&self) -> i64 }`, lectura/validación/escritura atómica de la caché, `load_startup()`, `refresh(fetcher, clock, dir, force) -> Result<CatalogState>`, `load_for_mcp(dir)`.
+- `source.rs` (aplicación): traits `Fetcher { fn fetch(&self) -> Result<String> }` y `Clock { fn now_ms(&self) -> i64 }`, lectura/validación/escritura atómica de la caché, `embedded_state()` (antes `load_startup()`), `refresh(fetcher, clock, dir, force) -> Result<CatalogState>`, `startup_catalog(data_dir)` (antes `load_for_mcp(dir)`, ver D16).
 - `http.rs` (adaptador): `HttpFetcher` con `reqwest::blocking` (timeout total 8 s, GET sin cabeceras extra) y `SystemClock`.
 Alternativa descartada: mantener un único `pricing.rs` (ya ~1000 líneas con tests; mezclaría E/S y dominio).
 
@@ -61,8 +61,8 @@ Los tests de integración y goldens instalan con `set_current` un catálogo fijo
 
 ### D6. Materialización y sincronización de `prices`
 - Migración `0012_tramos_de_precio.sql`: `ALTER TABLE prices ADD COLUMN tier_threshold INTEGER` y `tier_input`, `tier_output`, `tier_cache_read`, `tier_cache_write`, `tier_cache_write_1h` `REAL`, todas nulables. Si `tier_threshold` no es NULL, todas las tarifas de tramo están rellenas (se materializan completas al sincronizar; sin `COALESCE` en la fórmula).
-- `sync_prices(conn, overrides, &Catalog) -> Result<bool>` sustituye a `apply_overrides` (misma firma más el catálogo; devuelve si escribió algo). Filas deseadas: una por `SELECT DISTINCT model FROM calls` con precio resuelto, más una por override (sin tramo), todas con `valid_from = 0`. Compara con lo guardado (precios + tramo); borra sobrantes (incluidas filas con `valid_from <> 0`), actualiza distintas, inserta nuevas y no toca las iguales; después `derived::refresh` en la misma transacción.
-- Se ejecuta al arrancar (sustituye a `apply_overrides` en `lib.rs`, `rebuild` y MCP), al cambiar el catálogo y al cambiar los overrides.
+- `sync_prices(conn, &Catalog) -> Result<bool>` sustituye a `apply_overrides` (devuelve si escribió algo; los overrides desaparecen con D16). Filas deseadas: una por `SELECT DISTINCT model FROM calls` con precio resuelto, todas con `valid_from = 0`. Compara con lo guardado (precios + tramo); borra sobrantes (incluidas filas con `valid_from <> 0`), actualiza distintas, inserta nuevas y no toca las iguales; después `derived::refresh` en la misma transacción.
+- Se ejecuta al arrancar (sustituye a `apply_overrides` en `lib.rs`, `rebuild` y MCP) y al cambiar el catálogo.
 - `db::prepare` deja de sembrar precios.
 
 ### D7. Fórmula única con tramo
@@ -72,12 +72,12 @@ Selección de tarifas: `prompt = input + cache_read + cache_write`; si hay umbra
 - Test de equivalencia: mismo conjunto de llamadas (bajo, en y sobre el umbral, con y sin 1 h, sin precio con y sin coste reportado) calculado por `PriceBook` y por `REFRESH_COSTS`, comparando con `f64::to_bits`.
 
 ### D8. Modelos nuevos en la ingesta
-`WriteContext` guarda el `Arc<Catalog>` vigente al cargar el lote. Al escribir una llamada cuyo modelo no está en el `PriceBook`, resuelve con el catálogo (y los overrides ya están materializados, así que no hace falta consultarlos); si hay precio, inserta la fila en `prices` (misma transacción) y en el `PriceBook`, y calcula el coste. Un modelo que no resuelve se recuerda en un `HashSet` del lote para no repetir la cascada.
+`WriteContext` guarda el `Arc<Catalog>` vigente al cargar el lote. Al escribir una llamada cuyo modelo no está en el `PriceBook`, resuelve con el catálogo ; si hay precio, inserta la fila en `prices` (misma transacción) y en el `PriceBook`, y calcula el coste. Un modelo que no resuelve se recuerda en un `HashSet` del lote para no repetir la cascada.
 Nota: el disparador `prices_cost_insert` marcará pendientes las llamadas previas de ese modelo (no las hay salvo carreras); `derived::refresh` al final del lote las recalcula con el mismo resultado.
 
 ### D9. Hilos y trabajos del escritor
-- Nuevo `Job::SincronizarPrecios(Option<Reply>)`: el escritor ejecuta `sync_prices` con los overrides actuales (`state.prices()`) y `current()`; si escribió, invalida como hoy (`Touched::everything()`).
-- Hilo `pricing-refresh` arrancado en `lib.rs` tras abrir la base: `load_startup` deja el embebido; después `refresh(force = false)`; si el catálogo cambió, `set_current` + envía `SincronizarPrecios(None)`; duerme 24 h y repite. Nunca bloquea UI ni ingesta.
+- Nuevo `Job::SincronizarPrecios(Option<Reply>)`: el escritor ejecuta `sync_prices` con `current()`; si escribió o el catálogo es otro (D16), invalida como hoy (`Touched::everything()`).
+- Hilo `pricing-refresh` arrancado en `lib.rs` tras abrir la base, que ya arrancó con `startup_catalog` (D16); después `refresh(force = false)`, que solo descarga si la caché falta o está caducada; si el catálogo cambió, `set_current` + envía `SincronizarPrecios(None)`; duerme 24 h y repite. Nunca bloquea UI ni ingesta.
 - `refresh_prices` (comando Tauri async): `spawn_blocking` → `refresh(force = true)`; si ok, `set_current`, envía `SincronizarPrecios(Some(reply))`, espera la respuesta y devuelve `PricingStatus`; si falla, `Err(motivo)` sin cambios.
 - Un `Mutex` en `source.rs` serializa refrescos (automático y forzado) para no escribir la caché a la vez.
 
@@ -85,7 +85,7 @@ Nota: el disparador `prices_cost_insert` marcará pendientes las llamadas previa
 `reqwest = { version = "0.13", default-features = false, features = ["blocking", <tls rustls que ya activa el updater>] }` en `src-tauri/Cargo.toml`. Antes de fijar las features, `cargo tree -e features -i reqwest` para reutilizar exactamente el backend TLS/cripto ya compilado. Verificación: `cargo tree -d` no debe mostrar dos versiones de `reqwest` ni de `rustls`. `blocking` se elige sobre async porque la descarga va siempre en un hilo propio o `spawn_blocking`.
 
 ### D11. Contratos expuestos
-- `PriceRow.source`: `litellm | snapshot | manual | modelsdev | edited | reported | missing`. `list_prices(conn, filter, overrides, &Catalog)`: el origen de cada fila con precio se obtiene resolviendo el modelo en el catálogo (no se guarda en `prices` para que un cambio de origen sin cambio de precio no provoque escrituras ni recálculos). Si un modelo tiene fila en `prices` pero ya no resuelve (catálogo cambiado y aún sin sincronizar), se informa con el origen del catálogo embebido o `missing`.
+- `PriceRow.source`: `litellm | snapshot | manual | modelsdev | reported | missing`. `list_prices(conn, filter, &Catalog)`: el origen de cada fila con precio se obtiene resolviendo el modelo en el catálogo (no se guarda en `prices` para que un cambio de origen sin cambio de precio no provoque escrituras ni recálculos). Si un modelo tiene fila en `prices` pero ya no resuelve (catálogo cambiado y aún sin sincronizar), se informa con el origen del catálogo embebido o `missing`.
 - `pricing_status` → `{ "catalog": "live" | "cache" | "snapshot", "updatedAt": <epoch ms> }`; `generatedAt` ISO del meta se convierte a epoch ms al cargar.
 - MCP `get_prices` → `{ "catalog", "updatedAt", "prices" }`; actualizar su descripción en `mcp/src/main.rs` (lista de orígenes nueva).
 - Frontend: `PricingStatus` y `refreshPrices()` en `api.ts`; `SOURCES` nuevos (`litellm` «LiteLLM», `snapshot` «Snapshot», `manual` «Manual», `modelsdev` «models.dev»); se elimina el toggle `showAll` y su enlace (ya no hay modelos sin usar que mostrar); cabecera con «Catálogo: {origen} · actualizado {fecha}» y botón «Actualizar precios» con estado ocupado y error.
@@ -99,17 +99,17 @@ Se copian literalmente (con comentario de procedencia y licencia) en `aliases.rs
 ### D14. Decisiones tomadas durante la implementación
 - Tramo: entrada y salida ausentes en el tramo toman la base; lectura y escritura de caché ausentes en el tramo se derivan de la entrada del tramo (no de la base publicada), como exige el escenario «Fila de LiteLLM con tramo» (lectura de tramo 0,6 con lectura base publicada 0,3). Solo cuentan las claves de tramo con valor válido; el umbral satura en `u64::MAX`.
 - Índice sin prefijo: el «proveedor» de una clave es su primer segmento (`openrouter/openai/x` es de revendedor).
-- Prefijo más largo (paso 7): candidatos = claves sin `/` y nombres del índice, de más largo a más corto; separadores `-`, `:`, `@`; si el resto empieza por otra versión (1–2 dígitos seguidos de fin, `-` o `.`) el paso termina sin acierto (como codeburn); las entradas con entrada y salida a 0 se saltan.
-- Migración de los precios ya guardados: subir el esquema a 12 hace que `db::validate` descarte la caché anterior y se reconstruya desde los logs (mecanismo existente), así que las filas sembradas y las de `valid_from <> 0` no sobreviven; `sync_prices` además las borra si apareciesen. Los precios del usuario viven en `settings.json` y se conservan.
+- Prefijo más largo (paso 6 tras D16; 7 en la numeración original): candidatos = claves sin `/` y nombres del índice, de más largo a más corto; separadores `-`, `:`, `@`; si el resto empieza por otra versión (1–2 dígitos seguidos de fin, `-` o `.`) el paso termina sin acierto (como codeburn); las entradas con entrada y salida a 0 se saltan.
+- Migración de los precios ya guardados: subir el esquema a 12 hace que `db::validate` descarte la caché anterior y se reconstruya desde los logs (mecanismo existente), así que las filas sembradas y las de `valid_from <> 0` no sobreviven; `sync_prices` además las borra si apareciesen. Los precios del usuario se eliminan después (D16).
 - `DATED_PRICES` se quitó junto con la fórmula por fecha (3.4), antes que `DEFAULT_PRICES` (3.9), porque la unión solo por modelo es incompatible con varias filas por modelo.
 - `REFRESH_COSTS` se compone en tiempo de compilación (`concat!` + macro `rate!`) con `LEFT JOIN prices p ON p.model = calls.model`, sin subconsulta correlacionada, para conservar la búsqueda por índice.
 - Ingesta (D8): `WriteContext` guarda `PriceBook` y los modelos sin precio en `RefCell` (el contexto se comparte por referencia en el lote). Si un `SAVEPOINT` de archivo se deshace tras materializar un precio, el libro del lote lo conserva y la fila falta hasta la siguiente sincronización (mismo coste al recalcular); se acepta por ser un camino de error.
-- Tests unitarios que insertan llamadas por SQL usan el fixture `pricing::tests::open_with_old_prices()` (la antigua tabla materializada); los de integración y benches llaman a `common::install_test_catalog()` desde `providers()`, `versioned_fixture_providers()` y los `scan` de `equivalencia_ingesta`.
+- Tests unitarios que insertan llamadas por SQL usaban el fixture `pricing::tests::open_with_old_prices()` (la antigua tabla materializada; D16 los migra a `sync_prices` sobre el catálogo de pruebas); los de integración y benches llaman a `common::install_test_catalog()` desde `providers()`, `versioned_fixture_providers()` y los `scan` de `equivalencia_ingesta`.
 - `rustls::crypto::ring::default_provider` está obsoleto en rustls 0.23.48; se usa igual que el updater (único backend compilado) con `#[allow(deprecated)]` justificado.
-- Ingesta y MCP: `list_prices` lista los usados en el filtro y los editados; un modelo con fila en `prices` que ya no resuelve toma el origen del embebido o `missing`. `refresh_prices`/`pricing-refresh` usan `apply_forced_refresh`/`background_cycle` con instalación y sincronización inyectadas (tests sin tocar el global). Sin carpeta de datos no hay refresco (catálogo embebido); `write_cache` crea la carpeta si falta.
+- Ingesta y MCP: `list_prices` lista los usados en el filtro; un modelo con fila en `prices` que ya no resuelve toma el origen del embebido o `missing`. `refresh_prices`/`pricing-refresh` usan `apply_forced_refresh`/`background_cycle` con instalación y sincronización inyectadas (tests sin tocar el global). Sin carpeta de datos no hay refresco (catálogo embebido); `write_cache` crea la carpeta si falta.
 - Vista: etiquetas de catálogo «en vivo», «en caché», «integrado»; «LiteLLM» y «models.dev» no se traducen (nombres propios). Se quitan del diccionario «Por defecto» y el enlace de modelos sin usar.
 - OpenRouter: fuera de alcance (Non-Goal); el script solo usa LiteLLM, entradas manuales y models.dev.
-- Paso 6 repite 3–5 sin alias (literal del requisito). Paso 8 compara el nombre en minúsculas con las claves con precio en minúsculas (empate: clave menor).
+- Paso 6 (5 tras D16) repite 3–5 (2–4) sin alias (literal del requisito). Paso 8 (7 tras D16) compara el nombre en minúsculas con las claves con precio en minúsculas (empate: clave menor).
 
 ### D15. Prioridad de fuentes y escritura de caché fuera de Claude (revisión tras comparar con la tabla anterior)
 Al comparar `scripts/pricing-manual.json` con el snapshot salieron dos sobrecobros: (a) si LiteLLM no trae fila del fabricante, ganaba la de un revendedor sobre la entrada manual oficial (`claude-3-5-haiku` de `vertex_ai/…` a 1/5 en vez de 0,8/4; `gemini-3-pro-preview` de `vertex_ai/…`), porque el script dejaba fuera del relleno cualquier manual cuyo nombre sin prefijo estuviera en LiteLLM; (b) la escritura de caché derivada = entrada en modelos no Claude, cuando OpenAI y Gemini no la cobran (la tabla anterior la tenía a 0).
@@ -119,17 +119,31 @@ Al comparar `scripts/pricing-manual.json` con el snapshot salieron dos sobrecobr
 - Escritura derivada: sin `cache_creation_input_token_cost`, Claude = 1,25 × entrada y el resto 0 (también 1 h y tramos). Un precio publicado, incluido 0, se respeta.
 Alternativas descartadas: indexar también las claves sin `/` (cambia el paso 8 y deja que filas a 0 resuelvan sin distinguir mayúsculas); usar la manual siempre que exista (contradice «el catálogo descargado gana» cuando el fabricante publica precio).
 
+### D16. Precios de solo lectura y arreglos de la auditoría
+Los precios salen del catálogo oficial y se elimina su edición por el usuario. Una auditoría posterior encontró además incoherencias que se corrigen aquí.
+- Sin precios del usuario: se quitan `PriceOverride`/`price_overrides` de `settings.rs`, el origen `edited`, `Job::AplicarPrecios`/`apply_prices`, el cierre de precios de `IngestThread::spawn` y `price_overrides()` del MCP. `sync_prices(conn, &Catalog)` y `list_prices(conn, filter, &Catalog)`. La cascada pierde el paso del precio del usuario (8 pasos) y nada elimina ya el tramo de un modelo.
+- Compatibilidad: `Settings` no usa `deny_unknown_fields`; un `settings.json` con `priceOverrides` se carga sin error, el campo se ignora y al guardar ya no se escribe (golden `tests/data/settings-con-precios-editados.json`). Los precios que el usuario hubiera editado dejan de aplicarse: sus modelos pasan al precio del catálogo o, si no resuelven, al coste del agente o a «falta precio». No se migran a ningún sitio.
+- Vista Precios de solo lectura: precios como texto, origen, llamadas y coste; se quitan edición, «+ Añadir modelo», «Importar JSON», «Guardar precios», «Restablecer» y «Restaurar valores por defecto», sus textos en todos los idiomas y las clases CSS sin uso (`src-default` pasa a `src-catalog`). El aviso de modelos sin precio deja de invitar a escribirlos y el enlace de la portada pasa de «Añadir ›» a «Ver más ›».
+- Arranque: `source::startup_catalog(data_dir)` (caché de cualquier antigüedad con `schemaVersion` 1, si no embebido) lo usan la app, antes del primer `sync_prices`, y el MCP. Con caché vigente el ciclo de fondo no descarga ni cambia nada (un solo recálculo como mucho); con caché caducada y sin red la app se queda con la caché, igual que el MCP. `load_startup` pasa a `embedded_state`.
+- Vista al cambiar el catálogo: el escritor recuerda el estado (`kind`, `updatedAt`) del catálogo de la última sincronización (`CatalogSync`) y avisa con `Touched::everything()` si cambia, aunque no escriba ninguna fila; «Actualizar precios» invalida además todas las consultas (`refreshCatalog`). Así el origen calculado al vuelo por `list_prices` no se queda viejo.
+- Aviso «modelo caro»: `input_price` lee `prices` con `valid_from = 0` y, sin fila (modelo no usado), resuelve en el catálogo vigente; `expensive_model` recibe el catálogo.
+- Guard `valid_from = 0`: `REFRESH_COSTS` une `prices` con `AND p.valid_from = 0` (sigue usando el índice) y `PriceBook::load`/`list_prices` filtran igual, para que una fila residual no cambie el coste ni dé dos precios a un modelo.
+- Tests: los unitarios que insertan llamadas por SQL pasan a `db::open_in_memory()` + `sync_prices` sobre el catálogo de pruebas (solo modelos usados); `tests/fixtures.rs` instala el catálogo de pruebas.
+- Specs: «Precios del usuario» pasa a REMOVED. «Grupos de marca plegables» y «Coste precalculado por llamada» pierden escenarios que ya no aplican (cambios sin guardar, JSON importado, precio editado, precio por defecto de una versión); como un MODIFIED no puede quitar escenarios, se retiran (REMOVED) y se añaden como «Grupos de marca plegables de solo lectura» y «Coste precalculado con el precio del catálogo». El arranque y el refresco de fondo del catálogo se separan en dos requisitos, y la vista de solo lectura y su refresco al cambiar el catálogo en otros dos.
+- Documentación: README, CONTRIBUTING y wiki describen el módulo `pricing/`, el catálogo, `pricing-cache.json`, el GET anónimo cada 24 h y la vista de solo lectura; `get_prices` del cambio `servidor-mcp` usa el formato nuevo.
+Alternativas descartadas: conservar los precios del usuario como capa encima del catálogo (dos fuentes de verdad; el usuario ha decidido quitarla); migrar los precios editados a entradas manuales del relleno (el relleno es de la app, no del usuario); emitir `data:changed` en cada sincronización (invalidaría la caché de resultados sin motivo).
+
 ## Risks / Trade-offs
 
 - [Las llamadas históricas pasan a valorarse con el precio actual] → Consecuencia aceptada; se documenta en el commit de eliminación de `DATED_PRICES` y en el resumen final.
-- [El catálogo de LiteLLM cambia de formato o trae datos erróneos] → Saneamiento, mínimo de 100 modelos, relleno de huecos con embebido; el usuario puede fijar precios propios.
+- [El catálogo de LiteLLM cambia de formato o trae datos erróneos] → Saneamiento, mínimo de 100 modelos, relleno de huecos con embebido y entradas manuales en el relleno (los precios propios del usuario se retiraron en D16).
 - [Recalcular costes al cambiar el catálogo en un historial grande] → Solo se tocan filas de `prices` que cambian; los disparadores limitan el recálculo a esos modelos.
 - [Global mutable del catálogo] → Escritura solo desde el hilo de refresco y el comando forzado (serializados); lectura vía `Arc` inmutable.
 - [`f64` distinto entre Rust y SQL] → Mismo orden de operaciones, tarifas materializadas sin `COALESCE`, test con `to_bits`.
 - [Privacidad] → GET anónimo, sin cabeceras ni datos del usuario; nada se envía.
 - [Snapshot desactualizado entre versiones] → Solo afecta a usuarios sin red; el script se ejecuta antes de cada release (manual).
 - [Sin mutation testing en TS/JS] → No hay Stryker instalado y añadirlo excede el alcance; se compensa con tests de funciones puras con particiones y límites. `cargo-mutants --in-diff` cubre el Rust cambiado; `HttpFetcher`/`SystemClock` (adaptadores finos) quedan excluidos con justificación.
-- [El cambio `servidor-mcp` en curso describe `get_prices` como array con origen `default`] → Al archivarlo, ajustar su escenario al contrato de este cambio.
+- [El cambio `servidor-mcp` en curso describía `get_prices` como array con origen `default`] → Su escenario ya usa el contrato de este cambio (D16).
 
 ## Migration Plan
 

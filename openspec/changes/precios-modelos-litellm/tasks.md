@@ -21,7 +21,7 @@ Reglas para todas las tareas:
 - [x] 1.9 (verde) Implementar el índice. Verificar que 1.8 pasa.
 - [x] 1.10 Copiar en `aliases.rs` `BUILTIN_ALIASES` (codeburn `src/models.ts` L662+ @ `8afda100f43806eb221c162a5c3964bb03073f5d`) y `ROUTER_PREFIXES` (L1311–1328) con cabecera de atribución MIT © 2026 AgentSeal. Verificar con un test que `claude-haiku-4.5` → `claude-haiku-4-5` y que `omniroute:` está en la lista.
 - [x] 1.11 (rojo) Tests de `Catalog::resolve` con un paso por caso: alias incorporado, clave exacta, índice sin prefijo, «Sufijo de fecha» (`-20250929`), «Nombre canónico» (`@…` y `[1m]`), «Prefijo de router», «Prefijo más largo» (`gpt-5.4-mini-preview` → `gpt-5.4-mini`), «Prefijo sin separador» (`gpt-5.40` no resuelve), separadores `-`, `:`, `@`, «Prefijo más largo con precio cero», «Sin distinguir mayúsculas» (con y sin precio 0), «Sufijo de variante» (`:thinking`, `:cloud`, `-tee`, una sola vez), «Modelo desconocido». Verificar que fallan.
-- [x] 1.12 (verde) Implementar la cascada de 9 pasos (el paso 1, precio del usuario, se resuelve en `sync_prices`; aquí pasos 2–9). Verificar que 1.11 pasa.
+- [x] 1.12 (verde) Implementar la cascada de 9 pasos (el paso 1, precio del usuario, se resolvía en `sync_prices` y desaparece con D16; aquí pasos 2–9). Verificar que 1.11 pasa.
 - [x] 1.13 (rojo → verde) Test y luego implementación de `Catalog::merge_missing`: «Relleno de huecos» y «El catálogo descargado gana», conservando el `Origin` de cada entrada. Verificar que pasa.
 - [x] 1.14 Refactor del grupo (nombres, SRP, sin duplicados) con todos los tests en verde; `cargo fmt`, `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets` sin avisos nuevos; commit(s) `test(precios): …` / `feat(precios): catálogo de LiteLLM con resolución en cascada`.
 
@@ -80,8 +80,20 @@ Reglas para todas las tareas:
 - [x] 6.3 (rojo → verde) Escritura derivada 0 fuera de Claude: `gpt-x`, `openai/o3`, `gemini/gemini-2.5-pro`, `deepseek-v3` sin escritura → 0/0; escritura publicada 2,5 → 2,5/4,0; publicada 0 → 0/0; tramo de `gpt-5.4` con escritura 0; regresión `gpt-5` y `gemini-2.5-pro` del embebido con escritura 0. Commit `fix(precios): no cobrar la escritura de caché fuera de Claude`.
 - [x] 6.4 Mutation testing del diff (muestreo manual, `cargo-mutants` no instalado): 13 mutantes (9 Rust, 4 JS) en 122 s, 13 muertos.
 
+## 7. Precios de solo lectura y arreglos de la auditoría (D16)
+
+- [x] 7.1 (rojo → verde) Golden `tests/data/settings-con-precios-editados.json`: un `settings.json` con `priceOverrides` se carga sin error, conserva el resto de ajustes y al guardar ya no escribe el campo. Quitar `PriceOverride`/`price_overrides`, el origen `edited`, `Job::AplicarPrecios`, el cierre de precios del escritor y `price_overrides()` del MCP; `sync_prices(conn, &Catalog)` y `list_prices(conn, filter, &Catalog)`. Commit `refactor(precios): quitar la edición de precios del usuario`.
+- [x] 7.2 (rojo → verde) Vista Precios de solo lectura: tests de `groupPrices` sin borrador, `SOURCES` sin `edited`, `missingPricesText`, `formatPrice` y textos retirados en `en`/`pt`/`fr`; quitar edición, importación, «Restaurar valores por defecto», sus claves de i18n y CSS sin uso; actualizar `api.ts`, `mock.ts` y el golden de derivaciones. Commit `refactor(precios): dejar la vista Precios de solo lectura`.
+- [x] 7.3 (rojo → verde) «Modelo caro» con solo llamadas de Opus sobre `db::open_in_memory()` + `sync_prices`: el aviso sale resolviendo `claude-sonnet-5` en el catálogo; particiones de `input_price` (guardado, catálogo, ninguno, `valid_from <> 0`). Commit `fix(insights): resolver el modelo de referencia en el catálogo`.
+- [x] 7.4 (rojo → verde) `startup_catalog` compartido por app y MCP con `FakeFetcher`/`FakeClock`: sin carpeta → embebido; caché caducada sin red → caché como el MCP; caché vigente → sin descarga ni cambio; caducada con red → `live`; otro esquema → embebido. Actualizar «Orden de carga del catálogo en la app». Commit `fix(precios): arrancar con la caché del catálogo`.
+- [x] 7.5 (rojo → verde) `CatalogSync` en el escritor: un catálogo con otro tipo o fecha avisa con `Touched::everything()` aunque no escriba; el mismo, no. `refreshCatalog` invalida las consultas tras «Actualizar precios». Commit `fix(precios): refrescar la vista al cambiar el catálogo`.
+- [x] 7.6 (rojo → verde) Guard `valid_from = 0` en `REFRESH_COSTS`, `PriceBook::load` y `list_prices`; el test de propiedades inserta con `valid_from = 0`. Commit `fix(precios): usar solo el precio con valid_from 0 en el coste`.
+- [x] 7.7 Comentarios obsoletos (`db.rs`, pasos de la cascada) y documentación (README, CONTRIBUTING, wiki: módulo `pricing/`, catálogo, `pricing-cache.json`, GET anónimo cada 24 h, `get_prices`, sin edición de precios).
+- [x] 7.8 Tests: `tests/fixtures.rs` instala el catálogo de pruebas; los unitarios de `queries`, `sessions`, `findings`, `insights` y `pricing` pasan de `open_with_old_prices` a `db::open_in_memory()` + `sync_prices` sobre el catálogo de pruebas, y se elimina el fixture.
+- [x] 7.9 Specs: `servidor-mcp` con el formato nuevo de `get_prices`; deltas de este cambio sin precios del usuario (REMOVED «Precios del usuario»), escenario «Precio nuevo en el catálogo al arrancar» y delta de `insights`. `openspec validate precios-modelos-litellm --strict` y `openspec validate servidor-mcp --strict` pasan.
+- [x] 7.10 Mutation testing del diff por muestreo manual (`cargo-mutants` no instalado) y comprobaciones: `cargo fmt`, `cargo test --workspace`, `cargo clippy --all-targets --workspace`, `npx vitest run`, `npx tsc -b`.
+
 ## Workflow follow-up
 
 - Revisar el resumen final: indicar que las llamadas históricas se valoran con el precio actual del catálogo.
-- Ajustar el escenario de `get_prices` del cambio `servidor-mcp` al archivarlo.
 - Archivar el cambio con `openspec archive precios-modelos-litellm` tras la revisión.

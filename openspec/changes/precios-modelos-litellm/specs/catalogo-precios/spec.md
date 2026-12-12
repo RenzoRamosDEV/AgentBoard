@@ -129,7 +129,7 @@ Un script versionado (`npm run bundle-pricing`) SHALL generar snapshot, relleno 
 - **THEN** el relleno no contiene entradas de models.dev y el script lo indica por consola
 
 ### Requirement: Orden de carga del catálogo en la app
-Al arrancar, antes de sincronizar los precios y sin red, la app SHALL usar el mismo catálogo que el servidor MCP: la caché si existe y tiene `schemaVersion == 1`, sea cual sea su antigüedad, y si no, snapshot ∪ relleno. Después, en segundo plano, MUST descargar solo si la caché no existe o está caducada; si la descarga es válida, usarla y guardar la caché; si falla, conservar el catálogo vigente. El catálogo elegido MUST completarse con las entradas de snapshot y relleno que le falten, sin sustituir ninguna. La comprobación SHALL repetirse cada 24 h con la app abierta.
+Al arrancar, antes de sincronizar los precios y sin red, la app SHALL usar el mismo catálogo que el servidor MCP: la caché si existe y tiene `schemaVersion == 1`, sea cual sea su antigüedad, y si no, snapshot ∪ relleno. El catálogo elegido MUST completarse con las entradas de snapshot y relleno que le falten, sin sustituir ninguna.
 
 #### Scenario: Arranque sin red
 - **GIVEN** no hay `pricing-cache.json` y la descarga falla por timeout
@@ -153,6 +153,14 @@ Al arrancar, antes de sincronizar los precios y sin red, la app SHALL usar el mi
 #### Scenario: El catálogo descargado gana
 - **WHEN** un modelo está en la descarga y en el snapshot con precios distintos
 - **THEN** se usa el precio de la descarga
+
+### Requirement: Refresco de fondo del catálogo
+Tras arrancar, la app SHALL comprobar el catálogo en segundo plano y cada 24 h con la app abierta: MUST descargar solo si la caché no existe o está caducada; si la descarga es válida, usarla y guardar la caché; si falla, conservar el catálogo vigente.
+
+#### Scenario: Caché caducada con red
+- **GIVEN** la app arrancó con una caché de hace 2 días
+- **WHEN** el refresco de fondo descarga un catálogo válido
+- **THEN** el catálogo pasa a `live`, se guarda la caché y se sincronizan los precios
 
 ### Requirement: Catálogo en el servidor MCP
 El servidor MCP MUST NOT descargar nunca el catálogo. SHALL usar la caché si existe y tiene `schemaVersion == 1`, sea cual sea su antigüedad, y si no, snapshot ∪ relleno.
@@ -183,7 +191,7 @@ El usuario SHALL poder forzar una descarga ignorando el TTL. Si es válida, la a
 - **THEN** se descarga igualmente y el estado pasa a `live` con la fecha nueva
 
 ### Requirement: Resolución del precio de un modelo
-El precio de un modelo guardado SHALL ser el primer acierto de esta cascada: (1) precio del usuario; (2) alias incorporado; (3) clave exacta; (4) índice sin prefijo; (5) nombre canónico y repetir 3–4; (6) sin prefijo de router y repetir 3–5; (7) prefijo más largo; (8) comparación sin mayúsculas; (9) sin sufijo de variante y repetir 3–8 una vez. Sin acierto, el modelo MUST quedar sin precio.
+El precio de un modelo guardado SHALL ser el primer acierto de esta cascada sobre el catálogo vigente: (1) alias incorporado; (2) clave exacta; (3) índice sin prefijo; (4) nombre canónico y repetir 2–3; (5) sin prefijo de router y repetir 2–4; (6) prefijo más largo; (7) comparación sin mayúsculas; (8) sin sufijo de variante y repetir 2–7 una vez. Sin acierto, el modelo MUST quedar sin precio.
 
 #### Scenario: Alias incorporado
 - **WHEN** se busca `claude-haiku-4.5` y el catálogo tiene `claude-haiku-4-5`
@@ -204,10 +212,6 @@ El precio de un modelo guardado SHALL ser el primer acierto de esta cascada: (1)
 #### Scenario: Sufijo de variante
 - **WHEN** se busca `deepseek-v3:cloud` y el catálogo tiene `deepseek-v3`
 - **THEN** resuelve al precio de `deepseek-v3`
-
-#### Scenario: Precio del usuario primero
-- **WHEN** el usuario fijó un precio para `claude-sonnet-4-5` y el catálogo también lo tiene
-- **THEN** se usa el precio del usuario
 
 #### Scenario: Modelo desconocido
 - **WHEN** se busca `modelo-inventado`
@@ -264,7 +268,7 @@ Si el catálogo no trae lectura de caché, SHALL valer 0,1 × entrada. Si no tra
 - **THEN** su escritura a 5 min es 5,0 y a 1 h 8,0 USD por millón
 
 ### Requirement: Tramos de contexto largo
-Para nombres canónicos que empiezan por `claude-` o `gpt-`, las claves `*_above_<n>k_tokens` SHALL definir un tramo con umbral `n × 1000` (el menor si hay varios). Las tarifas de tramo ausentes MUST tomarse de la tarifa base. Otros modelos MUST NOT tener tramo, y un precio del usuario elimina el tramo de su modelo.
+Para nombres canónicos que empiezan por `claude-` o `gpt-`, las claves `*_above_<n>k_tokens` SHALL definir un tramo con umbral `n × 1000` (el menor si hay varios). Las tarifas de tramo ausentes MUST tomarse de la tarifa base. Otros modelos MUST NOT tener tramo.
 
 #### Scenario: Fila de LiteLLM con tramo
 - **GIVEN** `anthropic/claude-sonnet-4-5` con entrada 3e-6, salida 1,5e-5, lectura 3e-7, `input_cost_per_token_above_200k_tokens: 6e-6` y `output_cost_per_token_above_200k_tokens: 2.25e-5`

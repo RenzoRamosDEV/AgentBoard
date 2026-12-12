@@ -18,7 +18,7 @@ El coste de una llamada SHALL ser `(input × in + output × out + cache_read × 
 - **THEN** su coste se calcula con el precio actual
 
 ### Requirement: Recalcular sin reimportar
-Cambiar los precios efectivos, ya sea por un precio del usuario o por un cambio del catálogo, SHALL cambiar los costes mostrados sin volver a leer los logs.
+Cambiar los precios efectivos por un cambio del catálogo SHALL cambiar los costes mostrados sin volver a leer los logs.
 
 #### Scenario: Actualización de precios
 - **WHEN** el catálogo se actualiza y trae un precio nuevo para un modelo usado
@@ -30,7 +30,7 @@ Cambiar los precios efectivos, ya sea por un precio del usuario o por un cambio 
 - **THEN** no se escribe ningún precio ni se recalcula ningún coste
 
 ### Requirement: Coste reportado por el agente
-Si una llamada trae un coste reportado por el agente y su modelo no tiene precio en el catálogo ni del usuario, el sistema SHALL usar ese coste y MUST NOT marcar el modelo como "sin precio".
+Si una llamada trae un coste reportado por el agente y su modelo no tiene precio en el catálogo, el sistema SHALL usar ese coste y MUST NOT marcar el modelo como "sin precio".
 
 #### Scenario: Modelo solo conocido por OpenCode
 - **WHEN** una llamada del modelo `big-pickle` trae coste reportado 0,0123 USD y no hay precio en el catálogo
@@ -41,28 +41,8 @@ Si una llamada trae un coste reportado por el agente y su modelo no tiene precio
 - **WHEN** se calcula el coste
 - **THEN** el coste es 0,42 USD, la llamada cuenta como con precio y el origen del modelo es «coste del agente»
 
-### Requirement: Precios del usuario
-El usuario SHALL poder fijar el precio de un modelo (entrada, salida, lectura de caché y escritura de caché a 5 min y 1 h, en USD por millón de tokens). Un precio del usuario MUST sustituir al precio del catálogo de ese modelo, incluido su tramo de contexto largo, MUST persistir en `settings.json` y SHALL aplicarse tanto en la app como en el servidor MCP. Los valores MUST ser números finitos mayores o iguales que 0.
-
-#### Scenario: Completar un modelo sin precio
-- **WHEN** el modelo `kimi-k2` no tiene precio y el usuario le pone 1 USD de entrada por millón
-- **THEN** sus llamadas pasan a tener coste sin releer los logs y el modelo deja de aparecer como "sin precio"
-
-#### Scenario: Restablecer
-- **WHEN** el usuario restablece un modelo con precio en el catálogo que había editado
-- **THEN** vuelve a usarse el precio del catálogo
-
-#### Scenario: Valor inválido
-- **WHEN** el usuario introduce un precio negativo
-- **THEN** no se guarda y se mantiene el anterior
-
-#### Scenario: Override del usuario sobre modelo con tramo
-- **GIVEN** un precio del usuario para `claude-sonnet-4-5`, que en el catálogo tiene tramo a partir de 200 000 tokens
-- **WHEN** se sincronizan los precios
-- **THEN** el modelo usa los precios del usuario en todas sus llamadas, sin tramo, y su origen es «editado»
-
 ### Requirement: Listado de precios
-El sistema SHALL listar solo los modelos usados en el filtro activo y los que tienen precio del usuario, con llamadas, coste y origen del precio: `litellm`, `snapshot`, `manual`, `modelsdev`, editado, coste del agente o falta precio. Los modelos sin precio MUST ir primero, fuera de los grupos por marca; el resto SHALL agruparse por marca.
+El sistema SHALL listar solo los modelos usados en el filtro activo, con sus precios, llamadas, coste y origen del precio: `litellm`, `snapshot`, `manual`, `modelsdev`, coste del agente o falta precio. Los modelos sin precio MUST ir primero, fuera de los grupos por marca; el resto SHALL agruparse por marca.
 
 #### Scenario: Origen
 - **WHEN** un modelo usado no tiene precio pero sus llamadas traen coste reportado
@@ -77,12 +57,8 @@ El sistema SHALL listar solo los modelos usados en el filtro activo y los que ti
 - **THEN** su origen es `litellm`; si resuelve a una entrada manual del relleno, `manual`
 
 #### Scenario: Modelo del catálogo sin usar
-- **WHEN** el catálogo tiene `claude-opus-4-1` y no hay llamadas suyas ni precio del usuario
+- **WHEN** el catálogo tiene `claude-opus-4-1` y no hay llamadas suyas en el filtro
 - **THEN** no aparece en el listado
-
-#### Scenario: Editado sin uso
-- **WHEN** el usuario fijó un precio para `kimi-k2` y no hay llamadas suyas en el filtro
-- **THEN** aparece en el listado con 0 llamadas y origen «editado»
 
 ### Requirement: Agrupación por marca en Precios
 La tabla de precios SHALL agrupar los modelos con precio o coste reportado en estos grupos y en este orden: *Claude* (`claude-…`), *GPT* (modelos de OpenAI: `gpt-…`, serie `o` y `codex-…`), *OpenCode* (no son Claude ni GPT y se han usado desde el agente OpenCode en cualquier periodo) y *Otros* (el resto). Un grupo sin filas visibles MUST NOT mostrarse.
@@ -104,27 +80,8 @@ La tabla de precios SHALL agrupar los modelos con precio o coste reportado en es
 - **THEN** pertenece al grupo *Otros*
 
 #### Scenario: Modelos sin usar
-- **WHEN** el usuario tiene un precio propio para un modelo que no ha usado
-- **THEN** aparece dentro de su grupo; los modelos del catálogo sin usar ni editar no aparecen en ningún grupo
-
-### Requirement: Grupos de marca plegables
-Cada grupo SHALL tener una cabecera con su nombre, número de modelos visibles, llamadas y coste en el periodo, y MUST poder plegarse y desplegarse. Al abrir el apartado, los grupos sin llamadas en el periodo SHALL estar plegados y los demás desplegados. Un grupo con cambios sin guardar MUST mostrarse desplegado.
-
-#### Scenario: Cabecera
-- **WHEN** el grupo *GPT* muestra dos modelos con 320 y 80 llamadas y 3,20 USD en total
-- **THEN** su cabecera indica 2 modelos, 400 llamadas y 3,20 USD
-
-#### Scenario: Marca sin uso
-- **WHEN** el grupo *Otros* solo contiene modelos editados por el usuario sin llamadas en el periodo
-- **THEN** el grupo *Otros* aparece plegado
-
-#### Scenario: Plegar
-- **WHEN** el usuario pulsa la cabecera de un grupo desplegado sin cambios pendientes
-- **THEN** sus filas se ocultan y la cabecera sigue visible
-
-#### Scenario: Cambios importados
-- **WHEN** se importa un JSON con el precio de un modelo de un grupo plegado
-- **THEN** el grupo se muestra desplegado con la fila marcada «Sin guardar»
+- **WHEN** el catálogo tiene modelos que no se han usado en el filtro
+- **THEN** no aparecen en ningún grupo
 
 ## ADDED Requirements
 
@@ -144,8 +101,19 @@ Cuando se importa una llamada de un modelo que aún no tiene precio materializad
 - **WHEN** se importa una llamada de `gpt-5.6-luna`
 - **THEN** en la misma transacción se guarda su precio y la llamada queda con precio y su coste calculado
 
+### Requirement: Grupos de marca plegables de solo lectura
+Cada grupo SHALL tener una cabecera con su nombre, número de modelos visibles, llamadas y coste en el periodo, y MUST poder plegarse y desplegarse. Al abrir el apartado, los grupos sin llamadas en el periodo SHALL estar plegados y los demás desplegados.
+
+#### Scenario: Cabecera
+- **WHEN** el grupo *GPT* muestra dos modelos con 320 y 80 llamadas y 3,20 USD en total
+- **THEN** su cabecera indica 2 modelos, 400 llamadas y 3,20 USD
+
+#### Scenario: Plegar
+- **WHEN** el usuario pulsa la cabecera de un grupo desplegado
+- **THEN** sus filas se ocultan y la cabecera sigue visible
+
 ### Requirement: Estado y refresco del catálogo en Precios
-El apartado Precios SHALL mostrar el origen de cada fila, el estado del catálogo con su fecha de actualización y un botón «Actualizar precios» que fuerza el refresco del catálogo. Si el refresco falla, la vista MUST mostrar el motivo. Todos los textos nuevos MUST estar en todos los idiomas de la interfaz.
+El apartado Precios SHALL mostrar el origen de cada fila, el estado del catálogo con su fecha de actualización y un botón «Actualizar precios» que fuerza el refresco del catálogo. Si el refresco falla, la vista MUST mostrar el motivo. Todos los textos MUST estar en todos los idiomas de la interfaz.
 
 #### Scenario: Refresco correcto
 - **WHEN** el usuario pulsa «Actualizar precios» y la descarga es válida
@@ -160,15 +128,38 @@ El apartado Precios SHALL mostrar el origen de cada fila, el estado del catálog
 - **WHEN** la interfaz está en inglés, portugués o francés
 - **THEN** el botón, el estado del catálogo y las etiquetas de origen se muestran traducidos
 
+### Requirement: Precios de solo lectura
+El apartado Precios SHALL mostrar por cada modelo usado sus precios, su origen, llamadas y coste como texto. La vista MUST NOT permitir editar precios, añadir modelos, importar precios ni restaurar valores por defecto.
+
+#### Scenario: Solo lectura
+- **WHEN** el usuario abre Precios y presupuestos
+- **THEN** los precios se muestran como texto, sin campos editables, sin «Importar JSON», sin «+ Añadir modelo» y sin «Restaurar valores por defecto»
+
+### Requirement: Vista al cambiar el catálogo
+Un cambio del catálogo vigente (de tipo o de fecha) MUST refrescar la vista Precios aunque no cambie ningún precio, sin escribir precios ni recalcular costes.
+
+#### Scenario: Catálogo nuevo con los mismos precios
+- **GIVEN** la vista Precios muestra modelos con origen `snapshot`
+- **WHEN** se instala un catálogo descargado con los mismos precios para los modelos usados
+- **THEN** la vista se refresca y muestra el origen `litellm` y la fecha nueva, sin escribir precios ni recalcular costes
+
 ### Requirement: Precios en el servidor MCP
 La herramienta MCP `get_prices` SHALL devolver `{ "catalog": "cache" | "snapshot", "updatedAt": <epoch ms>, "prices": [...] }`, donde `prices` es el mismo listado que la vista Precios para el filtro pedido.
 
 #### Scenario: Servidor sin caché
 - **GIVEN** no existe `pricing-cache.json`
 - **WHEN** el agente llama a `get_prices`
-- **THEN** recibe `catalog: "snapshot"`, la fecha de generación del catálogo embebido y los modelos usados y editados con su origen
+- **THEN** recibe `catalog: "snapshot"`, la fecha de generación del catálogo embebido y los modelos usados con su origen
 
 ## REMOVED Requirements
+
+### Requirement: Grupos de marca plegables
+**Reason**: Sin edición de precios no hay cambios sin guardar ni JSON importados, y el listado solo trae modelos usados.
+**Migration**: Ver «Grupos de marca plegables de solo lectura»: misma cabecera y plegado, sin estado de edición.
+
+### Requirement: Precios del usuario
+**Reason**: Los precios salen del catálogo oficial de LiteLLM (con snapshot y relleno embebidos), que se actualiza solo; mantener precios propios duplicaba la fuente de verdad y ocultaba los cambios del catálogo.
+**Migration**: Un `settings.json` con `priceOverrides` se sigue leyendo sin error; el campo se ignora y desaparece al volver a guardar los ajustes. Los costes de los modelos que el usuario había editado pasan a calcularse con el precio del catálogo o, si el catálogo no los tiene, con el coste reportado por el agente o como «falta precio».
 
 ### Requirement: Precios iniciales
 **Reason**: La tabla de precios escrita a mano se sustituye por el catálogo de LiteLLM con snapshot y relleno embebidos; ya no se cargan precios en la base al crearla.

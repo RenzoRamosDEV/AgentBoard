@@ -53,7 +53,7 @@ El servidor SHALL exponer como herramientas MCP las mismas consultas que muestra
 
 #### Scenario: Precios por modelo
 - **WHEN** el agente llama a `get_prices`
-- **THEN** recibe cada modelo con sus precios (o sin ellos), su origen (`default`, `edited`, `reported` o `missing`) y sus llamadas y coste del periodo
+- **THEN** recibe `{ "catalog": "cache" | "snapshot", "updatedAt": <epoch ms>, "prices": [...] }`, donde `prices` trae cada modelo usado en el periodo con sus precios (o sin ellos), su origen (`litellm`, `snapshot`, `manual`, `modelsdev`, `reported` o `missing`) y sus llamadas y coste
 
 ### Requirement: Errores de herramienta controlados
 Si una herramienta recibe argumentos inválidos o falla la consulta, el servidor SHALL devolver un resultado de herramienta marcado como error con un mensaje legible, sin cerrar la conexión.

@@ -1,0 +1,141 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ComponentType } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { AppShell, type ScreenProps } from "../App";
+import { setLang } from "../../lib/i18n";
+import type { Listen } from "../../lib/live";
+import type { ScreenId } from "../../lib/nav";
+import type { Settings } from "../../lib/api";
+
+setLang("es");
+
+/** Pantallas falsas: muestran su id y exponen la navegación. */
+const Fake = (id: string) =>
+  function FakeScreen({ nav, projectKey, sessionId }: ScreenProps) {
+    return (
+      <div data-testid="screen">
+        {id}
+        {projectKey && ` p=${projectKey}`}
+        {sessionId && ` s=${sessionId}`}
+        <button onClick={() => nav.openProject("C:/src/agentboard", "agentboard")}>abrir proyecto</button>
+        <button onClick={() => nav.openSession("abcdef123456")}>abrir sesión</button>
+      </div>
+    );
+  };
+const ids: ScreenId[] = ["overview", "daily", "agent", "model", "projects", "activity", "git", "tools", "shell", "skills", "mcp", "agentTypes", "pricing", "settings"];
+const screens = Object.fromEntries(ids.map((id) => [id, Fake(id)])) as Record<ScreenId, ComponentType<ScreenProps>>;
+const details = { project: Fake("project"), session: Fake("session") };
+
+function fakeListen() {
+  const handlers = new Map<string, (e: { payload: unknown }) => void>();
+  const listen: Listen = (event, cb) => {
+    handlers.set(event, cb as (e: { payload: unknown }) => void);
+    return Promise.resolve(() => handlers.delete(event));
+  };
+  return { listen, emit: (event: string, payload: unknown = null) => handlers.get(event)?.({ payload }) };
+}
+
+const memStorage = (init: Record<string, string> = {}) => {
+  const m = new Map(Object.entries(init));
+  return { m, getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) };
+};
+
+let dataInfo = { firstTs: 1, calls: 10, watchedFiles: 212, lastScan: 1 };
+const baseSettings: Settings = { language: "es", monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, accent: "#3aa0f2", githubUser: null, githubToken: null };
+let settings = baseSettings;
+
+beforeEach(() => {
+  dataInfo = { firstTs: 1, calls: 10, watchedFiles: 212, lastScan: 1 };
+  settings = baseSettings;
+  mockIPC((cmd) => {
+    if (cmd === "get_data_info") return dataInfo;
+    if (cmd === "get_settings") return settings;
+    if (cmd === "list_agents" || cmd === "list_projects" || cmd === "list_project_summaries") return [];
+    if (cmd === "list_sessions") return { rows: [], total: 0 };
+    return null;
+  });
+});
+afterEach(() => {
+  clearMocks();
+  document.documentElement.removeAttribute("style");
+});
+
+const mount = (storage = memStorage(), l = fakeListen()) => {
+  render(<AppShell screens={screens} details={details} listen={l.listen} storage={storage} />);
+  return { storage, ...l };
+};
+
+describe("App", () => {
+  it("abre la pantalla recordada y recuerda la que se elige", async () => {
+    const { storage } = mount(memStorage({ "agentboard.screen": "git" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("git");
+    fireEvent.click(screen.getByRole("button", { name: "Precios" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("pricing");
+    expect(storage.m.get("agentboard.screen")).toBe("pricing");
+  });
+
+  it("detalle de proyecto y de sesión con migas", async () => {
+    mount(memStorage({ language: "es" }));
+    fireEvent.click(await screen.findByRole("button", { name: "abrir proyecto" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("project p=C:/src/agentboard");
+    const crumbs = screen.getByRole("navigation", { name: "Migas" });
+    expect(crumbs.textContent).toBe("Proyectos›agentboard");
+    fireEvent.click(screen.getByRole("button", { name: "abrir sesión" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("session");
+    expect(screen.getByRole("navigation", { name: "Migas" }).textContent).toBe("Proyectos›agentboard›sesión abcdef12");
+    const migas = () => within(screen.getByRole("navigation", { name: "Migas" }));
+    fireEvent.click(migas().getByRole("button", { name: "agentboard" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("project p=C:/src/agentboard");
+    fireEvent.click(migas().getByRole("button", { name: "Proyectos" }));
+    expect((await screen.findByTestId("screen")).textContent).toMatch(/^projects/);
+  });
+
+  it("acento: primero el del equipo y después el de los ajustes", async () => {
+    const { storage } = mount(memStorage({ "agentboard.accent": "#8fb0e8" }));
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#8fb0e8");
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#3aa0f2"));
+    expect(storage.m.get("agentboard.accent")).toBe("#3aa0f2");
+  });
+
+  it("primer arranque hasta ingest://done", async () => {
+    dataInfo = { firstTs: null as unknown as number, calls: 0, watchedFiles: 0, lastScan: null as unknown as number };
+    const { emit } = mount();
+    expect(await screen.findByText("Leyendo tus logs…")).toBeTruthy();
+    act(() => emit("ingest://done"));
+    await waitFor(() => expect(screen.queryByText("Leyendo tus logs…")).toBeNull());
+  });
+
+  it("idioma recordado en el equipo desde el primer pintado y guardado al leer los ajustes", async () => {
+    settings = { ...baseSettings, language: "en" };
+    const storage = memStorage({ language: "es" });
+    mount(storage);
+    expect(screen.getByRole("button", { name: "Gasto diario" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Daily spend" })).toBeTruthy();
+    expect(storage.m.get("language")).toBe("en");
+  });
+
+  it("pie con los archivos vigilados", async () => {
+    mount();
+    expect(await screen.findByText("Local · 212 archivos")).toBeTruthy();
+  });
+
+  it("Ctrl+K abre la paleta y elegir una pantalla navega", async () => {
+    mount();
+    await screen.findByTestId("screen");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = await screen.findByRole("combobox", { name: "Buscar" });
+    fireEvent.change(input, { target: { value: "herramientas" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect((await screen.findByTestId("screen")).textContent).toMatch(/^tools/);
+    expect(screen.queryByRole("combobox")).toBeNull();
+  });
+
+  it("el botón de ajustes de la barra superior abre Ajustes", async () => {
+    mount();
+    await screen.findByTestId("screen");
+    fireEvent.click(screen.getAllByRole("button", { name: "Ajustes" }).find((b) => b.closest(".topbar"))!);
+    expect((await screen.findByTestId("screen")).textContent).toMatch(/^settings/);
+  });
+});

@@ -1,7 +1,7 @@
 /** Texto, severidad y acción de cada aviso del backend (`get_insights`). */
 import type { Finding, Severity } from "./api";
 import { fmt } from "./format";
-import { t } from "./i18n";
+import { msg, t } from "./i18n";
 import type { ScreenId } from "./nav";
 
 const num = (x: unknown) => (typeof x === "number" ? x : 0);
@@ -80,6 +80,6 @@ const ACTIONS: Record<string, ScreenId> = {
 /** Pantalla relacionada con el aviso, si la hay. */
 export const insightAction = (kind: string): ScreenId | null => ACTIONS[kind] ?? null;
 
-const SEVERITY: Record<Severity, string> = { critical: "Alerta", warn: "Aviso", info: "Info", good: "Bien" };
+const SEVERITY: Record<Severity, string> = { critical: msg("Alerta"), warn: msg("Aviso"), info: msg("Info"), good: msg("Bien") };
 
 export const severityLabel = (s: Severity) => t(SEVERITY[s]);

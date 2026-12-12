@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { getVersion } from "@tauri-apps/api/app";
 import { api, type AgentRow, type DataInfo, type Settings as S } from "../../lib/api";
 import { fmt } from "../../lib/format";
-import { LANGS, resolveLang, t, type Lang } from "../../lib/i18n";
+import { LANGS, msg, resolveLang, t, type Lang } from "../../lib/i18n";
 import { useQuery } from "../../lib/query";
 import { useUpdater } from "../../lib/useUpdater";
 import { Card } from "../../components/Card";
@@ -12,12 +12,12 @@ import { ScreenHeader } from "../common";
 import { Appearance } from "./Appearance";
 
 const SECTIONS = [
-  { id: "apariencia", title: "Apariencia" },
-  { id: "general", title: "General" },
-  { id: "datos", title: "Datos y privacidad" },
-  { id: "github", title: "Cuenta de GitHub" },
-  { id: "presupuesto", title: "Presupuesto" },
-  { id: "acerca", title: "Acerca de" },
+  { id: "apariencia", title: msg("Apariencia") },
+  { id: "general", title: msg("General") },
+  { id: "datos", title: msg("Datos y privacidad") },
+  { id: "github", title: msg("Cuenta de GitHub") },
+  { id: "presupuesto", title: msg("Presupuesto") },
+  { id: "acerca", title: msg("Acerca de") },
 ];
 
 const GITHUB_LOGIN = /^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}$/;

@@ -3,30 +3,30 @@ import { api, type PriceRow, type PriceSource, type PricingStatus } from "../../
 import { budgetStatus } from "../../lib/budget";
 import { useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { msg, t } from "../../lib/i18n";
 import { BRANDS, brandOf, compareModels, type Brand } from "../../lib/modelBrand";
 import { filterKey, queryStore, retryQuery, useQuery } from "../../lib/query";
 import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Switch } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { ProgressBar } from "../../components/charts/index";
+import { ProgressBar } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 
-const PRICE_LABELS = ["Entrada", "Salida", "Caché lect.", "Caché 5 min", "Caché 1 h"];
+const PRICE_LABELS = [msg("Entrada"), msg("Salida"), msg("Caché lect."), msg("Caché 5 min"), msg("Caché 1 h")];
 
 /** LiteLLM y models.dev son nombres propios y no se traducen. */
 const SOURCES: Record<PriceSource, string> = {
   litellm: "LiteLLM",
-  snapshot: "Integrado",
+  snapshot: msg("Integrado"),
   manual: "Manual",
   modelsdev: "models.dev",
-  local: "Local (gratis)",
-  reported: "Coste del agente",
-  missing: "Falta precio",
+  local: msg("Local (gratis)"),
+  reported: msg("Coste del agente"),
+  missing: msg("Falta precio"),
 };
-const CATALOG: Record<PricingStatus["catalog"], string> = { live: "LiteLLM", cache: "Caché", snapshot: "Integrado" };
+const CATALOG: Record<PricingStatus["catalog"], string> = { live: "LiteLLM", cache: msg("Caché"), snapshot: msg("Integrado") };
 const BRAND_NAMES: Record<Brand, string> = { claude: "Claude", gpt: "GPT", opencode: "OpenCode", other: "Otros" };
 
 function SourceTag({ source }: { source: PriceSource }) {

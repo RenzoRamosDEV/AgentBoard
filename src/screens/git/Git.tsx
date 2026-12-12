@@ -1,20 +1,20 @@
 import { api, type BranchStatus, type GitBranchRow, type GitCommitRow, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { msg, t } from "../../lib/i18n";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets } from "../../lib/series";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Kpi, type Tone } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { DualAxis } from "../../components/charts/index";
+import { DualAxis } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { periodText, ScreenHeader } from "../common";
 
 const STATUS: Record<BranchStatus, { label: string; tone: Tone }> = {
-  active: { label: "Activa", tone: "accent" },
-  merged: { label: "Fusionada", tone: "success" },
-  abandoned: { label: "Abandonada", tone: "neutral" },
+  active: { label: msg("Activa"), tone: "accent" },
+  merged: { label: msg("Fusionada"), tone: "success" },
+  abandoned: { label: msg("Abandonada"), tone: "neutral" },
 };
 
 const usdOrDash = (x: number | null) => (x === null ? "—" : fmt.usd(x));

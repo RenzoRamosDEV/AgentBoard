@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ProjectSummary, SessionRow } from "../lib/api";
 import { fmt } from "../lib/format";
-import { t } from "../lib/i18n";
+import { msg, t } from "../lib/i18n";
 import { NAV_GROUPS, type ScreenId } from "../lib/nav";
 import { moveSelection, searchPalette, type PaletteItem } from "../lib/palette";
 import { PERIODS, type Period } from "../lib/period";
@@ -14,12 +14,12 @@ const RECENT_SESSIONS = 10;
 /** Lo que se puede buscar: pantallas, periodos, proyectos del filtro y las sesiones más recientes. */
 export function paletteItems(projects: Pick<ProjectSummary, "key" | "name" | "costUsd">[], sessions: SessionRow[]): PaletteItem<PaletteAction>[] {
   return [
-    ...NAV_GROUPS.flatMap((g) => g.items.map((i): PaletteItem<PaletteAction> => ({ group: "Pantallas", label: t(i.title), action: { kind: "screen", id: i.id } }))),
-    ...PERIODS.map((p): PaletteItem<PaletteAction> => ({ group: "Periodos", label: t(p.label), action: { kind: "period", period: { kind: p.kind } } })),
-    ...projects.map((p): PaletteItem<PaletteAction> => ({ group: "Proyectos", label: p.key ? p.name : t("(sin proyecto)"), hint: fmt.usd(p.costUsd), action: { kind: "project", key: p.key, name: p.name } })),
+    ...NAV_GROUPS.flatMap((g) => g.items.map((i): PaletteItem<PaletteAction> => ({ group: msg("Pantallas"), label: t(i.title), action: { kind: "screen", id: i.id } }))),
+    ...PERIODS.map((p): PaletteItem<PaletteAction> => ({ group: msg("Periodos"), label: t(p.label), action: { kind: "period", period: { kind: p.kind } } })),
+    ...projects.map((p): PaletteItem<PaletteAction> => ({ group: msg("Proyectos"), label: p.key ? p.name : t("(sin proyecto)"), hint: fmt.usd(p.costUsd), action: { kind: "project", key: p.key, name: p.name } })),
     ...sessions.slice(0, RECENT_SESSIONS).map(
       (s): PaletteItem<PaletteAction> => ({
-        group: "Sesiones",
+        group: msg("Sesiones"),
         label: `${s.project ?? t("(sin proyecto)")} · ${s.id.slice(0, 8)}`,
         hint: fmt.dateTime(s.startedAt),
         keywords: `${s.agentName} ${s.id}`,

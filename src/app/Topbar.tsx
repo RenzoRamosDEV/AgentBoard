@@ -3,12 +3,12 @@ import { agoParts, scheduleAgo } from "../lib/ago";
 import { agentStyle } from "../lib/agents";
 import type { AgentRow, ProjectRow } from "../lib/api";
 import { filterStore, useFilterState, useLists } from "../lib/filterStore";
-import { t } from "../lib/i18n";
+import { msg, t } from "../lib/i18n";
 import { customRange, PERIODS, type Period } from "../lib/period";
 import { queryStore } from "../lib/query";
 import { Icon } from "./Sidebar";
 
-const SHORT: Record<string, string> = { today: "Hoy", "7d": "7 d", "30d": "30 d", "60d": "60 d", "90d": "90 d", all: "Todo" };
+const SHORT: Record<string, string> = { today: msg("Hoy"), "7d": msg("7 d"), "30d": msg("30 d"), "60d": msg("60 d"), "90d": msg("90 d"), all: msg("Todo") };
 const MAX_DOTS = 5;
 
 const AGO_TEXT = {
@@ -158,13 +158,13 @@ export function TopbarView(p: {
                 <span key={a.id} className="dot" style={{ background: agentStyle(a.id).color }} />
               ))}
             </span>
-            {summary(hiddenA, p.agents.length, "Todos los agentes", "{n} agentes")}
+            {summary(hiddenA, p.agents.length, msg("Todos los agentes"), msg("{n} agentes"))}
           </>
         }
       >
         <CheckList items={p.agents.map((a) => ({ key: a.id, label: a.name, color: agentStyle(a.id).color }))} hidden={p.hiddenAgents} onToggle={p.onToggleAgent} onAll={p.onAllAgents} />
       </Menu>
-      <Menu className="filter-projects" label={summary(hiddenP, p.projects.length, "Todos los proyectos", "{n} proyectos")}>
+      <Menu className="filter-projects" label={summary(hiddenP, p.projects.length, msg("Todos los proyectos"), msg("{n} proyectos"))}>
         <input type="search" className="input menu-search" aria-label={t("Buscar proyecto")} placeholder={t("Buscar proyecto")} value={query} onChange={(e) => setQuery(e.target.value)} />
         <CheckList items={shownProjects.map((x) => ({ key: x.id, label: x.name }))} hidden={p.hiddenProjects} onToggle={p.onToggleProject} onAll={p.onAllProjects} />
       </Menu>

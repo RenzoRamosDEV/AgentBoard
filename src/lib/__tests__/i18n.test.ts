@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { hasTranslation, resolveLang, setLang, systemLang, t } from "../i18n";
+import { NAV_GROUPS } from "../nav";
+import { PERIODS } from "../period";
+import { PRESETS } from "../accent";
 
 describe("i18n", () => {
   it("traduce y sustituye variables", () => {
     setLang("en");
     expect(t("Coste")).toBe("Cost");
-    expect(t("{n} llamadas", { n: 5 })).toBe("5 calls");
+    expect(t("{n} errores", { n: 5 })).toBe("5 errors");
     setLang("es");
     expect(t("Coste")).toBe("Coste"); // el español es la clave
-    expect(t("{n} llamadas", { n: 3 })).toBe("3 llamadas");
+    expect(t("{n} errores", { n: 3 })).toBe("3 errores");
   });
 
   it("una clave sin traducir cae al español", () => {
@@ -24,62 +27,51 @@ describe("i18n", () => {
   });
 });
 
-describe("textos del catálogo de precios", () => {
-  const texts = [
-    "Snapshot",
-    "Manual",
-    "Local (gratis)",
-    "Catálogo: {origen} · actualizado {fecha}",
-    "en vivo",
-    "en caché",
-    "integrado",
-    "Actualizar precios",
-    "Actualizando…",
-    "Precios actualizados.",
-    "No se pudieron actualizar los precios: {e}",
+/** Literales de texto dentro de las llamadas `t(…)` y `msg(…)` (paréntesis equilibrados). */
+function extractKeys(source: string): string[] {
+  const keys: string[] = [];
+  const call = /(?<![\w.$])(?:t|msg)\(/g;
+  for (let m = call.exec(source); m; m = call.exec(source)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    let quote: string | null = null;
+    for (; i < source.length && depth > 0; i++) {
+      const c = source[i];
+      if (quote) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = null;
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "(") depth++;
+      else if (c === ")") depth--;
+    }
+    const span = source.slice(start, i - 1).replace(/\{[^{}]*\}\s*\)?$/, "");
+    for (const lit of span.matchAll(/"((?:[^"\\]|\\.)*)"/g)) keys.push(lit[1]);
+  }
+  return keys;
+}
+
+const SOURCES = import.meta.glob(["../../**/*.{ts,tsx}", "!../../**/__tests__/**", "!../../dev/**", "!../i18n.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+/** Nombres propios que se escriben igual en todos los idiomas. */
+const SAME = new Set(["AgentBoard", "GitHub", "Git", "LiteLLM", "models.dev", "Claude", "GPT", "OpenCode", "MCP", "Skills", "Info", "Manual"]);
+
+function allKeys(): string[] {
+  const fromCode = Object.values(SOURCES).flatMap(extractKeys);
+  const tables = [
+    ...NAV_GROUPS.flatMap((g) => [g.label, ...g.items.flatMap((i) => [i.title, i.question])]),
+    ...PERIODS.map((p) => p.label),
+    ...PRESETS.map((p) => p.name),
   ];
+  return [...new Set([...fromCode, ...tables])].filter((k) => k.trim() && !SAME.has(k));
+}
 
-  it.each(["en", "pt", "fr"] as const)("existen en %s", (lang) => {
-    expect(texts.filter((k) => !hasTranslation(lang, k))).toEqual([]);
+describe("extracción de textos", () => {
+  it("toma los literales de t() y msg(), también en ternarios, y no las variables", () => {
+    expect(extractKeys('t("Hola {n}", { n: x }); t(a ? "Sí" : "No"); msg("Tabla"); t(variable); format("nada")')).toEqual(["Hola {n}", "Sí", "No", "Tabla"]);
   });
 
-  it.each(["en", "pt", "fr"] as const)("el aviso de modelos sin precio está traducido (%s)", (lang) => {
-    const keys = ["1 modelo sin precio ({m}) · {c} llamadas se cuentan a $0.", "{n} modelos sin precio ({m}) · {c} llamadas se cuentan a $0."];
-    expect(keys.filter((k) => !hasTranslation(lang, k))).toEqual([]);
-  });
-
-  it.each(["en", "pt", "fr"] as const)("no quedan textos de la edición de precios (%s)", (lang) => {
-    const removed = [
-      "Editado",
-      "Sin guardar",
-      "Descartar",
-      "Restablecer",
-      "Precio restablecido.",
-      "Precios guardados: los costes ya están recalculados.",
-      "Restaurar valores por defecto",
-      "Precios por defecto restaurados.",
-      "¿Quitar tus {n} precios?",
-      "Sí, restaurar",
-      "Guardar precios",
-      "Importar JSON",
-      "+ Añadir modelo",
-      "Modelo nuevo",
-      "Nombre del modelo, p. ej. kimi-k2",
-      "Completar precios",
-      "{n} precios importados: revísalos y guarda.",
-      "No se pudo importar el archivo: {e}",
-      "Los precios deben ser números mayores o iguales que 0.",
-      "{campo} de {modelo}",
-      "USD por millón de tokens · un cambio recalcula todos los costes al momento",
-      "1 modelo sin precio ({m}) · {c} llamadas se cuentan a $0. Escribe su precio abajo y guarda.",
-      "{n} modelos sin precio ({m}) · {c} llamadas se cuentan a $0. Escribe su precio abajo y guarda.",
-    ];
-    expect(removed.filter((k) => hasTranslation(lang, k))).toEqual([]);
-  });
-
-  it("ya no quedan los textos de los precios por defecto sin usar", () => {
-    expect(hasTranslation("en", "Por defecto")).toBe(false);
-    expect(hasTranslation("en", "Ver también los {n} modelos con precio por defecto que no has usado")).toBe(false);
+  it.each(["en", "pt", "fr"] as const)("todas las claves usadas están traducidas en %s", (lang) => {
+    expect(allKeys().filter((k) => !hasTranslation(lang, k))).toEqual([]);
   });
 });
-

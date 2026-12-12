@@ -35,6 +35,8 @@ pub enum Job {
     /// Relectura dirigida de los archivos que avisó el vigilante.
     Rescan(BTreeSet<PathBuf>),
     AplicarPrecios(Vec<PriceOverride>, Reply),
+    /// Sincroniza `prices` con el catálogo vigente (tras cambiarlo) y los precios del usuario.
+    SincronizarPrecios(Option<Reply>),
     /// Vacía la caché (en el modo pedido o, sin él, el actual) y vuelve a leer todos los logs.
     Reconstruir(Option<CacheMode>, Option<Reply>),
 }
@@ -83,6 +85,21 @@ impl IngestHandle {
             .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
         rx.recv()
             .map_err(|_| "el hilo de ingesta no respondió".to_string())?
+    }
+
+    /// Sincroniza los precios con el catálogo vigente y espera a que estén confirmados (bloquea).
+    pub fn sync_prices(&self) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.0
+            .send(Job::SincronizarPrecios(Some(tx)))
+            .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
+        rx.recv()
+            .map_err(|_| "el hilo de ingesta no respondió".to_string())?
+    }
+
+    /// Encola la sincronización de los precios con el catálogo vigente, sin esperar.
+    pub fn catalog_changed(&self) {
+        let _ = self.0.send(Job::SincronizarPrecios(None));
     }
 
     /// Reconstruye la caché en `mode` (o en el actual) y espera a que esté vacía y lista; el
@@ -181,6 +198,7 @@ impl IngestThread {
 /// reconstrucciones pedidos mientras tanto, al terminar.
 struct Between<'a> {
     rx: &'a Receiver<Job>,
+    prices: &'a (dyn Fn() -> Vec<PriceOverride> + Send),
     generation: &'a DataGeneration,
     deferred: &'a mut VecDeque<Job>,
     on_change: &'a mut dyn FnMut(u64, &Touched),
@@ -209,6 +227,11 @@ impl BatchHooks for Between<'_> {
                         self.changed(&Touched::everything());
                     }
                 }
+                Job::SincronizarPrecios(reply) => {
+                    if sync_catalog(conn, &(self.prices)(), reply) {
+                        self.changed(&Touched::everything());
+                    }
+                }
                 other => self.deferred.push_back(other),
             }
         }
@@ -226,6 +249,20 @@ fn apply_prices(conn: &Connection, overrides: &[PriceOverride], reply: &Reply) -
     let ok = result.is_ok();
     let _ = reply.send(result.map_err(|e| format!("{e:#}")));
     ok
+}
+
+/// Sincroniza los precios con el catálogo vigente, responde si se pidió y devuelve si escribió.
+fn sync_catalog(conn: &Connection, overrides: &[PriceOverride], reply: Option<Reply>) -> bool {
+    let catalog = crate::pricing::source::current();
+    let result = crate::pricing::sync_prices(conn, overrides, &catalog.catalog);
+    if let Err(e) = &result {
+        tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}");
+    }
+    let wrote = matches!(result, Ok(true));
+    if let Some(reply) = reply {
+        let _ = reply.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
+    }
+    wrote
 }
 
 /// Vacía la caché: crea la base nueva (borrando antes los archivos si había caché en disco),
@@ -347,6 +384,12 @@ fn run(
                 }
                 continue;
             }
+            Job::SincronizarPrecios(reply) => {
+                if sync_catalog(&state.storage.writer, &(state.prices)(), reply) {
+                    state.changed(generation, &Touched::everything());
+                }
+                continue;
+            }
             Job::Reconstruir(mode, reply) => {
                 let result = rebuild(&mut state, mode, generation);
                 if let Err(e) = &result {
@@ -373,6 +416,11 @@ fn run(
                         state.changed(generation, &Touched::everything());
                     }
                 }
+                Job::SincronizarPrecios(reply) => {
+                    if sync_catalog(&state.storage.writer, &(state.prices)(), reply) {
+                        state.changed(generation, &Touched::everything());
+                    }
+                }
                 other => later.push_back(other),
             }
         }
@@ -385,6 +433,7 @@ fn run(
         let origen = pending.origen();
         let mut hooks = Between {
             rx: &rx,
+            prices: &*state.prices,
             generation,
             deferred: &mut deferred,
             on_change: &mut *state.on_change,
@@ -834,6 +883,7 @@ mod tests {
         let mut check = Check {
             inner: Between {
                 rx: &rx,
+                prices: &Vec::new,
                 generation: &generation,
                 deferred: &mut deferred,
                 on_change: &mut |_, _| {},
@@ -1037,5 +1087,56 @@ mod tests {
         handle.request(Origen::Vigilante);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
         assert_eq!(calls(&fx), 1);
+    }
+
+    #[test]
+    fn sincronizar_precios_con_el_catalogo_vigente_sube_la_generacion_solo_si_escribe() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let generation = Arc::new(DataGeneration::default());
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, fake(&fx), generation.clone(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::EscaneoInicial);
+        let price = || -> f64 {
+            db::ReadPool::open(&fx.target, 1)
+                .unwrap()
+                .with(|c| {
+                    Ok(c.query_row(
+                        "SELECT input FROM prices WHERE model = 'claude-sonnet-4-5'",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap()
+        };
+        let expected = crate::pricing::source::current()
+            .catalog
+            .resolve("claude-sonnet-4-5")
+            .unwrap()
+            .rates[0];
+        assert_eq!(price(), expected, "la ingesta materializó el precio");
+        let db::Target::File(path) = &fx.target else {
+            unreachable!("la caché del fixture está en disco")
+        };
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute(
+                "UPDATE prices SET input = 99 WHERE model = 'claude-sonnet-4-5'",
+                [],
+            )
+            .unwrap();
+        let before = generation.get();
+        handle.sync_prices().unwrap();
+        assert_eq!(price(), expected);
+        assert!(generation.get() > before, "escribió: generación nueva");
+        let before = generation.get();
+        handle.sync_prices().unwrap();
+        assert_eq!(
+            generation.get(),
+            before,
+            "sin cambios no sube la generación"
+        );
     }
 }

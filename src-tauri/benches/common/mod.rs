@@ -972,7 +972,15 @@ pub fn query_outputs(conn: &Connection) -> Result<Vec<(String, String, serde_jso
         );
         push("list_agents", json_of(queries::list_agents(conn, f)?)?);
         push("list_projects", json_of(queries::list_projects(conn, f)?)?);
-        push("list_prices", json_of(pricing::list_prices(conn, f, &[])?)?);
+        push(
+            "list_prices",
+            json_of(pricing::list_prices(
+                conn,
+                f,
+                &[],
+                &pricing::source::current().catalog,
+            )?)?,
+        );
         push(
             "list_sessions",
             json_of(sessions::list_sessions(conn, f, None)?)?,

@@ -234,7 +234,8 @@ pub struct PriceRow {
     pub model: String,
     /// `[entrada, salida, lectura caché, escritura 5 min, escritura 1 h]`; `None` si no hay precio.
     pub prices: Option<[f64; 5]>,
-    /// `default`, `edited`, `reported` (coste del agente) o `missing`.
+    /// `litellm`, `snapshot`, `manual`, `modelsdev` (origen en el catálogo), `edited`, `reported`
+    /// (coste del agente) o `missing`.
     pub source: String,
     /// Llamadas y coste en el filtro (0 si el modelo no se usó).
     pub calls: i64,
@@ -243,38 +244,41 @@ pub struct PriceRow {
     pub opencode: bool,
 }
 
-/// Modelos usados en el filtro (sin precio primero, luego por llamadas) y después el resto con precio.
+/// Origen de un precio materializado: el de su entrada en el catálogo o, si ya no resuelve (catálogo
+/// cambiado y aún sin sincronizar), el del embebido.
+fn catalog_source(model: &str, catalog: &catalog::Catalog) -> &'static str {
+    catalog
+        .resolve(model)
+        .or_else(|| catalog::Catalog::embedded().resolve(model))
+        .map_or("missing", |entry| entry.origin.as_str())
+}
+
+/// Modelos usados en el filtro (sin precio primero, luego por llamadas y nombre) y después los
+/// editados sin uso en el filtro, por nombre.
 #[tracing::instrument(level = "debug", skip_all)]
 pub fn list_prices(
     conn: &Connection,
     f: &Filter,
     overrides: &[PriceOverride],
+    catalog: &catalog::Catalog,
 ) -> Result<Vec<PriceRow>> {
     let edited: HashSet<String> = overrides
         .iter()
         .map(|p| normalize_model(&p.model))
         .collect();
-    let mut table: HashMap<String, [f64; 5]> = HashMap::new();
-    let mut stmt = conn.prepare(
-        "SELECT model, input, output, cache_read, cache_write, cache_write_1h FROM prices p
-         WHERE valid_from = (SELECT MAX(valid_from) FROM prices WHERE model = p.model)",
-    )?;
-    let mut rows = stmt.query([])?;
-    while let Some(r) = rows.next()? {
-        table.insert(
-            r.get(0)?,
-            [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?],
-        );
-    }
-    let source = |model: &str, reported: bool| -> &'static str {
+    let table: HashMap<String, Rates> = stored_prices(conn)?
+        .into_iter()
+        .map(|((model, _), (base, _))| (model, base))
+        .collect();
+    let source = |model: &str, reported: bool| -> String {
         if edited.contains(model) {
-            "edited"
+            "edited".into()
         } else if table.contains_key(model) {
-            "default"
+            catalog_source(model, catalog).into()
         } else if reported {
-            "reported"
+            "reported".into()
         } else {
-            "missing"
+            "missing".into()
         }
     };
 
@@ -298,7 +302,7 @@ pub fn list_prices(
             let reported: bool = r.get(3)?;
             Ok(PriceRow {
                 prices: table.get(&model).copied(),
-                source: source(&model, reported).to_string(),
+                source: source(&model, reported),
                 calls: r.get(1)?,
                 cost_usd: r.get(2)?,
                 opencode: opencode.contains(&model),
@@ -313,20 +317,20 @@ pub fn list_prices(
             .then(a.model.cmp(&b.model))
     });
     let seen: HashSet<String> = used.iter().map(|r| r.model.clone()).collect();
-    let mut rest: Vec<PriceRow> = table
+    let mut unused_edited: Vec<PriceRow> = edited
         .iter()
-        .filter(|(m, _)| !seen.contains(*m))
-        .map(|(m, p)| PriceRow {
+        .filter(|m| !seen.contains(*m))
+        .map(|m| PriceRow {
             model: m.clone(),
-            prices: Some(*p),
-            source: source(m, false).to_string(),
+            prices: table.get(m).copied(),
+            source: "edited".into(),
             calls: 0,
             cost_usd: 0.0,
             opencode: opencode.contains(m),
         })
         .collect();
-    rest.sort_by(|a, b| a.model.cmp(&b.model));
-    used.extend(rest);
+    unused_edited.sort_by(|a, b| a.model.cmp(&b.model));
+    used.extend(unused_edited);
     Ok(used)
 }
 
@@ -538,40 +542,141 @@ pub(crate) mod tests {
         assert_eq!(cost(&conn, "a"), 0.0);
     }
 
+    /// Catálogo con una entrada de cada origen: descargada, del snapshot, manual y de models.dev.
+    fn catalog_of_every_origin() -> catalog::Catalog {
+        let row = r#"{"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}"#;
+        let live =
+            catalog::parse_litellm(&format!(r#"{{"m-live": {row}}}"#), catalog::Origin::Litellm);
+        let snapshot = catalog::parse_litellm(
+            &format!(r#"{{"m-snap": {row}}}"#),
+            catalog::Origin::Snapshot,
+        );
+        let fallback = catalog::parse_litellm(
+            r#"{"m-manual": {"input_cost_per_token": 1e-6, "agentboard_source": "manual"},
+                "m-modelsdev": {"input_cost_per_token": 1e-6, "agentboard_source": "modelsdev"}}"#,
+            catalog::Origin::Manual,
+        );
+        live.unwrap()
+            .merge_missing(&snapshot.unwrap())
+            .merge_missing(&fallback.unwrap())
+    }
+
     #[test]
-    fn listado_de_precios_con_origen() {
-        let conn = open_with_old_prices();
-        insert_call(&conn, "a", "kimi-k2", 10, 0);
-        insert_call(&conn, "b", "claude-sonnet-4-5", 10, 0);
-        insert_call(&conn, "c", "claude-sonnet-4-5", 10, 0);
-        insert_call(&conn, "d", "big-pickle", 10, 0);
+    fn listado_con_el_origen_de_cada_precio() {
+        let conn = db::open_in_memory().unwrap();
+        for (i, model) in [
+            "m-live",
+            "m-snap",
+            "m-manual",
+            "m-modelsdev",
+            "m-editado",
+            "kimi-k2",
+            "big-pickle",
+        ]
+        .iter()
+        .enumerate()
+        {
+            insert_call(&conn, &format!("c{i}"), model, 10, 0);
+        }
         conn.execute(
-            "UPDATE calls SET cost_reported = 0.01 WHERE message_id = 'd'",
+            "UPDATE calls SET cost_reported = 0.01 WHERE model = 'big-pickle'",
             [],
         )
         .unwrap();
-        let overrides = [price("claude-haiku-4-5", 0.5)];
-        sync_prices(&conn, &overrides, &old_table()).unwrap();
-        let rows = list_prices(&conn, &Filter::default(), &overrides).unwrap();
-        let by = |m: &str| rows.iter().find(|r| r.model == m).unwrap();
-        assert_eq!(rows[0].model, "kimi-k2", "sin precio, primero");
-        assert_eq!(by("kimi-k2").source, "missing");
-        assert_eq!(by("big-pickle").source, "reported");
+        let overrides = [price("m-editado", 0.5)];
+        let catalog = catalog_of_every_origin();
+        sync_prices(&conn, &overrides, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &overrides, &catalog).unwrap();
+        let source = |m: &str| rows.iter().find(|r| r.model == m).unwrap().source.clone();
+        for (model, expected) in [
+            ("m-live", "litellm"),
+            ("m-snap", "snapshot"),
+            ("m-manual", "manual"),
+            ("m-modelsdev", "modelsdev"),
+            ("m-editado", "edited"),
+            ("big-pickle", "reported"),
+            ("kimi-k2", "missing"),
+        ] {
+            assert_eq!(source(model), expected, "{model}");
+        }
+        let edited = rows.iter().find(|r| r.model == "m-editado").unwrap();
+        assert_eq!(edited.prices.unwrap()[0], 0.5);
+        assert_eq!(rows.len(), 7);
+    }
+
+    #[test]
+    fn listado_sin_modelos_del_catalogo_sin_usar_y_con_editados_sin_uso() {
+        let conn = db::open_in_memory().unwrap();
+        insert_call(&conn, "a", "m-live", 10, 0);
+        let overrides = [price("kimi-k2", 1.0)];
+        let catalog = catalog_of_every_origin();
+        sync_prices(&conn, &overrides, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &overrides, &catalog).unwrap();
+        let models: Vec<(&str, i64, &str)> = rows
+            .iter()
+            .map(|r| (r.model.as_str(), r.calls, r.source.as_str()))
+            .collect();
         assert_eq!(
-            (
-                by("claude-sonnet-4-5").source.as_str(),
-                by("claude-sonnet-4-5").calls
-            ),
-            ("default", 2)
+            models,
+            vec![("m-live", 1, "litellm"), ("kimi-k2", 0, "edited")]
         );
-        assert_eq!(by("claude-haiku-4-5").source, "edited");
-        assert_eq!(by("claude-haiku-4-5").prices.unwrap()[0], 0.5);
-        assert_eq!(rows.len(), 4, "solo los usados y los editados");
+    }
+
+    #[test]
+    fn listado_ordenado_sin_precio_primero_luego_llamadas_y_nombre() {
+        let conn = db::open_in_memory().unwrap();
+        for (id, model) in [
+            ("a", "m-snap"),
+            ("b", "m-live"),
+            ("c", "m-live"),
+            ("d", "zeta"),
+            ("e", "m-manual"),
+            ("f", "alfa"),
+        ] {
+            insert_call(&conn, id, model, 10, 0);
+        }
+        let overrides = [price("b-editado", 1.0), price("a-editado", 1.0)];
+        let catalog = catalog_of_every_origin();
+        sync_prices(&conn, &overrides, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &overrides, &catalog).unwrap();
+        let order: Vec<&str> = rows.iter().map(|r| r.model.as_str()).collect();
+        assert_eq!(
+            order,
+            vec![
+                "alfa",
+                "zeta",
+                "m-live",
+                "m-manual",
+                "m-snap",
+                "a-editado",
+                "b-editado"
+            ]
+        );
+    }
+
+    #[test]
+    fn un_precio_guardado_que_ya_no_resuelve_toma_el_origen_del_embebido() {
+        let conn = db::open_in_memory().unwrap();
+        insert_call(&conn, "a", "claude-opus-4-1", 10, 0);
+        insert_call(&conn, "b", "zzz-fantasma", 10, 0);
+        conn.execute_batch(
+            "INSERT INTO prices (model, valid_from, input, output) VALUES ('claude-opus-4-1', 0, 15, 75), ('zzz-fantasma', 0, 1, 1);",
+        )
+        .unwrap();
+        let empty = catalog::parse_litellm("{}", catalog::Origin::Litellm).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &[], &empty).unwrap();
+        let source = |m: &str| rows.iter().find(|r| r.model == m).unwrap().source.clone();
+        let embedded = catalog::Catalog::embedded()
+            .resolve("claude-opus-4-1")
+            .unwrap()
+            .origin;
+        assert_eq!(source("claude-opus-4-1"), embedded.as_str());
+        assert_eq!(source("zzz-fantasma"), "missing");
     }
 
     #[test]
     fn listado_de_precios_marca_lo_usado_desde_opencode() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         conn.execute_batch(
             "INSERT INTO agents VALUES ('opencode','OpenCode','/',0), ('a','A','/',0);
              INSERT INTO sessions (id, agent_id, started_at, ended_at)
@@ -582,19 +687,19 @@ pub(crate) mod tests {
                       ('c', 'otra', 5000, 'claude-sonnet-4-5', 10, NULL);",
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
-        // El filtro deja fuera la llamada a Gemini: el indicador no depende del periodo.
+        // gemini-2.5-pro editado: aparece aunque el filtro deje fuera su única llamada.
+        let overrides = [price("gemini-2.5-pro", 1.0)];
+        sync_prices(&conn, &overrides, &old_table()).unwrap();
         let filter = Filter {
             from: Some(4000),
             ..Default::default()
         };
-        let rows = list_prices(&conn, &filter, &[]).unwrap();
+        let rows = list_prices(&conn, &filter, &overrides, &old_table()).unwrap();
         let by = |m: &str| rows.iter().find(|r| r.model == m).unwrap();
         assert!(by("big-pickle").opencode);
         assert_eq!(by("gemini-2.5-pro").calls, 0);
         assert!(by("gemini-2.5-pro").opencode, "usado fuera del filtro");
         assert!(!by("claude-sonnet-4-5").opencode, "solo desde otro agente");
-        assert!(!by("gpt-5").opencode, "sin usar");
     }
 
     #[test]

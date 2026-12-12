@@ -301,7 +301,37 @@ pub async fn list_prices(
 ) -> CmdResult<Vec<crate::pricing::PriceRow>> {
     let overrides = run_blocking(|| Ok(settings::load().price_overrides)).await?;
     with_reader(&state, move |c| {
-        crate::pricing::list_prices(c, &filter.unwrap_or_default(), &overrides)
+        let catalog = crate::pricing::source::current();
+        crate::pricing::list_prices(c, &filter.unwrap_or_default(), &overrides, &catalog.catalog)
+    })
+    .await
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.pricing_status", level = "info", skip_all)]
+pub fn pricing_status() -> crate::pricing::source::PricingStatus {
+    crate::pricing::source::current().status()
+}
+
+/// Descarga el catálogo de precios ignorando el TTL, lo instala y sincroniza los precios.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.refresh_prices", level = "info", skip_all)]
+pub async fn refresh_prices(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<crate::pricing::source::PricingStatus> {
+    use crate::pricing::{http, source};
+    let ingest = state.ingest.clone();
+    run_blocking(move || {
+        let dir = crate::db::data_dir()
+            .ok_or_else(|| anyhow::anyhow!("no hay carpeta de datos para la caché de precios"))?;
+        source::apply_forced_refresh(
+            &http::HttpFetcher::litellm(),
+            &http::SystemClock,
+            &dir,
+            source::set_current,
+            || ingest.sync_prices(),
+        )
+        .map_err(anyhow::Error::msg)
     })
     .await
 }

@@ -112,6 +112,67 @@ pub fn refresh(
     Ok(CatalogState::completed(catalog, CatalogKind::Live, now))
 }
 
+/// Refresco forzado por el usuario: descarga ignorando el TTL y, si es válida, instala el
+/// catálogo y sincroniza los precios. Un fallo devuelve el motivo sin cambiar nada.
+pub fn apply_forced_refresh(
+    fetcher: &dyn Fetcher,
+    clock: &dyn Clock,
+    dir: &Path,
+    install: impl FnOnce(CatalogState),
+    sync: impl FnOnce() -> std::result::Result<(), String>,
+) -> std::result::Result<PricingStatus, String> {
+    let state = refresh(fetcher, clock, dir, true).map_err(|e| format!("{e:#}"))?;
+    let status = state.status();
+    install(state);
+    sync()?;
+    Ok(status)
+}
+
+/// Comprobación periódica en segundo plano: el catálogo nuevo si difiere del vigente.
+pub fn background_cycle(
+    fetcher: &dyn Fetcher,
+    clock: &dyn Clock,
+    dir: &Path,
+    current: PricingStatus,
+) -> Option<CatalogState> {
+    match refresh(fetcher, clock, dir, false) {
+        Ok(state) => (state.status() != current).then_some(state),
+        Err(e) => {
+            tracing::warn!("agentboard: no se pudo actualizar el catálogo de precios: {e:#}");
+            None
+        }
+    }
+}
+
+const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+/// Hilo `pricing-refresh`: al arrancar y cada 24 h, si el catálogo cambia lo instala y pide al
+/// escritor que sincronice los precios. Nunca bloquea la interfaz ni la ingesta.
+pub fn spawn_refresh_loop(ingest: crate::ingest_thread::IngestHandle) {
+    let Some(dir) = crate::db::data_dir() else {
+        tracing::warn!("agentboard: sin carpeta de datos; el catálogo de precios queda embebido");
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("pricing-refresh".into())
+        .spawn(move || loop {
+            let fetcher = super::http::HttpFetcher::litellm();
+            if let Some(state) = background_cycle(
+                &fetcher,
+                &super::http::SystemClock,
+                &dir,
+                current().status(),
+            ) {
+                set_current(state);
+                ingest.catalog_changed();
+            }
+            std::thread::sleep(REFRESH_EVERY);
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("agentboard: no se pudo arrancar el refresco de precios: {e}");
+    }
+}
+
 static CURRENT: RwLock<Option<Arc<CatalogState>>> = RwLock::new(None);
 
 /// Catálogo vigente; hasta el primer `set_current`, el embebido.
@@ -157,6 +218,7 @@ pub(crate) fn read_cache(dir: &Path) -> Option<CachedCatalog> {
 
 /// Escribe la caché en un temporal y lo renombra, para no dejarla nunca a medias.
 pub(crate) fn write_cache(dir: &Path, fetched_at: i64, litellm_json: &str) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!("{CACHE_FILE}.tmp"));
     std::fs::write(
         &tmp,
@@ -506,5 +568,92 @@ pub(crate) mod tests {
         let state = load_startup();
         set_current(state.clone());
         assert!(Arc::ptr_eq(&current().catalog, &state.catalog));
+    }
+
+    #[test]
+    fn refresco_forzado_valido_guarda_instala_sincroniza_y_da_el_estado() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetcher = FakeFetcher::answering(vec![ok(100)]);
+        let mut installed = None;
+        let mut synced = 0;
+        let status = apply_forced_refresh(
+            &fetcher,
+            &FakeClock(NOW),
+            dir.path(),
+            |state| installed = Some(state.status()),
+            || {
+                synced += 1;
+                Ok(())
+            },
+        )
+        .unwrap();
+        let live = PricingStatus {
+            catalog: CatalogKind::Live,
+            updated_at: NOW,
+        };
+        assert_eq!((status, installed, synced), (live, Some(live), 1));
+        assert_eq!(read_cache(dir.path()).unwrap().fetched_at, NOW);
+    }
+
+    #[test]
+    fn refresco_forzado_fallido_no_cambia_nada_y_da_el_motivo() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 3_600_000);
+        let before = std::fs::read(dir.path().join(CACHE_FILE)).unwrap();
+        let fetcher = FakeFetcher::answering(vec![Err("HTTP 503".into())]);
+        let mut touched = false;
+        let err = apply_forced_refresh(
+            &fetcher,
+            &FakeClock(NOW),
+            dir.path(),
+            |_| touched = true,
+            || {
+                unreachable!("sin catálogo nuevo no se sincroniza");
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("503"), "{err}");
+        assert!(!touched);
+        assert_eq!(std::fs::read(dir.path().join(CACHE_FILE)).unwrap(), before);
+    }
+
+    #[test]
+    fn un_fallo_al_sincronizar_llega_al_usuario() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetcher = FakeFetcher::answering(vec![ok(100)]);
+        let err = apply_forced_refresh(
+            &fetcher,
+            &FakeClock(NOW),
+            dir.path(),
+            |_| {},
+            || Err("base bloqueada".into()),
+        )
+        .unwrap_err();
+        assert_eq!(err, "base bloqueada");
+    }
+
+    #[test]
+    fn el_ciclo_de_fondo_solo_devuelve_un_catalogo_distinto_del_vigente() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 3_600_000);
+        let snapshot = load_startup().status();
+        let fetcher = FakeFetcher::default();
+        let changed = background_cycle(&fetcher, &FakeClock(NOW), dir.path(), snapshot).unwrap();
+        assert_eq!(changed.kind, CatalogKind::Cache);
+        assert!(
+            background_cycle(&fetcher, &FakeClock(NOW), dir.path(), changed.status()).is_none()
+        );
+        let offline = tempfile::tempdir().unwrap();
+        let failing = FakeFetcher::answering(vec![Err("timeout".into())]);
+        assert!(background_cycle(&failing, &FakeClock(NOW), offline.path(), snapshot).is_none());
+        assert_eq!(fetcher.calls(), 0);
+    }
+
+    #[test]
+    fn la_cache_crea_la_carpeta_de_datos_si_falta() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing = dir.path().join("agentboard");
+        write_cache(&missing, NOW, ONE_MODEL).unwrap();
+        assert_eq!(read_cache(&missing).unwrap().fetched_at, NOW);
     }
 }

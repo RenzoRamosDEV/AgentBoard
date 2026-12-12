@@ -54,6 +54,10 @@ fn main() {
 
 /// Lee el historial del disco a una base en memoria (una sola vez, al arrancar).
 fn scan() -> Result<Connection> {
+    // Nunca descarga: la caché de la app, sea cual sea su edad, o el catálogo embebido.
+    if let Some(dir) = db::data_dir() {
+        pricing::source::set_current(pricing::source::load_for_mcp(&dir));
+    }
     let mut conn = db::open_in_memory()?;
     // Mismos precios que la app: los del catálogo más los que fijó el usuario en Ajustes.
     pricing::sync_prices(
@@ -63,6 +67,20 @@ fn scan() -> Result<Connection> {
     )?;
     ingest::scan_all(&mut conn, &providers::all())?;
     Ok(conn)
+}
+
+/// `get_prices`: el catálogo vigente, su fecha y el mismo listado que la vista Precios.
+fn prices_response(
+    conn: &Connection,
+    f: &queries::Filter,
+    catalog: &pricing::source::CatalogState,
+) -> Result<Value> {
+    let status = catalog.status();
+    Ok(json!({
+        "catalog": status.catalog,
+        "updatedAt": status.updated_at,
+        "prices": pricing::list_prices(conn, f, price_overrides(), &catalog.catalog)?,
+    }))
 }
 
 /// Precios fijados por el usuario en Ajustes, cargados una sola vez: `get_prices` etiqueta
@@ -164,11 +182,7 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
         )?)?),
         "list_agents" => Ok(serde_json::to_value(queries::list_agents(conn, &f()?)?)?),
         "list_projects" => Ok(serde_json::to_value(queries::list_projects(conn, &f()?)?)?),
-        "get_prices" => Ok(serde_json::to_value(pricing::list_prices(
-            conn,
-            &f()?,
-            price_overrides(),
-        )?)?),
+        "get_prices" => prices_response(conn, &f()?, &pricing::source::current()),
         "get_data_info" => Ok(serde_json::to_value(queries::data_info(conn)?)?),
         "get_insights" => Ok(serde_json::to_value(findings::compute(
             conn,
@@ -318,7 +332,7 @@ fn tools_list() -> Vec<Value> {
         f("get_insights", "Avisos automáticos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
-        f("get_prices", "Precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (default, edited, reported o missing) y su uso en el periodo: primero los usados sin precio, luego los usados y después el resto."),
+        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, edited, reported o missing) y su uso en el periodo: los modelos usados (primero los que no tienen precio) y después los editados sin uso."),
         json!({ "name": "get_data_info", "description": "Rango de fechas y totales del historial cargado.", "inputSchema": { "type": "object", "properties": {} } }),
         {
             let mut schema = filter_schema();
@@ -473,31 +487,63 @@ mod tests {
         // Sin precios del usuario: el test no depende del settings.json de la máquina.
         let _ = PRICE_OVERRIDES.set(Vec::new());
         let conn = base_sembrada();
-        let precios = llama(&conn, "get_prices", json!({}));
-        let filas = precios.as_array().unwrap();
+        let respuesta = llama(&conn, "get_prices", json!({}));
+        let filas = respuesta["prices"].as_array().unwrap();
         // Primero los modelos usados sin precio, con su uso del periodo.
         assert_eq!(filas[0]["model"], "modelo-fantasma");
         assert_eq!(filas[0]["source"], "missing");
         assert_eq!(filas[0]["calls"], 1);
         assert!(filas[0]["prices"].is_null());
-        // Un modelo usado con precio por defecto: sus cinco precios y su coste.
+        // Un modelo usado con precio del catálogo: sus cinco precios, su origen y su coste.
         let sonnet = filas
             .iter()
             .find(|r| r["model"] == "claude-sonnet-4-5")
             .unwrap();
-        assert_eq!(sonnet["source"], "default");
+        let origen = pricing::source::current()
+            .catalog
+            .resolve("claude-sonnet-4-5")
+            .unwrap()
+            .origin
+            .as_str();
+        assert_eq!(sonnet["source"], origen);
         assert_eq!(sonnet["calls"], 1);
         assert_eq!(sonnet["prices"].as_array().unwrap().len(), 5);
         assert!(sonnet["costUsd"].as_f64().unwrap() > 0.0);
-        // Respeta el filtro común: sin proyecto, el modelo con precio queda sin uso.
+        // Respeta el filtro común: sin proyecto, el modelo con precio no se usó y no sale.
         let sin = llama(&conn, "get_prices", json!({ "no_project": true }));
-        let sonnet = sin
+        let modelos: Vec<&str> = sin["prices"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|r| r["model"] == "claude-sonnet-4-5")
-            .unwrap();
-        assert_eq!(sonnet["calls"], 0);
+            .map(|r| r["model"].as_str().unwrap())
+            .collect();
+        assert_eq!(modelos, vec!["modelo-fantasma"]);
+    }
+
+    #[test]
+    fn get_prices_indica_el_catalogo_y_su_fecha() {
+        let _ = PRICE_OVERRIDES.set(Vec::new());
+        let conn = base_sembrada();
+        let sin_cache = tempfile::tempdir().unwrap();
+        let snapshot = pricing::source::load_for_mcp(sin_cache.path());
+        let r = prices_response(&conn, &queries::Filter::default(), &snapshot).unwrap();
+        assert_eq!(r["catalog"], "snapshot");
+        assert_eq!(r["updatedAt"], pricing::catalog::embedded_generated_at());
+        assert!(r["prices"].is_array());
+
+        let con_cache = tempfile::tempdir().unwrap();
+        let fecha_de_la_cache = 1_800_000_000_000_i64;
+        std::fs::write(
+            con_cache.path().join(pricing::source::CACHE_FILE),
+            format!(r#"{{"schemaVersion": 1, "fetchedAt": {fecha_de_la_cache}, "data": {{}}}}"#),
+        )
+        .unwrap();
+        let cache = pricing::source::load_for_mcp(con_cache.path());
+        let r = prices_response(&conn, &queries::Filter::default(), &cache).unwrap();
+        assert_eq!(
+            (r["catalog"].as_str(), r["updatedAt"].as_i64()),
+            (Some("cache"), Some(fecha_de_la_cache))
+        );
     }
 
     #[test]

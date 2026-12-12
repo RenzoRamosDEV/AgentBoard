@@ -21,6 +21,17 @@ pub enum Origin {
     ModelsDev,
 }
 
+impl Origin {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Origin::Litellm => "litellm",
+            Origin::Snapshot => "snapshot",
+            Origin::Manual => "manual",
+            Origin::ModelsDev => "modelsdev",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub rates: Rates,

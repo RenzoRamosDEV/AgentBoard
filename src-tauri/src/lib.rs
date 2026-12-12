@@ -132,6 +132,9 @@ pub fn run() {
                 alerts,
             });
 
+            // Catálogo de precios: caché o descarga en segundo plano y comprobación cada 24 h.
+            pricing::source::spawn_refresh_loop(ingest.clone());
+
             // Vigilante en vivo: pide relecturas cuando los agentes escriben en sus logs.
             watcher::spawn(Arc::new(providers::all), ingest);
             Ok(())
@@ -180,6 +183,8 @@ pub fn run() {
             commands::list_project_summaries,
             commands::get_project_detail,
             commands::list_prices,
+            commands::pricing_status,
+            commands::refresh_prices,
             commands::get_settings,
             commands::set_settings,
             commands::rebuild_cache,

@@ -43,6 +43,7 @@ dependencies = [
  "chrono",
  "rusqlite",
  "serde_json",
+ "tempfile",
  "tracing",
 ]
 

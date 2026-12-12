@@ -96,7 +96,6 @@ function mockSettings() {
   return {
     language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false,
     budgets: [{ kind: "agent", key: "codex", label: "Codex CLI", monthly: 5 }, { kind: "project", key: "AgentBoard", label: "AgentBoard", monthly: 40 }],
-    priceOverrides: [{ model: "claude-haiku-4-5", input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1, cacheWrite1h: 1.6 }],
     ...JSON.parse(localStorage.getItem("mockSettings") ?? "{}"),
   };
 }
@@ -276,7 +275,6 @@ export function installMocks() {
           { id: 4, name: "scripts", cwd: "/home/u/scripts", costUsd: 6.3, calls: 890 },
         ];
       case "list_prices": {
-        const overrides = new Map((mockSettings().priceOverrides as { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number }[]).map((p) => [p.model, p]));
         const base: [string, number[] | null, number][] = [
           ["modelo-local", null, 12], ["kimi-k2", null, 148], ["claude-fable-5-1", [10, 50, 0.25, 12.5, 20], 742], ["claude-opus-5-5", [4, 20, 0.2, 5, 8], 1840],
           ["claude-sonnet-5", [2, 10, 0.2, 2.5, 4], 1210], ["claude-haiku-4-5", [1, 5, 0.1, 1.25, 2], 410], ["gpt-5-codex", [1.25, 10, 0.125, 0, 0], 320],
@@ -287,12 +285,10 @@ export function installMocks() {
         const fromOpencode = new Set(["big-pickle", "qwen3-coder", "claude-sonnet-5"]);
         // Origen en el catálogo de algunos modelos; el resto viene de LiteLLM.
         const origins: Record<string, string> = { "gpt-6.2-sol": "snapshot", "gemini-3.8-flash": "manual", "qwen3-coder": "modelsdev" };
-        // Solo los modelos usados y los editados, como el backend.
-        return base.filter(([model, , calls]) => calls > 0 || overrides.has(model)).map(([model, prices, calls]) => {
-          const o = overrides.get(model);
-          const p = o ? [o.input, o.output, o.cacheRead, o.cacheWrite, o.cacheWrite1h] : prices;
-          const source = o ? "edited" : prices ? (origins[model] ?? "litellm") : model === "big-pickle" ? "reported" : "missing";
-          return { model, prices: p, source, calls, costUsd: p || source === "reported" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
+        // Solo los modelos usados, como el backend.
+        return base.filter(([, , calls]) => calls > 0).map(([model, prices, calls]) => {
+          const source = prices ? (origins[model] ?? "litellm") : model === "big-pickle" ? "reported" : "missing";
+          return { model, prices, source, calls, costUsd: prices || source === "reported" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
         }).sort((a, b) => Number(b.source === "missing") - Number(a.source === "missing") || b.calls - a.calls);
       }
       case "pricing_status":

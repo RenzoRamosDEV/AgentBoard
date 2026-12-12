@@ -251,21 +251,11 @@ export interface ScopedBudget {
   monthly: number;
 }
 
-export interface PriceOverride {
-  model: string;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  cacheWrite1h: number;
-}
-
 export interface Settings {
   language: Language;
   monthlyBudget: number | null;
   dailyBudget: number | null;
   budgets: ScopedBudget[];
-  priceOverrides: PriceOverride[];
   alertAt80: boolean;
   alertAt100: boolean;
   trayShowsToday: boolean;
@@ -273,8 +263,8 @@ export interface Settings {
   memoryOnly: boolean;
 }
 
-/** Origen de un precio: su entrada en el catálogo, editado por el usuario, coste del agente o sin precio. */
-export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "edited" | "reported" | "missing";
+/** Origen de un precio: su entrada en el catálogo, coste del agente o sin precio. */
+export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "reported" | "missing";
 
 /** Catálogo de precios vigente: descargado en esta sesión, leído de la caché o el integrado. */
 export interface PricingStatus {

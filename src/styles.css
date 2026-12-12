@@ -360,14 +360,10 @@ svg .marker text { fill: var(--critical); font-family: var(--font-mono); font-si
 /* Precios y presupuestos */
 .grid-pricing { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 16px; align-items: start; }
 @media (max-width: 1250px) { .grid-pricing { grid-template-columns: 1fr; } }
-.price-input { width: 100%; height: var(--control-h-sm); text-align: right; padding: 0 8px; background: var(--bg); border: 1px solid var(--border); font-family: var(--font-mono); font-size: 12px; }
-.price-input:focus-visible { outline: none; border-color: var(--accent-soft); }
-.price-input.needs { border-color: color-mix(in srgb, var(--warn) 60%, var(--border)); }
-.price-input.invalid, .field input.invalid { border-color: var(--critical); }
+.field input.invalid { border-color: var(--critical); }
 .table-row.row-missing { background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .src-tag { font-size: 11px; padding: 2px 7px; white-space: nowrap; }
-.src-default { background: var(--surface-2); color: var(--text-secondary); }
-.src-edited { background: color-mix(in srgb, var(--link) 16%, transparent); color: var(--link); }
+.src-catalog { background: var(--surface-2); color: var(--text-secondary); }
 .src-reported { background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
 .src-missing { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .price-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -444,10 +440,6 @@ kbd { font-family: var(--font-mono); font-size: 10px; color: var(--text-secondar
 .kpis-compact .kpi-value { font-size: 18px; }
 .card-alert.static { cursor: default; line-height: 1.45; }
 .card-alert.static:hover { background: color-mix(in srgb, var(--warn) 10%, transparent); }
-.file-button { position: relative; overflow: hidden; }
-.file-button input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
-.pricing-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-top: 4px; font-size: 12px; }
-.confirm { display: inline-flex; align-items: center; gap: 10px; color: var(--text-secondary); }
 .link.danger { color: var(--critical); }
 .alert-prefs { margin: 0; padding: 14px 0 0; border: 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 9px; }
 .alert-prefs legend { padding: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
@@ -596,7 +588,6 @@ kbd,
 .menu-item,
 .select-option,
 .palette-item,
-.price-input,
 .range input,
 .checklist li,
 .today-session-row,

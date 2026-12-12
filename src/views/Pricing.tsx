@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, type AgentRow, type BreakdownRow, type Filter, type PriceOverride, type PriceRow, type PriceSource, type PricingStatus, type ScopedBudget, type Settings } from "../lib/api";
+import { api, type AgentRow, type BreakdownRow, type Filter, type PriceRow, type PriceSource, type PricingStatus, type ScopedBudget, type Settings } from "../lib/api";
 import { fmt } from "../lib/format";
 import { filterKey, useQuery } from "../lib/query";
 import { t } from "../lib/i18n";
@@ -9,18 +9,14 @@ import { DataTable, type Column } from "../components/DataTable";
 import { Select } from "../components/Select";
 
 /** Columnas de precio, en el orden de `PriceRow.prices`. */
-const FIELDS = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"] as const;
 const FIELD_LABELS = ["Entrada", "Salida", "Caché lect.", "Caché 5 min", "Caché 1 h"];
-
-type Draft = Record<string, string[]>;
 
 /** Etiqueta de cada origen; LiteLLM y models.dev son nombres propios y no se traducen. */
 export const SOURCES: Record<PriceSource, { label: string; className: string }> = {
-  litellm: { label: "LiteLLM", className: "src-default" },
-  snapshot: { label: "Snapshot", className: "src-default" },
-  manual: { label: "Manual", className: "src-default" },
-  modelsdev: { label: "models.dev", className: "src-default" },
-  edited: { label: "Editado", className: "src-edited" },
+  litellm: { label: "LiteLLM", className: "src-catalog" },
+  snapshot: { label: "Snapshot", className: "src-catalog" },
+  manual: { label: "Manual", className: "src-catalog" },
+  modelsdev: { label: "models.dev", className: "src-catalog" },
   reported: { label: "Coste del agente", className: "src-reported" },
   missing: { label: "Falta precio", className: "src-missing" },
 };
@@ -32,10 +28,19 @@ export function catalogStatusText(status: PricingStatus): string {
   return t("Catálogo: {origen} · actualizado {fecha}", { origen: t(CATALOG_KINDS[status.catalog]), fecha: fmt.date(status.updatedAt) });
 }
 
-/** Filas de la tabla: primero los modelos nuevos del borrador (aún sin precio) y después todas las del listado. */
-export function visibleRows(rows: PriceRow[], draft: Draft): PriceRow[] {
-  const fresh = Object.keys(draft).filter((m) => !rows.some((r) => r.model === m));
-  return [...fresh.map((model): PriceRow => ({ model, prices: null, source: "missing", calls: 0, costUsd: 0, opencode: false })), ...rows];
+/** Aviso de los modelos usados sin precio; `null` si no hay ninguno. */
+export function missingPricesText(missing: PriceRow[]): string | null {
+  if (!missing.length) return null;
+  return t(missing.length === 1 ? "1 modelo sin precio ({m}) · {c} llamadas se cuentan a $0." : "{n} modelos sin precio ({m}) · {c} llamadas se cuentan a $0.", {
+    n: missing.length,
+    m: missing.map((r) => r.model).join(", "),
+    c: fmt.int(missing.reduce((a, r) => a + r.calls, 0)),
+  });
+}
+
+/** Precio en USD por millón de tokens, sin el ruido de pasar de USD por token a por millón. */
+export function formatPrice(n: number): string {
+  return String(Number(n.toPrecision(6)));
 }
 
 /** Texto del campo → número válido (≥ 0); vacío cuenta como 0; `null` si no es válido. */
@@ -46,53 +51,19 @@ export function parsePrice(v: string): number | null {
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
-/** Aplica los borradores a los precios del usuario: los modelos editados se añaden o sustituyen. */
-export function mergeOverrides(current: PriceOverride[], draft: Draft): PriceOverride[] | null {
-  const out = new Map(current.map((p) => [p.model, p]));
-  for (const [model, values] of Object.entries(draft)) {
-    const nums = values.map(parsePrice);
-    if (nums.some((n) => n == null)) return null;
-    const [input, output, cacheRead, cacheWrite, cacheWrite1h] = nums as number[];
-    out.set(model, { model, input, output, cacheRead, cacheWrite, cacheWrite1h });
-  }
-  return [...out.values()];
-}
-
-/**
- * Lee un JSON de precios: una lista `[{ model, input, output, cacheRead?, cacheWrite?, cacheWrite1h? }]`
- * o un objeto `{ "modelo": { input, output, … } }`. Devuelve borradores (texto) por modelo.
- */
-export function parsePriceFile(text: string): Draft {
-  const data = JSON.parse(text);
-  const entries: [string, Record<string, unknown>][] = Array.isArray(data)
-    ? data.map((x) => [String(x?.model ?? ""), x ?? {}])
-    : Object.entries(data ?? {}).map(([m, x]) => [m, (x ?? {}) as Record<string, unknown>]);
-  const out: Draft = {};
-  for (const [model, x] of entries) {
-    const m = model.trim().toLowerCase();
-    if (!m) throw new Error("falta el nombre de un modelo");
-    out[m] = FIELDS.map((f) => (x[f] == null ? "" : String(x[f])));
-    if (out[m].some((v) => parsePrice(v) == null)) throw new Error(`precio inválido en ${m}`);
-  }
-  return out;
-}
-
 export interface PriceGroup {
   brand: Brand;
   rows: PriceRow[];
   calls: number;
   costUsd: number;
-  /** Tiene cambios sin guardar: se muestra abierto y no se puede plegar. */
-  dirty: boolean;
   open: boolean;
 }
 
 /**
- * Reparte las filas visibles: arriba las que no tienen precio (incluidas las nuevas sin guardar) y
- * el resto por marca. `toggled` es lo que el usuario ha abierto o plegado; sin pulsar, un grupo
- * está abierto si tiene llamadas.
+ * Reparte las filas: arriba las que no tienen precio y el resto por marca. `toggled` es lo que el
+ * usuario ha abierto o plegado; sin pulsar, un grupo está abierto si tiene llamadas.
  */
-export function groupPrices(rows: PriceRow[], drafts: string[], toggled: Partial<Record<Brand, boolean>>): { top: PriceRow[]; groups: PriceGroup[] } {
+export function groupPrices(rows: PriceRow[], toggled: Partial<Record<Brand, boolean>>): { top: PriceRow[]; groups: PriceGroup[] } {
   const top = rows.filter((r) => r.source === "missing");
   const priced = rows.filter((r) => r.source !== "missing");
   const groups = BRANDS.flatMap((brand): PriceGroup[] => {
@@ -101,16 +72,13 @@ export function groupPrices(rows: PriceRow[], drafts: string[], toggled: Partial
     if (!own.length) return [];
     const calls = own.reduce((a, r) => a + r.calls, 0);
     const costUsd = own.reduce((a, r) => a + r.costUsd, 0);
-    const dirty = own.some((r) => drafts.includes(r.model));
-    return [{ brand, rows: own, calls, costUsd, dirty, open: dirty || (toggled[brand] ?? calls > 0) }];
+    return [{ brand, rows: own, calls, costUsd, open: toggled[brand] ?? calls > 0 }];
   });
   return { top, groups };
 }
 
 /** Los nombres de marca no se traducen. */
 const BRAND_NAMES: Record<Exclude<Brand, "other">, string> = { claude: "Claude", gpt: "GPT", opencode: "OpenCode" };
-
-const show = (n: number | undefined) => (n == null ? "" : n === 0 ? "" : String(n));
 
 function Progress({ label, spent, limit, hint }: { label: string; spent: number; limit: number; hint: string }) {
   const ratio = limit > 0 ? spent / limit : 0;
@@ -129,7 +97,7 @@ function Progress({ label, spent, limit, hint }: { label: string; spent: number;
   );
 }
 
-/** Apartado Precios y presupuestos. */
+/** Apartado Precios y presupuestos: precios del catálogo (solo lectura) y presupuestos. */
 export function Pricing({
   filter,
   settings,
@@ -147,15 +115,11 @@ export function Pricing({
   // El estado que devolvió el último «Actualizar precios», más reciente que el de la consulta.
   const [refreshed, setRefreshed] = useState<PricingStatus | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [draft, setDraft] = useState<Draft>({});
   // Solo lo que el usuario ha pulsado; el resto lo decide `groupPrices`.
   const [toggled, setToggled] = useState<Partial<Record<Brand, boolean>>>({});
-  const [newModel, setNewModel] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  // Errores de guardar/importar: se muestran junto al formulario, sin sustituir el editor.
   const [opError, setOpError] = useState<string | null>(null);
-  const [confirmReset, setConfirmReset] = useState(false);
   // Gasto del mes (todos los agentes y proyectos) para las barras de presupuesto.
   const now = new Date();
   const m: Filter = { from: monthStart(now).getTime() };
@@ -170,28 +134,20 @@ export function Pricing({
   if (error) return <div className="main error">{t("No se pudieron cargar los datos: {e}", { e: error })}</div>;
   if (!rows) return <div className="main muted">{t("Cargando…")}</div>;
 
-  const missing = rows.filter((r) => r.source === "missing");
-  const missingCalls = missing.reduce((a, r) => a + r.calls, 0);
-  const { top, groups } = groupPrices(visibleRows(rows, draft), Object.keys(draft), toggled);
+  const missingNotice = missingPricesText(rows.filter((r) => r.source === "missing"));
+  const { top, groups } = groupPrices(rows, toggled);
   const status = refreshed ?? statusQ.data ?? null;
-  const dirty = Object.keys(draft).length > 0;
-  const invalid = Object.values(draft).some((v) => v.some((x) => parsePrice(x) == null));
 
-  const valueOf = (r: PriceRow, i: number) => draft[r.model]?.[i] ?? show(r.prices?.[i]);
-  const edit = (r: PriceRow, i: number, v: string) => {
-    const base = draft[r.model] ?? FIELDS.map((_, j) => show(r.prices?.[j]));
-    const next = [...base];
-    next[i] = v;
-    setDraft({ ...draft, [r.model]: next });
+  const flash = (message: string) => {
+    setNotice(message);
+    setTimeout(() => setNotice(null), 2500);
   };
-
   const save = async (next: Settings, message: string) => {
     setSaving(true);
     setOpError(null);
     try {
       await onSave(next);
-      setNotice(message);
-      setTimeout(() => setNotice(null), 2500);
+      flash(message);
       return true;
     } catch (e) {
       setOpError(t("No se pudo guardar: {e}", { e: String(e) }));
@@ -200,28 +156,13 @@ export function Pricing({
       setSaving(false);
     }
   };
-  const savePrices = async () => {
-    const priceOverrides = mergeOverrides(settings.priceOverrides, draft);
-    if (!priceOverrides) return;
-    // El borrador solo se descarta cuando el guardado se confirma; si falla, sigue ahí para reintentar.
-    if (await save({ ...settings, priceOverrides }, t("Precios guardados: los costes ya están recalculados."))) setDraft({});
-  };
-  const restore = (model: string) =>
-    save({ ...settings, priceOverrides: settings.priceOverrides.filter((p) => p.model !== model) }, t("Precio restablecido."));
-  const addModel = () => {
-    const m = newModel.trim().toLowerCase();
-    if (!m || draft[m] || rows.some((r) => r.model === m)) return;
-    setDraft({ ...draft, [m]: FIELDS.map(() => "") });
-    setNewModel("");
-  };
 
   const refreshPrices = async () => {
     setRefreshing(true);
     setOpError(null);
     try {
       setRefreshed(await api.refreshPrices());
-      setNotice(t("Precios actualizados."));
-      setTimeout(() => setNotice(null), 2500);
+      flash(t("Precios actualizados."));
     } catch (e) {
       setOpError(t("No se pudieron actualizar los precios: {e}", { e: String(e) }));
     } finally {
@@ -229,70 +170,24 @@ export function Pricing({
     }
   };
 
-  /** Lleva el foco al primer precio que falta. */
-  const completeMissing = () => {
-    const first = missing[0];
-    if (first) document.getElementById(`price-${first.model}-0`)?.focus();
-  };
-  const restoreAll = async () => {
-    if (await save({ ...settings, priceOverrides: [] }, t("Precios por defecto restaurados."))) setDraft({});
-    setConfirmReset(false);
-  };
-  const importJson = async (file: File | undefined) => {
-    if (!file) return;
-    try {
-      const parsed = parsePriceFile(await file.text());
-      setDraft({ ...draft, ...parsed });
-      setNotice(t("{n} precios importados: revísalos y guarda.", { n: Object.keys(parsed).length }));
-    } catch (e) {
-      setOpError(t("No se pudo importar el archivo: {e}", { e: String(e) }));
-    }
-  };
-
   const columns: Column<PriceRow>[] = [
     { header: t("Modelo"), cell: (r) => <span title={r.model}>{r.model}</span>, className: "mono", width: "minmax(150px, 1fr)" },
-    ...FIELDS.map(
-      (_, i): Column<PriceRow> => ({
-        header: t(FIELD_LABELS[i]),
-        cell: (r) => (
-          <input
-            id={`price-${r.model}-${i}`}
-            className={`price-input ${parsePrice(valueOf(r, i)) == null ? "invalid" : ""} ${r.source === "missing" && i < 2 && !draft[r.model] ? "needs" : ""}`}
-            inputMode="decimal"
-            placeholder="–"
-            aria-label={t("{campo} de {modelo}", { campo: t(FIELD_LABELS[i]), modelo: r.model })}
-            value={valueOf(r, i)}
-            onChange={(e) => edit(r, i, e.target.value)}
-          />
-        ),
+    ...FIELD_LABELS.map(
+      (label, i): Column<PriceRow> => ({
+        header: t(label),
+        cell: (r) => (r.prices ? formatPrice(r.prices[i]) : "–"),
         align: "right",
         width: "84px",
+        className: "num",
       }),
     ),
     {
       header: t("Origen"),
-      cell: (r) => {
-        const src = draft[r.model] ? { label: "Sin guardar", className: "src-edited" } : SOURCES[r.source];
-        return <span className={`src-tag ${src.className}`}>{t(src.label)}</span>;
-      },
+      cell: (r) => <span className={`src-tag ${SOURCES[r.source].className}`}>{t(SOURCES[r.source].label)}</span>,
       width: "118px",
     },
     { header: t("Llamadas"), cell: (r) => (r.calls ? fmt.int(r.calls) : "–"), align: "right", width: "72px", className: "secondary", sort: (r) => r.calls },
-    {
-      header: "",
-      cell: (r) =>
-        draft[r.model] ? (
-          <button className="link" onClick={() => setDraft(Object.fromEntries(Object.entries(draft).filter(([m]) => m !== r.model)))}>
-            {t("Descartar")}
-          </button>
-        ) : r.source === "edited" ? (
-          <button className="link" onClick={() => restore(r.model)} disabled={saving}>
-            {t("Restablecer")}
-          </button>
-        ) : null,
-      width: "84px",
-      align: "right",
-    },
+    { header: t("Coste"), cell: (r) => fmt.usd(r.costUsd), align: "right", width: "84px", className: "num", sort: (r) => r.costUsd },
   ];
 
   const table = (list: PriceRow[]) => <DataTable rows={list} rowKey={(r) => r.model} columns={columns} collapse={false} rowClassName={(r) => (r.source === "missing" ? "row-missing" : "")} />;
@@ -308,20 +203,7 @@ export function Pricing({
           {t("Precios y presupuestos")} <span className="muted">· {t("se guardan en settings.json")}</span>
         </h1>
       </header>
-      {missing.length > 0 && (
-        <div className="notice warn notice-row">
-          <span>
-          {t(missing.length === 1 ? "1 modelo sin precio ({m}) · {c} llamadas se cuentan a $0. Escribe su precio abajo y guarda." : "{n} modelos sin precio ({m}) · {c} llamadas se cuentan a $0. Escribe su precio abajo y guarda.", {
-            n: missing.length,
-            m: missing.map((r) => r.model).join(", "),
-            c: fmt.int(missingCalls),
-          })}
-          </span>
-          <button className="button primary" onClick={completeMissing}>
-            {t("Completar precios")}
-          </button>
-        </div>
-      )}
+      {missingNotice && <div className="notice warn">{missingNotice}</div>}
       {notice && <div className="notice good-notice">{notice}</div>}
       {opError && (
         <div className="notice warn notice-row">
@@ -336,7 +218,7 @@ export function Pricing({
           <header className="panel-head">
             <div className="panel-title">
               <h2>{t("Precios por modelo")}</h2>
-              <span className="muted">{t("USD por millón de tokens · un cambio recalcula todos los costes al momento")}</span>
+              <span className="muted">{t("USD por millón de tokens")}</span>
             </div>
             <div className="topbar-spacer" />
             {status && <span className="muted small">{catalogStatusText(status)}</span>}
@@ -344,27 +226,10 @@ export function Pricing({
               {t(refreshing ? "Actualizando…" : "Actualizar precios")}
             </button>
           </header>
-          <div className="toolbar">
-            <label className="search">
-              <input placeholder={t("Nombre del modelo, p. ej. kimi-k2")} value={newModel} onChange={(e) => setNewModel(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addModel()} aria-label={t("Modelo nuevo")} />
-            </label>
-            <button className="button" onClick={addModel} disabled={!newModel.trim()}>
-              {t("+ Añadir modelo")}
-            </button>
-            <label className="button file-button">
-              {t("Importar JSON")}
-              <input type="file" accept="application/json,.json" onChange={(e) => (importJson(e.target.files?.[0]), (e.target.value = ""))} />
-            </label>
-            <div className="topbar-spacer" />
-            <button className="button primary" onClick={savePrices} disabled={!dirty || invalid || saving}>
-              {t("Guardar precios")}
-            </button>
-          </div>
-          {invalid && <p className="error small">{t("Los precios deben ser números mayores o iguales que 0.")}</p>}
           {(top.length > 0 || !groups.length) && table(top)}
           {groups.map((g) => (
             <div key={g.brand} className="price-group">
-              <button type="button" className="price-group-head" aria-expanded={g.open} aria-disabled={g.dirty || undefined} onClick={() => !g.dirty && setToggled({ ...toggled, [g.brand]: !g.open })}>
+              <button type="button" className="price-group-head" aria-expanded={g.open} onClick={() => setToggled({ ...toggled, [g.brand]: !g.open })}>
                 <span aria-hidden="true">{g.open ? "▾" : "▸"}</span>
                 <strong>{g.brand === "other" ? t("Otros") : BRAND_NAMES[g.brand]}</strong>
                 <span className="muted small num">
@@ -374,25 +239,6 @@ export function Pricing({
               {g.open && table(g.rows)}
             </div>
           ))}
-          <footer className="pricing-foot">
-            <span />
-            {settings.priceOverrides.length > 0 &&
-              (confirmReset ? (
-                <span className="confirm">
-                  {t("¿Quitar tus {n} precios?", { n: settings.priceOverrides.length })}
-                  <button className="link danger" onClick={restoreAll} disabled={saving}>
-                    {t("Sí, restaurar")}
-                  </button>
-                  <button className="link" onClick={() => setConfirmReset(false)}>
-                    {t("Cancelar")}
-                  </button>
-                </span>
-              ) : (
-                <button className="link" onClick={() => setConfirmReset(true)}>
-                  {t("Restaurar valores por defecto")}
-                </button>
-              ))}
-          </footer>
         </section>
 
         <Budgets settings={settings} month={month} factor={factor} spentOf={spentOf} agents={agents} saving={saving} save={save} />

@@ -59,7 +59,6 @@ describe("borrador de ajustes", () => {
     monthlyBudget: null,
     dailyBudget: null,
     budgets: [],
-    priceOverrides: [],
     alertAt80: true,
     alertAt100: true,
     trayShowsToday: false,

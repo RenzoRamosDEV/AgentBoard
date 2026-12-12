@@ -1,17 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parsePriceFile } from "../Pricing";
 import { filterItems } from "../../components/CommandPalette";
-
-
-describe("parsePriceFile", () => {
-  it("acepta lista u objeto", () => {
-    expect(parsePriceFile('[{"model":"Kimi-K2","input":1,"output":4}]')).toEqual({ "kimi-k2": ["1", "4", "", "", ""] });
-    expect(parsePriceFile('{"x":{"input":0.5,"output":2,"cacheRead":0.05}}')).toEqual({ x: ["0.5", "2", "0.05", "", ""] });
-  });
-  it("rechaza precios inválidos", () => {
-    expect(() => parsePriceFile('[{"model":"x","input":-1}]')).toThrow();
-  });
-});
 
 describe("filterItems", () => {
   it("todas las palabras deben aparecer", () => {

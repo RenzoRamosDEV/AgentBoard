@@ -257,7 +257,6 @@ describe("elementos de interfaz rectos", () => {
     ".menu-item",
     ".select-option",
     ".palette-item",
-    ".price-input",
     ".price-group-head",
     ".range input",
     ".checklist li",

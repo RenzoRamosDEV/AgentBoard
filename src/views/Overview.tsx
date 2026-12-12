@@ -234,7 +234,7 @@ export function Overview({
                   n: data.summary.unpricedModels.length,
                 })}
               </span>
-              <span>{t("Añadir ›")}</span>
+              <span>{t("Ver más ›")}</span>
             </button>
           )}
         </Panel>

@@ -16,6 +16,8 @@
 
 pub mod aliases;
 pub mod catalog;
+pub mod http;
+pub mod source;
 
 use crate::providers::CallRec;
 use crate::queries::Filter;
@@ -508,6 +510,23 @@ pub(crate) mod tests {
             )
             .unwrap();
         assert!(n >= 10);
+    }
+
+    #[test]
+    fn las_entradas_manuales_y_el_catalogo_de_pruebas_conservan_la_tabla_anterior() {
+        for json in [
+            include_str!("../../../scripts/pricing-manual.json"),
+            include_str!("../../tests/data/catalogo-pruebas.json"),
+        ] {
+            let catalog = catalog::parse_litellm(json, catalog::Origin::Manual).unwrap();
+            assert_eq!(catalog.len(), DEFAULT_PRICES.len());
+            for (model, i, o, cr, cw, _) in DEFAULT_PRICES {
+                let rates = catalog.get(model).unwrap().rates;
+                for (got, want) in rates.iter().zip([i, o, cr, cw]) {
+                    assert!((got - want).abs() < 1e-9, "{model}: {rates:?}");
+                }
+            }
+        }
     }
 
     #[test]

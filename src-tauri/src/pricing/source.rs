@@ -1,0 +1,510 @@
+//! Origen del catálogo de precios: descarga, caché en disco y catálogo embebido.
+
+use super::catalog::{embedded_generated_at, from_litellm_map, parse_litellm, Catalog, Origin};
+use anyhow::{bail, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+pub const CACHE_FILE: &str = "pricing-cache.json";
+const CACHE_SCHEMA_VERSION: i64 = 1;
+const CACHE_TTL_MS: i64 = 86_400_000;
+/// Un catálogo descargado con menos modelos válidos se considera roto.
+const MIN_MODELS: usize = 100;
+
+/// Descarga el JSON de precios de LiteLLM.
+pub trait Fetcher {
+    fn fetch(&self) -> Result<String>;
+}
+
+pub trait Clock {
+    fn now_ms(&self) -> i64;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CatalogKind {
+    /// Descargado en esta sesión.
+    Live,
+    Cache,
+    Snapshot,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PricingStatus {
+    pub catalog: CatalogKind,
+    pub updated_at: i64,
+}
+
+/// Catálogo vigente, ya completado con el embebido.
+#[derive(Debug, Clone)]
+pub struct CatalogState {
+    pub catalog: Arc<Catalog>,
+    pub kind: CatalogKind,
+    pub updated_at: i64,
+}
+
+impl CatalogState {
+    fn completed(catalog: Catalog, kind: CatalogKind, updated_at: i64) -> Self {
+        Self {
+            catalog: Arc::new(catalog.merge_missing(Catalog::embedded())),
+            kind,
+            updated_at,
+        }
+    }
+
+    pub fn status(&self) -> PricingStatus {
+        PricingStatus {
+            catalog: self.kind,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// El catálogo embebido, sin red ni disco.
+pub fn load_startup() -> CatalogState {
+    CatalogState {
+        catalog: Arc::new(Catalog::embedded().clone()),
+        kind: CatalogKind::Snapshot,
+        updated_at: embedded_generated_at(),
+    }
+}
+
+/// El servidor MCP nunca descarga: la caché sea cual sea su edad o, sin ella, el embebido.
+pub fn load_for_mcp(dir: &Path) -> CatalogState {
+    match read_cache(dir) {
+        Some(cache) => CatalogState::completed(cache.catalog, CatalogKind::Cache, cache.fetched_at),
+        None => load_startup(),
+    }
+}
+
+/// Caché válida o, si no la hay o se fuerza, descarga. Un fallo no toca la caché y lo decide el
+/// que llama (conservar el catálogo anterior).
+pub fn refresh(
+    fetcher: &dyn Fetcher,
+    clock: &dyn Clock,
+    dir: &Path,
+    force: bool,
+) -> Result<CatalogState> {
+    static REFRESHING: Mutex<()> = Mutex::new(());
+    let _serialized = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = clock.now_ms();
+    if !force {
+        if let Some(cache) = read_cache(dir).filter(|c| c.is_fresh(now)) {
+            return Ok(CatalogState::completed(
+                cache.catalog,
+                CatalogKind::Cache,
+                cache.fetched_at,
+            ));
+        }
+    }
+    let body = fetcher.fetch()?;
+    let catalog = parse_litellm(&body, Origin::Litellm)?;
+    if catalog.len() < MIN_MODELS {
+        bail!(
+            "el catálogo descargado solo trae {} modelos válidos",
+            catalog.len()
+        );
+    }
+    write_cache(dir, now, &body)?;
+    Ok(CatalogState::completed(catalog, CatalogKind::Live, now))
+}
+
+static CURRENT: RwLock<Option<Arc<CatalogState>>> = RwLock::new(None);
+
+/// Catálogo vigente; hasta el primer `set_current`, el embebido.
+pub fn current() -> Arc<CatalogState> {
+    static STARTUP: OnceLock<Arc<CatalogState>> = OnceLock::new();
+    let set = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone();
+    set.unwrap_or_else(|| STARTUP.get_or_init(|| Arc::new(load_startup())).clone())
+}
+
+pub fn set_current(state: CatalogState) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(state));
+}
+
+/// Caché en disco del último catálogo descargado.
+pub(crate) struct CachedCatalog {
+    pub fetched_at: i64,
+    pub catalog: Catalog,
+}
+
+impl CachedCatalog {
+    pub fn is_fresh(&self, now_ms: i64) -> bool {
+        (0..CACHE_TTL_MS).contains(&now_ms.saturating_sub(self.fetched_at))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheFile {
+    schema_version: i64,
+    fetched_at: i64,
+    data: Map<String, Value>,
+}
+
+/// La caché si existe, se puede leer y tiene la versión de esquema actual, sea cual sea su edad.
+pub(crate) fn read_cache(dir: &Path) -> Option<CachedCatalog> {
+    let text = std::fs::read_to_string(dir.join(CACHE_FILE)).ok()?;
+    let file: CacheFile = serde_json::from_str(&text).ok()?;
+    (file.schema_version == CACHE_SCHEMA_VERSION).then(|| CachedCatalog {
+        fetched_at: file.fetched_at,
+        catalog: from_litellm_map(file.data, Origin::Litellm),
+    })
+}
+
+/// Escribe la caché en un temporal y lo renombra, para no dejarla nunca a medias.
+pub(crate) fn write_cache(dir: &Path, fetched_at: i64, litellm_json: &str) -> Result<()> {
+    let tmp = dir.join(format!("{CACHE_FILE}.tmp"));
+    std::fs::write(
+        &tmp,
+        format!(
+            r#"{{"schemaVersion":{CACHE_SCHEMA_VERSION},"fetchedAt":{fetched_at},"data":{litellm_json}}}"#
+        ),
+    )?;
+    std::fs::rename(&tmp, dir.join(CACHE_FILE))?;
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::pricing::catalog::{embedded_generated_at, FALLBACK_JSON, SNAPSHOT_JSON};
+    use std::collections::VecDeque;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    pub(crate) struct FakeClock(pub i64);
+
+    impl Clock for FakeClock {
+        fn now_ms(&self) -> i64 {
+            self.0
+        }
+    }
+
+    /// Respuestas programadas (cuerpo o motivo del fallo) y número de peticiones.
+    #[derive(Default)]
+    pub(crate) struct FakeFetcher {
+        responses: Mutex<VecDeque<std::result::Result<String, String>>>,
+        calls: AtomicUsize,
+    }
+
+    impl FakeFetcher {
+        pub(crate) fn answering(responses: Vec<std::result::Result<String, String>>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+                calls: AtomicUsize::new(0),
+            }
+        }
+
+        pub(crate) fn calls(&self) -> usize {
+            self.calls.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Fetcher for FakeFetcher {
+        fn fetch(&self) -> Result<String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let next = self.responses.lock().unwrap().pop_front();
+            next.unwrap_or_else(|| Err("sin respuesta programada".into()))
+                .map_err(anyhow::Error::msg)
+        }
+    }
+
+    /// JSON de LiteLLM con `n` modelos válidos (`modelo-0`…) y, opcionalmente, una fila más.
+    pub(crate) fn litellm_json(n: usize, extra: Option<(&str, f64)>) -> String {
+        let rows = (0..n)
+            .map(|i| format!(r#""modelo-{i}": {{"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}}"#))
+            .chain(extra.map(|(k, input)| {
+                format!(r#""{k}": {{"input_cost_per_token": {input}, "output_cost_per_token": 2e-6}}"#)
+            }))
+            .collect::<Vec<_>>();
+        format!("{{{}}}", rows.join(","))
+    }
+
+    fn first_key(json: &str) -> String {
+        let map: Map<String, Value> = serde_json::from_str(json).unwrap();
+        map.keys().next().unwrap().clone()
+    }
+
+    const NOW: i64 = 1_800_000_000_000;
+    const ONE_MODEL: &str =
+        r#"{"m": {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}}"#;
+
+    fn cache_file(dir: &Path, schema: i64, fetched_at: i64) {
+        std::fs::write(
+            dir.join(CACHE_FILE),
+            format!(
+                r#"{{"schemaVersion": {schema}, "fetchedAt": {fetched_at}, "data": {ONE_MODEL}}}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    fn fresh_at(dir: &Path, fetched_at: i64) -> Option<i64> {
+        cache_file(dir, 1, fetched_at);
+        read_cache(dir)
+            .filter(|c| c.is_fresh(FakeClock(NOW).now_ms()))
+            .map(|c| c.fetched_at)
+    }
+
+    #[test]
+    fn cache_justo_en_el_limite_es_invalida() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fresh_at(dir.path(), NOW - 86_400_000), None);
+    }
+
+    #[test]
+    fn cache_un_milisegundo_antes_del_limite_es_valida() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            fresh_at(dir.path(), NOW - 86_399_999),
+            Some(NOW - 86_399_999)
+        );
+    }
+
+    #[test]
+    fn cache_recien_escrita_es_valida() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fresh_at(dir.path(), NOW), Some(NOW));
+    }
+
+    #[test]
+    fn cache_del_futuro_es_invalida_y_no_se_borra() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fresh_at(dir.path(), NOW + 1), None);
+        assert!(dir.path().join(CACHE_FILE).exists());
+    }
+
+    #[test]
+    fn cache_de_otra_version_de_esquema_se_ignora() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 2, NOW);
+        assert!(read_cache(dir.path()).is_none());
+    }
+
+    #[test]
+    fn cache_ilegible_se_ignora_sin_borrarla() {
+        let dir = tempfile::tempdir().unwrap();
+        for content in [
+            "no es json",
+            r#"{"schemaVersion": 1, "fetchedAt": 5}"#,
+            r#"{"schemaVersion": 1, "data": {}}"#,
+            r#"{"schemaVersion": 1, "fetchedAt": 5, "data": []}"#,
+        ] {
+            std::fs::write(dir.path().join(CACHE_FILE), content).unwrap();
+            assert!(read_cache(dir.path()).is_none(), "{content}");
+            assert_eq!(
+                std::fs::read_to_string(dir.path().join(CACHE_FILE)).unwrap(),
+                content
+            );
+        }
+    }
+
+    #[test]
+    fn sin_cache_no_hay_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(read_cache(dir.path()).is_none());
+    }
+
+    #[test]
+    fn escritura_atomica_con_el_formato_de_la_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 2, 0);
+        write_cache(dir.path(), NOW, ONE_MODEL).unwrap();
+        let written: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join(CACHE_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(
+            written,
+            serde_json::json!({
+                "schemaVersion": 1,
+                "fetchedAt": NOW,
+                "data": serde_json::from_str::<serde_json::Value>(ONE_MODEL).unwrap(),
+            })
+        );
+        let files: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(files.len(), 1, "sin temporal residual");
+        let cache = read_cache(dir.path()).unwrap();
+        assert_eq!(cache.fetched_at, NOW);
+        assert_eq!(cache.catalog.len(), 1);
+    }
+
+    fn ok(n: usize) -> std::result::Result<String, String> {
+        Ok(litellm_json(n, None))
+    }
+
+    fn refreshed(dir: &Path, fetcher: &FakeFetcher, force: bool) -> Result<CatalogState> {
+        refresh(fetcher, &FakeClock(NOW), dir, force)
+    }
+
+    #[test]
+    fn arranque_sin_red_se_queda_con_el_embebido() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetcher = FakeFetcher::answering(vec![Err("timeout".into())]);
+        assert!(refreshed(dir.path(), &fetcher, false).is_err());
+        let startup = load_startup();
+        assert_eq!(
+            (startup.kind, startup.updated_at),
+            (CatalogKind::Snapshot, embedded_generated_at())
+        );
+        assert!(!dir.path().join(CACHE_FILE).exists());
+    }
+
+    #[test]
+    fn catalogo_desde_cache_valida_sin_red() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 3_600_000);
+        let fetcher = FakeFetcher::default();
+        let state = refreshed(dir.path(), &fetcher, false).unwrap();
+        assert_eq!(fetcher.calls(), 0);
+        assert_eq!(
+            serde_json::to_value(state.status()).unwrap(),
+            serde_json::json!({"catalog": "cache", "updatedAt": NOW - 3_600_000})
+        );
+        assert!(state.catalog.get("m").is_some());
+    }
+
+    #[test]
+    fn cache_un_milisegundo_antes_del_limite_no_pide_red() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 86_399_999);
+        let fetcher = FakeFetcher::default();
+        assert_eq!(
+            refreshed(dir.path(), &fetcher, false).unwrap().kind,
+            CatalogKind::Cache
+        );
+        assert_eq!(fetcher.calls(), 0);
+    }
+
+    #[test]
+    fn cache_caducada_y_descarga_valida_pasa_a_live_y_guarda_la_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 86_400_000);
+        let fetcher = FakeFetcher::answering(vec![ok(100)]);
+        let state = refreshed(dir.path(), &fetcher, false).unwrap();
+        assert_eq!(fetcher.calls(), 1);
+        assert_eq!((state.kind, state.updated_at), (CatalogKind::Live, NOW));
+        let cache = read_cache(dir.path()).unwrap();
+        assert_eq!((cache.fetched_at, cache.catalog.len()), (NOW, 100));
+    }
+
+    #[test]
+    fn descarga_fallida_no_toca_la_cache() {
+        for failure in [
+            Err("HTTP 503".to_string()),
+            Ok("<html>error</html>".to_string()),
+            ok(99),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            cache_file(dir.path(), 1, NOW - 86_400_000);
+            let before = std::fs::read(dir.path().join(CACHE_FILE)).unwrap();
+            let fetcher = FakeFetcher::answering(vec![failure.clone()]);
+            let err = refreshed(dir.path(), &fetcher, false).unwrap_err();
+            assert_eq!(
+                std::fs::read(dir.path().join(CACHE_FILE)).unwrap(),
+                before,
+                "{failure:?}"
+            );
+            assert!(!err.to_string().is_empty());
+        }
+    }
+
+    #[test]
+    fn respuesta_de_error_conserva_el_motivo() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetcher = FakeFetcher::answering(vec![Err("HTTP 503".into())]);
+        let err = refreshed(dir.path(), &fetcher, true).unwrap_err();
+        assert!(err.to_string().contains("503"), "{err}");
+        assert!(!dir.path().join(CACHE_FILE).exists());
+    }
+
+    #[test]
+    fn catalogo_demasiado_pequeno() {
+        let dir = tempfile::tempdir().unwrap();
+        let fetcher = FakeFetcher::answering(vec![ok(99), ok(100)]);
+        assert!(refreshed(dir.path(), &fetcher, true).is_err());
+        assert_eq!(
+            refreshed(dir.path(), &fetcher, true).unwrap().kind,
+            CatalogKind::Live
+        );
+    }
+
+    #[test]
+    fn refresco_forzado_con_cache_valida_descarga_igualmente() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 3_600_000);
+        let fetcher = FakeFetcher::answering(vec![ok(100)]);
+        let state = refreshed(dir.path(), &fetcher, true).unwrap();
+        assert_eq!(fetcher.calls(), 1);
+        assert_eq!((state.kind, state.updated_at), (CatalogKind::Live, NOW));
+    }
+
+    #[test]
+    fn el_catalogo_descargado_gana_y_el_embebido_rellena_huecos() {
+        let snapshot_key = first_key(SNAPSHOT_JSON);
+        let fallback_key = first_key(FALLBACK_JSON);
+        let dir = tempfile::tempdir().unwrap();
+        let fetcher =
+            FakeFetcher::answering(vec![Ok(litellm_json(100, Some((&snapshot_key, 1.23e-4))))]);
+        let live = refreshed(dir.path(), &fetcher, false).unwrap();
+        let cached = refreshed(dir.path(), &FakeFetcher::default(), false).unwrap();
+        let mcp = load_for_mcp(dir.path());
+        for state in [&live, &cached, &mcp] {
+            let won = state.catalog.get(&snapshot_key).unwrap();
+            assert_eq!(won.origin, Origin::Litellm, "{:?}", state.kind);
+            assert!((won.rates[0] - 123.0).abs() < 1e-9);
+            assert!(
+                state.catalog.get(&fallback_key).is_some(),
+                "{:?}",
+                state.kind
+            );
+        }
+    }
+
+    #[test]
+    fn el_mcp_usa_la_cache_antigua_sin_red() {
+        let dir = tempfile::tempdir().unwrap();
+        let ten_days_ago = NOW - 10 * 86_400_000;
+        cache_file(dir.path(), 1, ten_days_ago);
+        let state = load_for_mcp(dir.path());
+        assert_eq!(
+            (state.kind, state.updated_at),
+            (CatalogKind::Cache, ten_days_ago)
+        );
+        assert!(state.catalog.get("m").is_some());
+        assert!(state.catalog.get(&first_key(FALLBACK_JSON)).is_some());
+    }
+
+    #[test]
+    fn el_mcp_sin_cache_usa_el_embebido() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = load_for_mcp(dir.path());
+        assert_eq!(
+            serde_json::to_value(state.status()).unwrap(),
+            serde_json::json!({"catalog": "snapshot", "updatedAt": embedded_generated_at()})
+        );
+    }
+
+    #[test]
+    fn fecha_de_cache_extrema_no_desborda() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, i64::MIN);
+        let fetcher = FakeFetcher::answering(vec![ok(100)]);
+        assert_eq!(
+            refreshed(dir.path(), &fetcher, false).unwrap().kind,
+            CatalogKind::Live
+        );
+    }
+
+    #[test]
+    fn el_catalogo_vigente_es_el_embebido_hasta_fijar_otro() {
+        assert_eq!(current().status(), load_startup().status());
+        let state = load_startup();
+        set_current(state.clone());
+        assert!(Arc::ptr_eq(&current().catalog, &state.catalog));
+    }
+}

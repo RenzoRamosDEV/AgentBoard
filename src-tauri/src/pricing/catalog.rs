@@ -4,6 +4,11 @@ use super::aliases::{BUILTIN_ALIASES, ROUTER_PREFIXES};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
+use std::sync::OnceLock;
+
+pub(crate) const SNAPSHOT_JSON: &str = include_str!("../../data/litellm-snapshot.json");
+pub(crate) const FALLBACK_JSON: &str = include_str!("../../data/pricing-fallback.json");
+const META_JSON: &str = include_str!("../../data/pricing-snapshot.meta.json");
 
 /// `[entrada, salida, lectura caché, escritura 5 min, escritura 1 h]` en USD por millón.
 pub type Rates = [f64; 5];
@@ -44,7 +49,7 @@ const MAKERS: [&str; 10] = [
     "qwen",
 ];
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Catalog {
     entries: HashMap<String, Entry>,
     /// Nombre tras la última `/`, en minúsculas → clave elegida.
@@ -132,6 +137,18 @@ impl Catalog {
             by_lowercase,
             prefix_names,
         }
+    }
+
+    /// Snapshot de LiteLLM ∪ relleno embebidos en el binario.
+    pub fn embedded() -> &'static Catalog {
+        static EMBEDDED: OnceLock<Catalog> = OnceLock::new();
+        EMBEDDED.get_or_init(|| {
+            let snapshot = parse_litellm(SNAPSHOT_JSON, Origin::Snapshot)
+                .expect("el snapshot embebido es un objeto JSON");
+            let fallback = parse_litellm(FALLBACK_JSON, Origin::Manual)
+                .expect("el relleno embebido es un objeto JSON");
+            snapshot.merge_missing(&fallback)
+        })
     }
 
     /// Este catálogo completado con las entradas de `other` que le faltan.
@@ -305,7 +322,19 @@ fn published_tier(fields: &Map<String, Value>, base: Published) -> Option<(u64, 
     Some((threshold.saturating_mul(1000), published))
 }
 
+/// Origen de una entrada del relleno según su campo `agentboard_source`.
+fn fallback_origin(fields: &Value) -> Origin {
+    match fields.get("agentboard_source").and_then(Value::as_str) {
+        Some("modelsdev") => Origin::ModelsDev,
+        _ => Origin::Manual,
+    }
+}
+
 fn parse_entry(key: &str, fields: &Value, origin: Origin) -> Option<Entry> {
+    let origin = match origin {
+        Origin::Manual => fallback_origin(fields),
+        other => other,
+    };
     let base: Published = PRICE_FIELDS.map(|name| price_field(fields, name));
     if base[0].is_none() && base[1].is_none() {
         return None;
@@ -328,6 +357,11 @@ fn parse_entry(key: &str, fields: &Value, origin: Origin) -> Option<Entry> {
 pub fn parse_litellm(json: &str, origin: Origin) -> Result<Catalog> {
     let root: Map<String, Value> =
         serde_json::from_str(json).context("el catálogo no es un objeto JSON")?;
+    Ok(from_litellm_map(root, origin))
+}
+
+/// Como `parse_litellm`, sobre el objeto JSON ya leído.
+pub(crate) fn from_litellm_map(root: Map<String, Value>, origin: Origin) -> Catalog {
     let entries = root
         .into_iter()
         .filter(|(key, _)| key != "sample_spec")
@@ -336,7 +370,23 @@ pub fn parse_litellm(json: &str, origin: Origin) -> Result<Catalog> {
             Some((key, entry))
         })
         .collect();
-    Ok(Catalog::new(entries))
+    Catalog::new(entries)
+}
+
+/// `generatedAt` (ISO 8601) de los metadatos en epoch ms.
+fn parse_generated_at(meta: &str) -> Option<i64> {
+    let meta: Value = serde_json::from_str(meta).ok()?;
+    let iso = meta.get("generatedAt")?.as_str()?;
+    Some(
+        chrono::DateTime::parse_from_rfc3339(iso)
+            .ok()?
+            .timestamp_millis(),
+    )
+}
+
+/// Fecha de generación del catálogo embebido (epoch ms).
+pub fn embedded_generated_at() -> i64 {
+    parse_generated_at(META_JSON).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -782,6 +832,68 @@ mod tests {
                "input_cost_per_token_above_18446744073709552k_tokens": 2e-6"#,
         );
         assert_eq!(e.tier.map(|(n, _)| n), Some(u64::MAX));
+    }
+
+    #[test]
+    fn el_relleno_lee_el_origen_de_cada_entrada() {
+        let json = r#"{"a": {"input_cost_per_token": 1e-6, "agentboard_source": "modelsdev"},
+                       "b": {"input_cost_per_token": 1e-6, "agentboard_source": "manual"},
+                       "c": {"input_cost_per_token": 1e-6}}"#;
+        let fallback = parse_litellm(json, Origin::Manual).unwrap();
+        let origin = |k: &str| fallback.get(k).unwrap().origin;
+        assert_eq!(
+            [origin("a"), origin("b"), origin("c")],
+            [Origin::ModelsDev, Origin::Manual, Origin::Manual]
+        );
+        let live = parse_litellm(json, Origin::Litellm).unwrap();
+        assert_eq!(
+            live.get("a").unwrap().origin,
+            Origin::Litellm,
+            "solo en el relleno"
+        );
+    }
+
+    #[test]
+    fn el_catalogo_embebido_une_snapshot_y_relleno() {
+        let embedded = Catalog::embedded();
+        assert!(embedded.len() >= 100);
+        let fallback: Map<String, Value> = serde_json::from_str(FALLBACK_JSON).unwrap();
+        let count = |o: Origin| embedded.entries.values().filter(|e| e.origin == o).count();
+        let count_source = |s: &str| {
+            fallback
+                .values()
+                .filter(|e| e["agentboard_source"] == s)
+                .count()
+        };
+        assert_eq!(count(Origin::Manual), count_source("manual"));
+        assert_eq!(count(Origin::ModelsDev), count_source("modelsdev"));
+        assert_eq!(count(Origin::Snapshot) + fallback.len(), embedded.len());
+        assert_eq!(count(Origin::Litellm), 0);
+    }
+
+    #[test]
+    fn los_modelos_de_la_tabla_anterior_resuelven_en_el_embebido() {
+        let manual: Map<String, Value> =
+            serde_json::from_str(include_str!("../../../scripts/pricing-manual.json")).unwrap();
+        for model in manual.keys() {
+            assert!(Catalog::embedded().resolve(model).is_some(), "{model}");
+        }
+    }
+
+    #[test]
+    fn el_embebido_ocupa_2_mib_o_menos() {
+        assert!(SNAPSHOT_JSON.len() + FALLBACK_JSON.len() <= 2 * 1024 * 1024);
+    }
+
+    #[test]
+    fn la_fecha_de_generacion_pasa_a_epoch_ms() {
+        assert_eq!(
+            parse_generated_at(r#"{"generatedAt": "2026-12-12T10:00:00.000Z", "models": 1}"#),
+            Some(1_797_069_600_000)
+        );
+        assert_eq!(parse_generated_at(r#"{"generatedAt": "ayer"}"#), None);
+        assert_eq!(parse_generated_at("{}"), None);
+        assert!(embedded_generated_at() > 1_700_000_000_000);
     }
 
     #[test]

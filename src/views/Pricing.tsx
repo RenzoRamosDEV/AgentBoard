@@ -17,6 +17,7 @@ export const SOURCES: Record<PriceSource, { label: string; className: string }> 
   snapshot: { label: "Snapshot", className: "src-catalog" },
   manual: { label: "Manual", className: "src-catalog" },
   modelsdev: { label: "models.dev", className: "src-catalog" },
+  local: { label: "Local (gratis)", className: "src-local" },
   reported: { label: "Coste del agente", className: "src-reported" },
   missing: { label: "Falta precio", className: "src-missing" },
 };

@@ -85,9 +85,17 @@ describe("orígenes y catálogo", () => {
   const row = (model: string, source: PriceSource, calls = 0): PriceRow => ({ model, prices: [1, 2, 0, 0, 0], source, calls, costUsd: calls / 100, opencode: false });
 
   it("cada origen tiene etiqueta y ya no existen «Por defecto» ni «Editado»", () => {
-    const sources: PriceSource[] = ["litellm", "snapshot", "manual", "modelsdev", "reported", "missing"];
+    const sources: PriceSource[] = ["litellm", "snapshot", "manual", "modelsdev", "local", "reported", "missing"];
     expect(Object.keys(SOURCES).sort()).toEqual([...sources].sort());
     expect([SOURCES.litellm.label, SOURCES.modelsdev.label, SOURCES.snapshot.label, SOURCES.manual.label]).toEqual(["LiteLLM", "models.dev", "Snapshot", "Manual"]);
+  });
+
+  it("un modelo local se etiqueta como gratis y no cuenta como sin precio", () => {
+    setLang("es");
+    expect(SOURCES.local).toEqual({ label: "Local (gratis)", className: "src-local" });
+    const out = groupPrices([row("llama3.1:8b", "local", 4), row("kimi-k2", "missing", 1)], {});
+    expect(out.top.map((r) => r.model)).toEqual(["kimi-k2"]);
+    expect(out.groups.flatMap((g) => g.rows.map((r) => r.model))).toEqual(["llama3.1:8b"]);
   });
 
   it("reparte por marca los precios de cualquier origen del catálogo", () => {

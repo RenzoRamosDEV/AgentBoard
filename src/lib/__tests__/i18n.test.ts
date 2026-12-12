@@ -53,6 +53,7 @@ describe("textos del catálogo de precios", () => {
   const texts = [
     "Snapshot",
     "Manual",
+    "Local (gratis)",
     "Catálogo: {origen} · actualizado {fecha}",
     "en vivo",
     "en caché",

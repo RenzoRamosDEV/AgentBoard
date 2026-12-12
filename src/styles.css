@@ -364,6 +364,7 @@ svg .marker text { fill: var(--critical); font-family: var(--font-mono); font-si
 .table-row.row-missing { background: color-mix(in srgb, var(--warn) 6%, transparent); }
 .src-tag { font-size: 11px; padding: 2px 7px; white-space: nowrap; }
 .src-catalog { background: var(--surface-2); color: var(--text-secondary); }
+.src-local { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .src-reported { background: color-mix(in srgb, var(--good) 14%, transparent); color: var(--good); }
 .src-missing { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .price-group { display: flex; flex-direction: column; gap: 8px; min-width: 0; }

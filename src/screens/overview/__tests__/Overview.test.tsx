@@ -1,0 +1,155 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Overview } from "../Overview";
+import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
+import { createMockHandler } from "../../../dev/mock";
+import { filterStore } from "../../../lib/filterStore";
+
+beforeEach(() => resetAll());
+afterEach(() => {
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+});
+
+const base = createMockHandler();
+/** Snapshot de ejemplo con cambios. */
+const snapshotWith = (patch: (s: Record<string, unknown>) => void) => (a: Record<string, unknown>) => {
+  const s = base("get_dashboard_snapshot", a) as Record<string, unknown>;
+  patch(s);
+  return s;
+};
+
+describe("Resumen", () => {
+  it("seis KPIs en orden con el gasto en acento y asterisco por modelos sin precio", async () => {
+    backend();
+    renderScreen(Overview);
+    const kpis = await screen.findAllByText(/^(Gasto total|Ritmo de gasto|Sesiones|Llamadas al modelo|Tokens|Acierto de caché)$/, { selector: ".kpi-label" });
+    expect(kpis.map((k) => k.textContent)).toEqual(["Gasto total", "Ritmo de gasto", "Sesiones", "Llamadas al modelo", "Tokens", "Acierto de caché"]);
+    const total = kpis[0].closest(".kpi")!;
+    expect(total.querySelector(".kpi-value-accent")!.textContent).toBe("$56.00");
+    expect(total.querySelector(".kpi-asterisk")).toBeTruthy();
+    expect(screen.getByText(/Ahorro gracias a la caché/)).toBeTruthy();
+  });
+
+  it("aviso de cifras parciales con enlace a Precios", async () => {
+    backend();
+    const { nav } = renderScreen(Overview);
+    const notice = await screen.findByText(/Cifras parciales/);
+    expect(notice.textContent).toContain("modelo-local");
+    fireEvent.click(screen.getByRole("button", { name: "Revisar precios" }));
+    expect(nav.go).toHaveBeenCalledWith("pricing");
+  });
+
+  it("top proyectos: 5 como mucho y clic abre el detalle", async () => {
+    backend();
+    const { nav } = renderScreen(Overview);
+    const card = (await screen.findByRole("heading", { name: "Top proyectos" })).closest("section")!;
+    const rows = await within(card).findAllByRole("row");
+    expect(rows.length - 1).toBeLessThanOrEqual(5);
+    fireEvent.click(rows[1]);
+    expect(nav.openProject).toHaveBeenCalledWith(expect.any(String), expect.any(String));
+    fireEvent.click(within(card).getByRole("button", { name: "Ver todos los proyectos" }));
+    expect(nav.go).toHaveBeenCalledWith("projects");
+  });
+
+  it("insights del más grave al menos y la acción abre su pantalla", async () => {
+    backend();
+    const { nav } = renderScreen(Overview);
+    const card = (await screen.findByRole("heading", { name: "Insights" })).closest("section")!;
+    await within(card).findByText("Alerta");
+    expect([...card.querySelectorAll(".insight-severity")].map((s) => s.textContent)).toEqual(["Alerta", "Aviso", "Info", "Bien"]);
+    fireEvent.click(within(card).getAllByRole("button")[0]);
+    expect(nav.go).toHaveBeenCalledWith("tools");
+  });
+
+  it("sin insights", async () => {
+    backend({ get_insights: () => [] });
+    renderScreen(Overview);
+    expect(await screen.findByText("Sin recomendaciones en este periodo")).toBeTruthy();
+  });
+
+  it("error aislado en una tarjeta con «Reintentar»", async () => {
+    let fail = true;
+    backend({
+      get_insights: () => {
+        if (fail) throw new Error("boom");
+        return [];
+      },
+    });
+    renderScreen(Overview);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("No se pudieron cargar estos datos");
+    expect(await screen.findByText("$56.00", { selector: ".kpi-value" })).toBeTruthy();
+    fail = false;
+    fireEvent.click(within(alert).getByRole("button", { name: "Reintentar" }));
+    expect(await screen.findByText("Sin recomendaciones en este periodo")).toBeTruthy();
+  });
+
+  it("sin presupuesto: «Definir presupuesto» abre Ajustes", async () => {
+    backend();
+    const { nav } = renderScreen(Overview);
+    fireEvent.click(await screen.findByRole("button", { name: "Definir presupuesto" }));
+    expect(nav.openSettings).toHaveBeenCalledWith("presupuesto");
+  });
+
+  it("presupuesto superado en color de error", async () => {
+    backend({
+      get_dashboard_snapshot: snapshotWith((s) => {
+        s.month = [{ ts: new Date().setHours(0, 0, 0, 0), costUsd: 262.4, calls: 1, sessions: 1, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }];
+      }),
+    });
+    renderScreen(Overview, { settings: { ...SETTINGS, monthlyBudget: 250 } });
+    const text = await screen.findByText(/Has superado el presupuesto en \$12\.40/);
+    expect(text.closest("section")!.className).toContain("card-danger");
+  });
+
+  it("Hoy sin actividad: «Ver los últimos 7 días» cambia el periodo", async () => {
+    filterStore.setPeriod({ kind: "today" });
+    backend({
+      get_dashboard_snapshot: snapshotWith((s) => {
+        s.summary = { ...(s.summary as object), calls: 0, costUsd: 0 };
+      }),
+    });
+    renderScreen(Overview);
+    expect(await screen.findByText("Todavía no hay actividad hoy")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ver los últimos 7 días" }));
+    expect(filterStore.get().period).toEqual({ kind: "7d" });
+  });
+
+  it("Hoy en vivo: sesión activa con «Ver sesión»", async () => {
+    const now = Date.now();
+    const session = { id: "live-1", agentId: "claude-code", agentName: "Claude Code", projectId: 1, project: "agentboard", branch: "main", startedAt: now - 3_600_000, endedAt: now - 5 * 60_000, model: "claude-opus-5-5", costUsd: 3.2, calls: 40, cacheHit: 0.9, inputTokens: 0, outputTokens: 0, hasPrice: true, turns: 4 };
+    backend({ list_sessions: () => ({ rows: [session], total: 1, offset: 0 }) });
+    const { nav } = renderScreen(Overview);
+    fireEvent.click(await screen.findByRole("button", { name: "Ver sesión" }));
+    expect(nav.openSession).toHaveBeenCalledWith("live-1");
+  });
+
+  it("con la ventana oculta, «Hoy en vivo» no pide datos", async () => {
+    Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+    const calls = backend();
+    renderScreen(Overview);
+    await screen.findByText("$56.00", { selector: ".kpi-value" });
+    expect(calls.some((c) => c.cmd === "list_sessions")).toBe(false);
+  });
+
+  it("gasto en el tiempo: por horas con Hoy y por días en otro caso", async () => {
+    backend();
+    const { unmount } = renderScreen(Overview);
+    const chart = await screen.findByRole("img", { name: /Gasto en el tiempo/ });
+    expect(chart.getAttribute("aria-label")).toContain("por día");
+    unmount();
+    filterStore.setPeriod({ kind: "today" });
+    renderScreen(Overview);
+    await waitFor(() => expect(screen.getByRole("img", { name: /Gasto en el tiempo/ }).getAttribute("aria-label")).toContain("por hora"));
+  });
+
+  it("repartos por agente y por modelo (4 y resto)", async () => {
+    backend();
+    renderScreen(Overview);
+    expect(await screen.findByRole("img", { name: "Reparto por agente" })).toBeTruthy();
+    const donut = await screen.findByRole("img", { name: "Reparto por modelo" });
+    expect(donut.querySelectorAll("path.arc")).toHaveLength(5);
+    expect(screen.getByText("6 modelos")).toBeTruthy();
+  });
+});

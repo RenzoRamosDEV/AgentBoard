@@ -52,9 +52,7 @@ fn main() {
 /// Lee el historial del disco a una base en memoria (una sola vez, al arrancar).
 fn scan() -> Result<Connection> {
     // Nunca descarga: la caché de la app, sea cual sea su edad, o el catálogo embebido.
-    if let Some(dir) = db::data_dir() {
-        pricing::source::set_current(pricing::source::load_for_mcp(&dir));
-    }
+    pricing::source::set_current(pricing::source::startup_catalog(db::data_dir().as_deref()));
     let mut conn = db::open_in_memory()?;
     // Mismos precios que la app: los del catálogo vigente.
     pricing::sync_prices(&conn, &pricing::source::current().catalog)?;
@@ -507,7 +505,7 @@ mod tests {
     fn get_prices_indica_el_catalogo_y_su_fecha() {
         let conn = base_sembrada();
         let sin_cache = tempfile::tempdir().unwrap();
-        let snapshot = pricing::source::load_for_mcp(sin_cache.path());
+        let snapshot = pricing::source::startup_catalog(Some(sin_cache.path()));
         let r = prices_response(&conn, &queries::Filter::default(), &snapshot).unwrap();
         assert_eq!(r["catalog"], "snapshot");
         assert_eq!(r["updatedAt"], pricing::catalog::embedded_generated_at());
@@ -520,7 +518,7 @@ mod tests {
             format!(r#"{{"schemaVersion": 1, "fetchedAt": {fecha_de_la_cache}, "data": {{}}}}"#),
         )
         .unwrap();
-        let cache = pricing::source::load_for_mcp(con_cache.path());
+        let cache = pricing::source::startup_catalog(Some(con_cache.path()));
         let r = prices_response(&conn, &queries::Filter::default(), &cache).unwrap();
         assert_eq!(
             (r["catalog"].as_str(), r["updatedAt"].as_i64()),

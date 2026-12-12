@@ -129,12 +129,22 @@ Un script versionado (`npm run bundle-pricing`) SHALL generar snapshot, relleno 
 - **THEN** el relleno no contiene entradas de models.dev y el script lo indica por consola
 
 ### Requirement: Orden de carga del catálogo en la app
-Al arrancar, la app SHALL usar snapshot ∪ relleno sin red. Después, en segundo plano, MUST usar la caché si es válida; si no, descargar y, si la descarga es válida, usarla y guardar la caché; si falla, conservar el catálogo anterior. El catálogo elegido MUST completarse con las entradas de snapshot y relleno que le falten, sin sustituir ninguna. La comprobación SHALL repetirse cada 24 h con la app abierta.
+Al arrancar, antes de sincronizar los precios y sin red, la app SHALL usar el mismo catálogo que el servidor MCP: la caché si existe y tiene `schemaVersion == 1`, sea cual sea su antigüedad, y si no, snapshot ∪ relleno. Después, en segundo plano, MUST descargar solo si la caché no existe o está caducada; si la descarga es válida, usarla y guardar la caché; si falla, conservar el catálogo vigente. El catálogo elegido MUST completarse con las entradas de snapshot y relleno que le falten, sin sustituir ninguna. La comprobación SHALL repetirse cada 24 h con la app abierta.
 
 #### Scenario: Arranque sin red
 - **GIVEN** no hay `pricing-cache.json` y la descarga falla por timeout
 - **WHEN** la app arranca
 - **THEN** el catálogo es snapshot ∪ relleno, el estado del catálogo es `snapshot` y los costes se calculan con él
+
+#### Scenario: Arranque con caché vigente
+- **GIVEN** una caché de hace 1 hora con `schemaVersion: 1`
+- **WHEN** la app arranca
+- **THEN** sincroniza los precios con esa caché una sola vez, no descarga y el refresco de fondo no vuelve a sincronizar
+
+#### Scenario: Arranque con caché caducada y sin red
+- **GIVEN** una caché de hace 10 días con `schemaVersion: 1` y la descarga falla
+- **WHEN** la app arranca
+- **THEN** usa esa caché, con estado `cache` y la fecha de la caché, igual que el servidor MCP
 
 #### Scenario: Relleno de huecos
 - **WHEN** el catálogo descargado no trae un modelo que sí está en el relleno

@@ -42,7 +42,11 @@ pub fn run() {
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
             let mode = db::startup_mode(settings::load().memory_only, db::default_cache_path());
             let storage = db::Storage::open(mode)?;
-            // Precios del catálogo vigente; con una caché existente solo se tocan los que cambiaron.
+            // Mismo catálogo que el servidor MCP (la caché sea cual sea su edad o el embebido): con
+            // una base existente solo se tocan los precios que cambiaron.
+            pricing::source::set_current(pricing::source::startup_catalog(
+                db::data_dir().as_deref(),
+            ));
             if let Err(e) =
                 pricing::sync_prices(&storage.writer, &pricing::source::current().catalog)
             {

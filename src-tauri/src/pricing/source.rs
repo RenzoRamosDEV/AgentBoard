@@ -64,7 +64,7 @@ impl CatalogState {
 }
 
 /// El catálogo embebido, sin red ni disco.
-pub fn load_startup() -> CatalogState {
+pub fn embedded_state() -> CatalogState {
     CatalogState {
         catalog: Arc::new(Catalog::embedded().clone()),
         kind: CatalogKind::Snapshot,
@@ -72,11 +72,14 @@ pub fn load_startup() -> CatalogState {
     }
 }
 
-/// El servidor MCP nunca descarga: la caché sea cual sea su edad o, sin ella, el embebido.
-pub fn load_for_mcp(dir: &Path) -> CatalogState {
-    match read_cache(dir) {
+/// Catálogo con el que arrancan la app y el servidor MCP, sin red: la caché de la carpeta de
+/// datos sea cual sea su edad o, sin ella (o con otra versión de esquema), el embebido. Así los
+/// dos dan las mismas cifras y la app no recalcula al arrancar; si la caché está caducada, el
+/// refresco de fondo de la app la descarga después.
+pub fn startup_catalog(data_dir: Option<&Path>) -> CatalogState {
+    match data_dir.and_then(read_cache) {
         Some(cache) => CatalogState::completed(cache.catalog, CatalogKind::Cache, cache.fetched_at),
-        None => load_startup(),
+        None => embedded_state(),
     }
 }
 
@@ -146,8 +149,9 @@ pub fn background_cycle(
 
 const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-/// Hilo `pricing-refresh`: al arrancar y cada 24 h, si el catálogo cambia lo instala y pide al
-/// escritor que sincronice los precios. Nunca bloquea la interfaz ni la ingesta.
+/// Hilo `pricing-refresh`: al arrancar y cada 24 h descarga el catálogo si la caché está caducada
+/// y, si cambia, lo instala y pide al escritor que sincronice los precios. Nunca bloquea la
+/// interfaz ni la ingesta.
 pub fn spawn_refresh_loop(ingest: crate::ingest_thread::IngestHandle) {
     let Some(dir) = crate::db::data_dir() else {
         tracing::warn!("agentboard: sin carpeta de datos; el catálogo de precios queda embebido");
@@ -179,7 +183,7 @@ static CURRENT: RwLock<Option<Arc<CatalogState>>> = RwLock::new(None);
 pub fn current() -> Arc<CatalogState> {
     static STARTUP: OnceLock<Arc<CatalogState>> = OnceLock::new();
     let set = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone();
-    set.unwrap_or_else(|| STARTUP.get_or_init(|| Arc::new(load_startup())).clone())
+    set.unwrap_or_else(|| STARTUP.get_or_init(|| Arc::new(embedded_state())).clone())
 }
 
 pub fn set_current(state: CatalogState) {
@@ -408,7 +412,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fetcher = FakeFetcher::answering(vec![Err("timeout".into())]);
         assert!(refreshed(dir.path(), &fetcher, false).is_err());
-        let startup = load_startup();
+        let startup = embedded_state();
         assert_eq!(
             (startup.kind, startup.updated_at),
             (CatalogKind::Snapshot, embedded_generated_at())
@@ -514,7 +518,7 @@ pub(crate) mod tests {
             FakeFetcher::answering(vec![Ok(litellm_json(100, Some((&snapshot_key, 1.23e-4))))]);
         let live = refreshed(dir.path(), &fetcher, false).unwrap();
         let cached = refreshed(dir.path(), &FakeFetcher::default(), false).unwrap();
-        let mcp = load_for_mcp(dir.path());
+        let mcp = startup_catalog(Some(dir.path()));
         for state in [&live, &cached, &mcp] {
             let won = state.catalog.get(&snapshot_key).unwrap();
             assert_eq!(won.origin, Origin::Litellm, "{:?}", state.kind);
@@ -532,7 +536,7 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ten_days_ago = NOW - 10 * 86_400_000;
         cache_file(dir.path(), 1, ten_days_ago);
-        let state = load_for_mcp(dir.path());
+        let state = startup_catalog(Some(dir.path()));
         assert_eq!(
             (state.kind, state.updated_at),
             (CatalogKind::Cache, ten_days_ago)
@@ -544,7 +548,7 @@ pub(crate) mod tests {
     #[test]
     fn el_mcp_sin_cache_usa_el_embebido() {
         let dir = tempfile::tempdir().unwrap();
-        let state = load_for_mcp(dir.path());
+        let state = startup_catalog(Some(dir.path()));
         assert_eq!(
             serde_json::to_value(state.status()).unwrap(),
             serde_json::json!({"catalog": "snapshot", "updatedAt": embedded_generated_at()})
@@ -564,8 +568,8 @@ pub(crate) mod tests {
 
     #[test]
     fn el_catalogo_vigente_es_el_embebido_hasta_fijar_otro() {
-        assert_eq!(current().status(), load_startup().status());
-        let state = load_startup();
+        assert_eq!(current().status(), embedded_state().status());
+        let state = embedded_state();
         set_current(state.clone());
         assert!(Arc::ptr_eq(&current().catalog, &state.catalog));
     }
@@ -636,7 +640,7 @@ pub(crate) mod tests {
     fn el_ciclo_de_fondo_solo_devuelve_un_catalogo_distinto_del_vigente() {
         let dir = tempfile::tempdir().unwrap();
         cache_file(dir.path(), 1, NOW - 3_600_000);
-        let snapshot = load_startup().status();
+        let snapshot = embedded_state().status();
         let fetcher = FakeFetcher::default();
         let changed = background_cycle(&fetcher, &FakeClock(NOW), dir.path(), snapshot).unwrap();
         assert_eq!(changed.kind, CatalogKind::Cache);
@@ -647,6 +651,63 @@ pub(crate) mod tests {
         let failing = FakeFetcher::answering(vec![Err("timeout".into())]);
         assert!(background_cycle(&failing, &FakeClock(NOW), offline.path(), snapshot).is_none());
         assert_eq!(fetcher.calls(), 0);
+    }
+
+    #[test]
+    fn el_arranque_sin_carpeta_de_datos_usa_el_embebido() {
+        assert_eq!(startup_catalog(None).status(), embedded_state().status());
+    }
+
+    #[test]
+    fn el_arranque_con_cache_caducada_y_sin_red_se_queda_con_la_cache_como_el_mcp() {
+        let dir = tempfile::tempdir().unwrap();
+        let ten_days_ago = NOW - 10 * 86_400_000;
+        cache_file(dir.path(), 1, ten_days_ago);
+        let startup = startup_catalog(Some(dir.path()));
+        let cached = PricingStatus {
+            catalog: CatalogKind::Cache,
+            updated_at: ten_days_ago,
+        };
+        assert_eq!(startup.status(), cached);
+        let failing = FakeFetcher::answering(vec![Err("timeout".into())]);
+        assert!(
+            background_cycle(&failing, &FakeClock(NOW), dir.path(), startup.status()).is_none(),
+            "sin red no cambia el catálogo vigente"
+        );
+        assert_eq!(failing.calls(), 1, "la caché caducada se intenta descargar");
+    }
+
+    #[test]
+    fn el_arranque_con_cache_vigente_no_descarga_ni_cambia_el_catalogo() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 86_399_999);
+        let startup = startup_catalog(Some(dir.path()));
+        let fetcher = FakeFetcher::default();
+        assert!(
+            background_cycle(&fetcher, &FakeClock(NOW), dir.path(), startup.status()).is_none()
+        );
+        assert_eq!(fetcher.calls(), 0);
+    }
+
+    #[test]
+    fn el_arranque_con_cache_caducada_y_red_instala_el_descargado() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - 86_400_000);
+        let startup = startup_catalog(Some(dir.path()));
+        let fetcher = FakeFetcher::answering(vec![ok(100)]);
+        let changed =
+            background_cycle(&fetcher, &FakeClock(NOW), dir.path(), startup.status()).unwrap();
+        assert_eq!((changed.kind, changed.updated_at), (CatalogKind::Live, NOW));
+    }
+
+    #[test]
+    fn el_arranque_con_cache_de_otro_esquema_usa_el_embebido() {
+        let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 2, NOW);
+        assert_eq!(
+            startup_catalog(Some(dir.path())).status(),
+            embedded_state().status()
+        );
     }
 
     #[test]

@@ -14,6 +14,8 @@
 //! contexto. Los de Gemini
 //! son aproximados. Una fase posterior los actualizará desde LiteLLM sin reimportar.
 
+pub mod aliases;
+
 use crate::providers::CallRec;
 use crate::queries::Filter;
 use crate::settings::PriceOverride;

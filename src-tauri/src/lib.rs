@@ -70,7 +70,7 @@ pub fn run() {
                 tauri::WebviewUrl::App("index.html?panel=1".into()),
             )
             .title("AgentBoard — Hoy")
-            .inner_size(360.0, 500.0)
+            .inner_size(360.0, 480.0)
             .decorations(false)
             .always_on_top(true)
             .skip_taskbar(true)

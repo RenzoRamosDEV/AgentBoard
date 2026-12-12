@@ -217,6 +217,13 @@ pub async fn get_git_overview(
     Ok(crate::git::GitOverview::empty())
 }
 
+/// Perfil de GitHub de la cuenta de los ajustes; `None` = sin cuenta.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_github_profile", level = "info", skip_all)]
+pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::GithubProfile>> {
+    Ok(crate::github::profile(force))
+}
+
 #[tauri::command]
 #[tracing::instrument(name = "cmd.list_agents", level = "info", skip_all)]
 pub async fn list_agents(

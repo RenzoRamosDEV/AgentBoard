@@ -6,6 +6,7 @@ pub mod db;
 pub mod derived;
 pub mod findings;
 pub mod git;
+pub mod github;
 pub mod ingest;
 pub mod ingest_thread;
 pub mod insights;
@@ -176,6 +177,7 @@ pub fn run() {
             commands::get_activity_daily,
             commands::get_insights,
             commands::get_git_overview,
+            commands::get_github_profile,
             commands::list_agents,
             commands::list_projects,
             commands::get_data_info,

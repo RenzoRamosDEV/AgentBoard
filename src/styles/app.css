@@ -550,3 +550,5 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .session-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .warn-text { color: var(--warning); cursor: help; }
 .commit-subject { display: inline-block; max-width: 360px; vertical-align: bottom; }
+.tool-list { list-style: none; margin: 0; padding: 4px 0 4px 32px; display: grid; gap: 4px; font-size: var(--fs-small); max-width: 560px; }
+.tool-list li { display: flex; justify-content: space-between; gap: 12px; }

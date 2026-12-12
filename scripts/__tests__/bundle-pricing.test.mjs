@@ -101,6 +101,38 @@ describe("mergeSources", () => {
     expect(fallback).toEqual({});
   });
 
+  it("una manual con la clave sin prefijo en LiteLLM no va al relleno", () => {
+    const { fallback } = mergeSources({
+      litellm: { "gpt-5.4": { ...PRICE, mode: "chat" } },
+      manual: { "gpt-5.4": PRICE },
+      modelsDev: null,
+    });
+    expect(fallback).toEqual({});
+  });
+
+  it("una manual que LiteLLM solo trae de revendedores va al relleno", () => {
+    const { fallback } = mergeSources({
+      litellm: {
+        "vertex_ai/claude-3-5-haiku": { ...PRICE, mode: "chat" },
+        "kyma/gemini-3-flash": { ...PRICE, mode: "chat" },
+      },
+      manual: { "claude-3-5-haiku": PRICE, "gemini-3-flash": PRICE },
+      modelsDev: null,
+    });
+    expect(Object.keys(fallback).sort()).toEqual(["claude-3-5-haiku", "gemini-3-flash"]);
+    expect(fallback["claude-3-5-haiku"].agentboard_source).toBe("manual");
+  });
+
+  it("models.dev no entra si LiteLLM trae el modelo de un revendedor", () => {
+    const { fallback } = mergeSources({
+      litellm: { "vertex_ai/claude-nuevo": { ...PRICE, mode: "chat" } },
+      manual: {},
+      modelsDev,
+    });
+    expect(fallback["claude-nuevo"]).toBeUndefined();
+    expect(fallback["gpt-5.4"].agentboard_source).toBe("modelsdev");
+  });
+
   it("las manuales que LiteLLM no trae van al relleno marcadas como manual", () => {
     const { fallback } = mergeSources({
       litellm: {},

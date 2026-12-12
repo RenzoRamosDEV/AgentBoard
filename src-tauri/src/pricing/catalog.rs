@@ -101,14 +101,47 @@ fn starts_with_version(rest: &str) -> bool {
     (1..=2).contains(&digits) && matches!(rest.as_bytes().get(digits), None | Some(b'-' | b'.'))
 }
 
+/// Prioridad de una fila del catálogo (menor es mejor): fabricante (prefijo de fabricante o clave
+/// sin prefijo), entrada manual, revendedor y models.dev.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Precedence {
+    Maker,
+    Manual,
+    Reseller,
+    ModelsDev,
+}
+
+fn precedence(key: &str, entry: &Entry) -> Precedence {
+    match entry.origin {
+        Origin::Manual => Precedence::Manual,
+        Origin::ModelsDev => Precedence::ModelsDev,
+        Origin::Litellm | Origin::Snapshot => match key.split_once('/') {
+            Some((provider, _)) if !MAKERS.contains(&provider.to_ascii_lowercase().as_str()) => {
+                Precedence::Reseller
+            }
+            _ => Precedence::Maker,
+        },
+    }
+}
+
+/// Menor es mejor: con precio y de más prioridad.
+fn rank(key: &str, entry: &Entry) -> (bool, Precedence) {
+    (!entry.priced(), precedence(key, entry))
+}
+
+/// La de mejor rango de dos filas candidatas; ante empate, la primera.
+fn better<'a>(
+    first: Option<(&'a str, &'a Entry)>,
+    second: Option<(&'a str, &'a Entry)>,
+) -> Option<(&'a str, &'a Entry)> {
+    match (first, second) {
+        (Some(a), Some(b)) if rank(b.0, b.1) < rank(a.0, a.1) => Some(b),
+        (a, b) => a.or(b),
+    }
+}
+
 impl Catalog {
     fn new(entries: HashMap<String, Entry>) -> Self {
-        /// Menor es mejor: con precio, de fabricante, clave menor.
-        fn rank<'a>(key: &'a str, entry: &Entry) -> (bool, bool, &'a str) {
-            let provider = key.split('/').next().unwrap_or_default();
-            let maker = MAKERS.contains(&provider.to_ascii_lowercase().as_str());
-            (!entry.priced(), !maker, key)
-        }
         let mut by_bare_name: HashMap<String, String> = HashMap::new();
         for (key, entry) in &entries {
             let Some((_, bare)) = key.rsplit_once('/') else {
@@ -117,7 +150,9 @@ impl Catalog {
             by_bare_name
                 .entry(bare.to_ascii_lowercase())
                 .and_modify(|best| {
-                    if rank(key, entry) < rank(best, &entries[best.as_str()]) {
+                    if (rank(key, entry), key.as_str())
+                        < (rank(best, &entries[best.as_str()]), best.as_str())
+                    {
                         best.clone_from(key);
                     }
                 })
@@ -195,12 +230,26 @@ impl Catalog {
     }
 
     fn by_name(&self, name: &str) -> Option<&Entry> {
-        self.entries.get(name).or_else(|| self.indexed(name))
+        self.keyed_by_name(name).map(|(_, entry)| entry)
+    }
+
+    /// La clave exacta o, si la fila del índice tiene más prioridad, la del índice.
+    fn keyed_by_name(&self, name: &str) -> Option<(&str, &Entry)> {
+        better(self.keyed(name), self.indexed(name))
+    }
+
+    fn keyed(&self, key: &str) -> Option<(&str, &Entry)> {
+        self.entries
+            .get_key_value(key)
+            .map(|(key, entry)| (key.as_str(), entry))
     }
 
     fn by_name_or_canonical(&self, name: &str) -> Option<&Entry> {
-        self.by_name(name)
-            .or_else(|| self.by_name(canonical_name(name)))
+        better(
+            self.keyed_by_name(name),
+            self.keyed_by_name(canonical_name(name)),
+        )
+        .map(|(_, entry)| entry)
     }
 
     fn by_longest_prefix(&self, name: &str) -> Option<&Entry> {
@@ -229,9 +278,8 @@ impl Catalog {
         self.entries.get(key)
     }
 
-    pub(crate) fn indexed(&self, name: &str) -> Option<&Entry> {
-        let key = self.by_bare_name.get(&name.to_ascii_lowercase())?;
-        self.entries.get(key)
+    fn indexed(&self, name: &str) -> Option<(&str, &Entry)> {
+        self.keyed(self.by_bare_name.get(&name.to_ascii_lowercase())?)
     }
 
     pub fn keys(&self) -> impl Iterator<Item = &String> {
@@ -623,7 +671,7 @@ mod tests {
     const FREE: &str = r#"{"input_cost_per_token": 0, "output_cost_per_token": 0}"#;
 
     fn indexed_input(json: &str, name: &str) -> Option<f64> {
-        parse(json).indexed(name).map(|e| e.rates[0])
+        parse(json).indexed(name).map(|(_, e)| e.rates[0])
     }
 
     #[test]
@@ -839,6 +887,114 @@ mod tests {
         );
     }
 
+    /// Fila con entrada y salida `input` USD/millón y, si se indica, su `agentboard_source`.
+    fn row(input: f64, source: Option<&str>) -> String {
+        let source = source.map_or(String::new(), |s| {
+            format!(r#", "agentboard_source": "{s}""#)
+        });
+        let per_token = input / 1e6;
+        format!(
+            r#"{{"input_cost_per_token": {per_token}, "output_cost_per_token": {per_token}{source}}}"#
+        )
+    }
+
+    fn price(input: f64) -> String {
+        row(input, None)
+    }
+
+    fn manual(input: f64) -> String {
+        row(input, Some("manual"))
+    }
+
+    fn models_dev(input: f64) -> String {
+        row(input, Some("modelsdev"))
+    }
+
+    /// LiteLLM (`(clave, fila)`) completado con el relleno, como el embebido o el descargado.
+    fn winner(
+        litellm: &[(&str, String)],
+        fallback: &[(&str, String)],
+        model: &str,
+    ) -> Option<(f64, Origin)> {
+        let object = |rows: &[(&str, String)]| {
+            let body: Vec<String> = rows.iter().map(|(k, v)| format!(r#""{k}": {v}"#)).collect();
+            format!("{{{}}}", body.join(","))
+        };
+        let live = parse_litellm(&object(litellm), Origin::Litellm).unwrap();
+        let fallback = parse_litellm(&object(fallback), Origin::Manual).unwrap();
+        live.merge_missing(&fallback)
+            .resolve(model)
+            .map(|e| (e.rates[0], e.origin))
+    }
+
+    #[test]
+    fn fabricante_presente_gana_a_manual_y_revendedor() {
+        for maker in ["anthropic/claude-x", "claude-x"] {
+            let litellm = [(maker, price(1.0)), ("vertex_ai/claude-x", price(2.0))];
+            assert_eq!(
+                winner(&litellm, &[("claude-x", manual(3.0))], "claude-x"),
+                Some((1.0, Origin::Litellm)),
+                "{maker}"
+            );
+        }
+    }
+
+    #[test]
+    fn sin_fabricante_la_manual_gana_al_revendedor_con_precio() {
+        let litellm = [
+            ("vertex_ai/claude-x", price(2.0)),
+            ("kyma/claude-x", price(4.0)),
+        ];
+        let fallback = [("claude-x", manual(3.0))];
+        for model in ["claude-x", "claude-x-20241022", "claude-x@20241022"] {
+            assert_eq!(
+                winner(&litellm, &fallback, model),
+                Some((3.0, Origin::Manual)),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn la_manual_gana_al_revendedor_de_la_variante_con_arroba() {
+        let litellm = [("vertex_ai/claude-x@20241022", price(2.0))];
+        assert_eq!(
+            winner(&litellm, &[("claude-x", manual(3.0))], "claude-x@20241022"),
+            Some((3.0, Origin::Manual))
+        );
+        assert_eq!(
+            winner(&litellm, &[], "claude-x@20241022"),
+            Some((2.0, Origin::Litellm)),
+            "sin manual, el revendedor"
+        );
+    }
+
+    #[test]
+    fn sin_fabricante_ni_manual_gana_el_revendedor_con_precio() {
+        let litellm = [("vertex_ai/claude-x", price(2.0))];
+        assert_eq!(
+            winner(&litellm, &[("claude-x", models_dev(5.0))], "claude-x"),
+            Some((2.0, Origin::Litellm))
+        );
+    }
+
+    #[test]
+    fn el_revendedor_a_cero_no_gana_a_models_dev() {
+        let litellm = [("vertex_ai/claude-x", price(0.0))];
+        assert_eq!(
+            winner(&litellm, &[("claude-x", models_dev(5.0))], "claude-x"),
+            Some((5.0, Origin::ModelsDev))
+        );
+    }
+
+    #[test]
+    fn solo_models_dev() {
+        assert_eq!(
+            winner(&[], &[("claude-x", models_dev(5.0))], "claude-x"),
+            Some((5.0, Origin::ModelsDev))
+        );
+    }
+
     #[test]
     fn umbral_enorme_no_desborda() {
         let e = keyed(
@@ -892,6 +1048,22 @@ mod tests {
             serde_json::from_str(include_str!("../../../scripts/pricing-manual.json")).unwrap();
         for model in manual.keys() {
             assert!(Catalog::embedded().resolve(model).is_some(), "{model}");
+        }
+    }
+
+    #[test]
+    fn en_el_embebido_gana_el_precio_oficial_y_no_el_del_revendedor() {
+        for (model, input, output, origin) in [
+            ("claude-3-5-haiku", 0.8, 4.0, Origin::Manual),
+            ("claude-3-5-haiku-20241022", 0.8, 4.0, Origin::Manual),
+            ("gemini-3-flash", 0.5, 3.0, Origin::Snapshot),
+        ] {
+            let e = Catalog::embedded().resolve(model).unwrap();
+            assert_eq!(e.origin, origin, "{model}");
+            assert_rates(
+                [e.rates[0], e.rates[1], 0.0, 0.0, 0.0],
+                [input, output, 0.0, 0.0, 0.0],
+            );
         }
     }
 

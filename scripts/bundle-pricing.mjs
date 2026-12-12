@@ -68,23 +68,43 @@ export function toLitellmEntry(cost) {
   return entry;
 }
 
-// Prioridad LiteLLM > manuales > models.dev; un modelo cuenta como presente si coincide su
-// clave o su nombre sin prefijo.
+// Copia de `MAKERS` en src-tauri/src/pricing/catalog.rs: prefijos de LiteLLM de los fabricantes.
+const LITELLM_MAKERS = new Set([
+  "anthropic",
+  "openai",
+  "gemini",
+  "google",
+  "xai",
+  "deepseek",
+  "mistral",
+  "moonshot",
+  "zai",
+  "qwen",
+]);
+
+const isMakerKey = (key) =>
+  !key.includes("/") || LITELLM_MAKERS.has(key.slice(0, key.indexOf("/")).toLowerCase());
+
+// Prioridad fabricante en LiteLLM > manuales > revendedor en LiteLLM > models.dev; un modelo cuenta
+// como presente si coincide su nombre sin prefijo.
 export function mergeSources({ litellm, manual, modelsDev }) {
   const snapshot = filterLitellm(litellm);
   const fallback = {};
-  const known = new Set(Object.keys(snapshot).map(bareName));
-  const add = (key, entry, source) => {
-    if (known.has(bareName(key))) return;
+  const keys = Object.keys(snapshot);
+  const fromMakers = new Set(keys.filter(isMakerKey).map(bareName));
+  const known = new Set(keys.map(bareName));
+  const add = (key, entry, source, present) => {
+    if (present.has(bareName(key))) return;
+    present.add(bareName(key));
     known.add(bareName(key));
     fallback[key] = { ...entry, agentboard_source: source };
   };
-  for (const [key, entry] of Object.entries(manual)) add(key, entry, "manual");
+  for (const [key, entry] of Object.entries(manual)) add(key, entry, "manual", fromMakers);
   for (const [provider, { models = {} } = {}] of Object.entries(modelsDev ?? {}).sort()) {
     if (!MODELS_DEV_MAKERS.has(provider)) continue;
     for (const [id, model] of Object.entries(models).sort()) {
       const entry = toLitellmEntry(model?.cost);
-      if (entry) add(bareName(id), entry, "modelsdev");
+      if (entry) add(bareName(id), entry, "modelsdev", known);
     }
   }
   return { snapshot, fallback };

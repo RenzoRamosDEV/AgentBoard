@@ -95,6 +95,7 @@ export const Sidebar = memo(function Sidebar(p: {
                   className={`nav-item ${active ? "nav-on" : ""}`}
                   aria-current={active ? "page" : undefined}
                   aria-label={name}
+                  data-perf={`nav-${item.id}`}
                   title={p.collapsed ? name : undefined}
                   onClick={() => p.onNavigate(item.id)}
                 >

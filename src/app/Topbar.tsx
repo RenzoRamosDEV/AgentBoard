@@ -26,7 +26,7 @@ const Updated = memo(function Updated({ ts }: { ts: number }) {
 });
 
 /** Menú desplegable anclado a su botón; se cierra con Escape o al pulsar fuera. */
-function Menu({ label, className, children }: { label: ReactNode; className: string; children: ReactNode }) {
+function Menu({ label, className, perf, children }: { label: ReactNode; className: string; perf?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -45,7 +45,7 @@ function Menu({ label, className, children }: { label: ReactNode; className: str
         if (e.key === "Escape") setOpen(false);
       }}
     >
-      <button type="button" className="btn btn-secondary topbar-btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+      <button type="button" className="btn btn-secondary topbar-btn" aria-expanded={open} data-perf={perf} onClick={() => setOpen((o) => !o)}>
         {label}
         <Icon d="M6 9l6 6 6-6" size={14} />
       </button>
@@ -54,13 +54,13 @@ function Menu({ label, className, children }: { label: ReactNode; className: str
   );
 }
 
-function CheckList<K extends string | number>({ items, hidden, onToggle, onAll }: { items: { key: K; label: string; color?: string }[]; hidden: ReadonlySet<K>; onToggle: (k: K) => void; onAll: () => void }) {
+function CheckList<K extends string | number>({ items, hidden, onToggle, onAll, perf }: { items: { key: K; label: string; color?: string }[]; hidden: ReadonlySet<K>; onToggle: (k: K) => void; onAll: () => void; perf?: string }) {
   return (
     <>
       <div className="menu-list">
         {items.map((x) => (
           <label key={x.key} className="menu-check">
-            <input type="checkbox" aria-label={x.label} checked={!hidden.has(x.key)} onChange={() => onToggle(x.key)} />
+            <input type="checkbox" aria-label={x.label} data-perf={perf && `${perf}-${x.key}`} checked={!hidden.has(x.key)} onChange={() => onToggle(x.key)} />
             {x.color && <span className="dot" style={{ background: x.color }} />}
             <span className="ellipsis">{x.label}</span>
           </label>
@@ -142,7 +142,7 @@ export function TopbarView(p: {
         {PERIODS.map((d) => {
           const on = p.period.kind === d.kind;
           return (
-            <button key={d.kind} type="button" role="radio" aria-checked={on} className={`segment ${on ? "segment-on" : ""}`} title={t(d.label)} aria-label={t(d.label)} onClick={() => p.onPeriod({ kind: d.kind })}>
+            <button key={d.kind} type="button" role="radio" aria-checked={on} data-perf={`period-${d.kind}`} className={`segment ${on ? "segment-on" : ""}`} title={t(d.label)} aria-label={t(d.label)} onClick={() => p.onPeriod({ kind: d.kind })}>
               {t(SHORT[d.kind])}
             </button>
           );
@@ -151,6 +151,7 @@ export function TopbarView(p: {
       </div>
       <Menu
         className="filter-agents"
+        perf="agents"
         label={
           <>
             <span className="dots" aria-hidden>
@@ -162,7 +163,7 @@ export function TopbarView(p: {
           </>
         }
       >
-        <CheckList items={p.agents.map((a) => ({ key: a.id, label: a.name, color: agentStyle(a.id).color }))} hidden={p.hiddenAgents} onToggle={p.onToggleAgent} onAll={p.onAllAgents} />
+        <CheckList items={p.agents.map((a) => ({ key: a.id, label: a.name, color: agentStyle(a.id).color }))} hidden={p.hiddenAgents} onToggle={p.onToggleAgent} onAll={p.onAllAgents} perf="agent" />
       </Menu>
       <Menu className="filter-projects" label={summary(hiddenP, p.projects.length, msg("Todos los proyectos"), msg("{n} proyectos"))}>
         <input type="search" className="input menu-search" aria-label={t("Buscar proyecto")} placeholder={t("Buscar proyecto")} value={query} onChange={(e) => setQuery(e.target.value)} />

@@ -1,0 +1,245 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { getVersion } from "@tauri-apps/api/app";
+import { api, type AgentRow, type DataInfo, type Settings as S } from "../../lib/api";
+import { fmt } from "../../lib/format";
+import { LANGS, resolveLang, t, type Lang } from "../../lib/i18n";
+import { useQuery } from "../../lib/query";
+import { useUpdater } from "../../lib/useUpdater";
+import { Card } from "../../components/Card";
+import { Dialog, Segmented, Switch } from "../../components/controls";
+import type { ScreenProps } from "../../app/App";
+import { ScreenHeader } from "../common";
+import { Appearance } from "./Appearance";
+
+const SECTIONS = [
+  { id: "apariencia", title: "Apariencia" },
+  { id: "general", title: "General" },
+  { id: "datos", title: "Datos y privacidad" },
+  { id: "github", title: "Cuenta de GitHub" },
+  { id: "presupuesto", title: "Presupuesto" },
+  { id: "acerca", title: "Acerca de" },
+];
+
+const GITHUB_LOGIN = /^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}$/;
+export const isGithubLogin = (s: string) => GITHUB_LOGIN.test(s) && !s.endsWith("-");
+
+/** Importe en USD: vacío → `null`; no numérico o ≤ 0 → `undefined` (no válido). */
+export function parseUsd(text: string): number | null | undefined {
+  const s = text.trim().replace(",", ".");
+  if (!s) return null;
+  const n = Number(s.replace(/^\$/, ""));
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
+function Section({ id, title, children }: { id: string; title: string; children: ReactNode }) {
+  return (
+    <Card className="settings-section">
+      <section id={id} aria-labelledby={`${id}-title`}>
+        <h2 id={`${id}-title`} className="card-title settings-title">
+          {t(title)}
+        </h2>
+        {children}
+      </section>
+    </Card>
+  );
+}
+
+function General({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
+  const langs = LANGS.filter((l) => l.value !== "system") as { value: Lang; label: string }[];
+  return <Segmented<Lang> label={t("Idioma")} value={resolveLang(settings.language)} onChange={(language) => save({ language })} options={langs.map((l) => ({ value: l.value, label: l.label }))} />;
+}
+
+function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
+  const agents = useQuery<AgentRow[]>("list_agents", "{}", () => api.agents({}));
+  const info = useQuery<DataInfo>("get_data_info", "", () => api.dataInfo());
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <div className="settings-stack">
+      <Switch label={t("Solo en memoria: no guarda la caché en disco")} checked={settings.memoryOnly} onChange={(memoryOnly) => save({ memoryOnly })} />
+      <div>
+        <p className="field-label">{t("Carpetas de logs detectadas")}</p>
+        <ul className="folders">
+          {(agents.data ?? []).map((a) => (
+            <li key={a.id}>
+              <span>{a.name}</span>
+              <span className="mono muted">{a.logRoot}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <div>
+        <button type="button" className="btn" onClick={() => setConfirm(true)}>
+          {t("Reconstruir caché…")}
+        </button>
+      </div>
+      <Dialog open={confirm} title={t("Reconstruir la caché")} onClose={() => setConfirm(false)}>
+        <p>{t("Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
+        <div className="dialog-actions">
+          <button type="button" className="btn" onClick={() => setConfirm(false)}>
+            {t("Cancelar")}
+          </button>
+          <button
+            type="button"
+            className="btn btn-danger"
+            onClick={() => {
+              setConfirm(false);
+              void api.rebuildCache();
+            }}
+          >
+            {t("Reconstruir")}
+          </button>
+        </div>
+      </Dialog>
+    </div>
+  );
+}
+
+function UsdField({ label, value, onSave }: { label: string; value: number | null; onSave: (v: number | null) => void }) {
+  const [text, setText] = useState(value === null ? "" : String(value));
+  const [error, setError] = useState(false);
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        className={`input ${error ? "input-invalid" : ""}`}
+        inputMode="decimal"
+        value={text}
+        aria-invalid={error}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => {
+          const v = parseUsd(text);
+          setError(v === undefined);
+          if (v !== undefined && v !== value) onSave(v);
+        }}
+      />
+      {error && <span className="field-error">{t("Escribe un importe en USD mayor que 0.")}</span>}
+    </label>
+  );
+}
+
+function Budget({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
+  return (
+    <div className="settings-stack">
+      <div className="settings-fields">
+        <UsdField label={t("Presupuesto mensual (USD)")} value={settings.monthlyBudget} onSave={(monthlyBudget) => save({ monthlyBudget })} />
+        <UsdField label={t("Presupuesto diario (USD)")} value={settings.dailyBudget} onSave={(dailyBudget) => save({ dailyBudget })} />
+      </div>
+      <Switch label={t("Avisar al llegar al 80%")} checked={settings.alertAt80} onChange={(alertAt80) => save({ alertAt80 })} />
+    </div>
+  );
+}
+
+function Github({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
+  const [user, setUser] = useState("");
+  const [token, setToken] = useState("");
+  const [invalid, setInvalid] = useState(false);
+  if (settings.githubUser)
+    return (
+      <div className="settings-row">
+        <span>{t("Conectado como @{usuario}", { usuario: settings.githubUser })}</span>
+        {settings.githubToken && <span className="mono muted">{"•".repeat(8)}</span>}
+        <button type="button" className="btn" onClick={() => save({ githubUser: null, githubToken: null })}>
+          {t("Desconectar")}
+        </button>
+      </div>
+    );
+  return (
+    <div className="settings-stack">
+      <div className="settings-fields">
+        <label className="field">
+          <span>{t("Usuario de GitHub")}</span>
+          <input className={`input ${invalid ? "input-invalid" : ""}`} value={user} onChange={(e) => setUser(e.target.value)} spellCheck={false} />
+          {invalid && <span className="field-error">{t("Usuario de GitHub no válido")}</span>}
+        </label>
+        <label className="field">
+          <span>{t("Token personal (opcional)")}</span>
+          <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
+        </label>
+      </div>
+      <p className="note">{t("Solo para tener más límite de la API y el calendario exacto. Se guarda solo en este equipo, en settings.json.")}</p>
+      <div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => {
+            const login = user.trim();
+            if (login && !isGithubLogin(login)) return setInvalid(true);
+            setInvalid(false);
+            save({ githubUser: login || null, githubToken: token.trim() || null });
+          }}
+        >
+          {t("Guardar")}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function About() {
+  const version = useQuery<string>("app_version", "", () => getVersion());
+  const { state, install } = useUpdater();
+  return (
+    <div className="settings-stack">
+      <span>{version.data ? t("Versión {v}", { v: version.data }) : "…"}</span>
+      {state.status === "idle" && <span className="muted">{t("Tienes la última versión")}</span>}
+      {state.status === "available" && (
+        <div className="settings-row">
+          <span>{t("Versión {v} disponible", { v: state.version })}</span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={install}>
+            {t("Actualizar y reiniciar")}
+          </button>
+        </div>
+      )}
+      {state.status === "downloading" && <span className="muted">{state.progress !== null && state.progress >= 1 ? t("Reiniciando…") : t("Descargando…")}</span>}
+    </div>
+  );
+}
+
+export function Settings({ settings, saveSettings, section }: ScreenProps) {
+  const latest = useRef(settings);
+  latest.current = settings;
+  const save = useCallback((patch: Partial<S>) => {
+    if (latest.current) void saveSettings({ ...latest.current, ...patch });
+  }, [saveSettings]);
+  const saveAccent = useCallback((accent: string) => save({ accent }), [save]);
+
+  useEffect(() => {
+    if (section) document.getElementById(section)?.scrollIntoView?.({ block: "start" });
+  }, [section]);
+
+  if (!settings) return <ScreenHeader id="settings" />;
+  return (
+    <>
+      <ScreenHeader id="settings" meta={<span />} />
+      <div className="settings">
+        <nav className="settings-index" aria-label={t("Secciones de ajustes")}>
+          {SECTIONS.map((s) => (
+            <a key={s.id} href={`#${s.id}`} className={section === s.id ? "nav-on" : undefined}>
+              {t(s.title)}
+            </a>
+          ))}
+        </nav>
+        <div className="settings-body">
+          <Section id="apariencia" title="Apariencia">
+            <Appearance accent={settings.accent} onSave={saveAccent} />
+          </Section>
+          <Section id="general" title="General">
+            <General settings={settings} save={save} />
+          </Section>
+          <Section id="datos" title="Datos y privacidad">
+            <Data settings={settings} save={save} />
+          </Section>
+          <Section id="github" title="Cuenta de GitHub">
+            <Github settings={settings} save={save} />
+          </Section>
+          <Section id="presupuesto" title="Presupuesto">
+            <Budget settings={settings} save={save} />
+          </Section>
+          <Section id="acerca" title="Acerca de">
+            <About />
+          </Section>
+        </div>
+      </div>
+    </>
+  );
+}

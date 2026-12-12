@@ -465,7 +465,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .search-btn kbd { margin-left: auto; }
 .icon-btn { width: 32px; padding: 0; border-radius: var(--radius-control); }
 .topbar .icon-btn { margin-left: auto; }
-.status { display: inline-flex; align-items: center; gap: 6px; width: 136px; font-size: var(--fs-label); color: var(--text-label); white-space: nowrap; overflow: hidden; }
+.status { display: inline-flex; align-items: center; gap: 6px; min-width: 136px; font-size: var(--fs-label); color: var(--text-label); white-space: nowrap; }
 .dots { display: inline-flex; }
 .dots .dot { width: 10px; height: 10px; box-shadow: 0 0 0 2px var(--surface-2); }
 .dots .dot + .dot { margin-left: -3px; }

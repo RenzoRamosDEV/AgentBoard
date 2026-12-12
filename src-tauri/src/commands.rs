@@ -206,6 +206,17 @@ fn insights_at(
     crate::findings::compute(conn, filter, clock(), tz)
 }
 
+/// Coste en IA por rama y por commit de los repos locales del filtro.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_git_overview", level = "info", skip_all)]
+pub async fn get_git_overview(
+    filter: Option<Filter>,
+    tz: String,
+) -> CmdResult<crate::git::GitOverview> {
+    let _ = (filter, tz);
+    Ok(crate::git::GitOverview::empty())
+}
+
 #[tauri::command]
 #[tracing::instrument(name = "cmd.list_agents", level = "info", skip_all)]
 pub async fn list_agents(

@@ -1,0 +1,174 @@
+//! Coste en IA por rama y por commit de los repos locales. De momento solo el contrato con la
+//! interfaz: el resumen siempre está vacío hasta que llegue la lectura de los repos.
+
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BranchStatus {
+    Active,
+    Merged,
+    Abandoned,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranchRow {
+    pub project_key: String,
+    pub project: String,
+    pub branch: String,
+    pub commits: i64,
+    pub cost_usd: f64,
+    pub sessions: i64,
+    pub first_ts: i64,
+    pub last_ts: i64,
+    pub status: BranchStatus,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitRow {
+    pub hash: String,
+    pub short_hash: String,
+    pub subject: String,
+    pub branch: Option<String>,
+    pub project_key: String,
+    pub project: String,
+    pub ts: i64,
+    /// `None` = ninguna sesión de IA coincide con el commit.
+    pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitDay {
+    pub ts: i64,
+    pub commits: i64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedRepo {
+    pub project: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitOverview {
+    pub git_available: bool,
+    pub repos: i64,
+    pub commits: i64,
+    pub commits_per_day: f64,
+    pub active_branches: i64,
+    pub merged_branches: i64,
+    pub abandoned_branches: i64,
+    pub cost_per_commit_usd: Option<f64>,
+    pub cost_per_merged_branch_usd: Option<f64>,
+    pub daily: Vec<GitDay>,
+    pub branches: Vec<GitBranchRow>,
+    pub commits_latest: Vec<GitCommitRow>,
+    pub skipped: Vec<SkippedRepo>,
+}
+
+impl GitOverview {
+    pub fn empty() -> Self {
+        Self {
+            git_available: true,
+            repos: 0,
+            commits: 0,
+            commits_per_day: 0.0,
+            active_branches: 0,
+            merged_branches: 0,
+            abandoned_branches: 0,
+            cost_per_commit_usd: None,
+            cost_per_merged_branch_usd: None,
+            daily: Vec::new(),
+            branches: Vec::new(),
+            commits_latest: Vec::new(),
+            skipped: Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn el_resumen_vacio_respeta_el_contrato() {
+        let json = serde_json::to_value(GitOverview::empty()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "gitAvailable": true, "repos": 0, "commits": 0, "commitsPerDay": 0.0,
+                "activeBranches": 0, "mergedBranches": 0, "abandonedBranches": 0,
+                "costPerCommitUsd": null, "costPerMergedBranchUsd": null,
+                "daily": [], "branches": [], "commitsLatest": [], "skipped": []
+            })
+        );
+    }
+
+    #[test]
+    fn filas_de_rama_commit_y_dia_con_sus_nombres() {
+        let branch = serde_json::to_value(GitBranchRow {
+            project_key: "/r".into(),
+            project: "r".into(),
+            branch: "main".into(),
+            commits: 2,
+            cost_usd: 1.5,
+            sessions: 1,
+            first_ts: 10,
+            last_ts: 20,
+            status: BranchStatus::Merged,
+        })
+        .unwrap();
+        assert_eq!(
+            branch,
+            serde_json::json!({"projectKey": "/r", "project": "r", "branch": "main", "commits": 2,
+                "costUsd": 1.5, "sessions": 1, "firstTs": 10, "lastTs": 20, "status": "merged"})
+        );
+        let commit = serde_json::to_value(GitCommitRow {
+            hash: "abc123".into(),
+            short_hash: "abc".into(),
+            subject: "fix".into(),
+            branch: None,
+            project_key: "/r".into(),
+            project: "r".into(),
+            ts: 5,
+            cost_usd: None,
+        })
+        .unwrap();
+        assert_eq!(
+            commit,
+            serde_json::json!({"hash": "abc123", "shortHash": "abc", "subject": "fix", "branch": null,
+                "projectKey": "/r", "project": "r", "ts": 5, "costUsd": null})
+        );
+        let day = serde_json::to_value(GitDay {
+            ts: 1,
+            commits: 3,
+            cost_usd: 0.5,
+        })
+        .unwrap();
+        assert_eq!(
+            day,
+            serde_json::json!({"ts": 1, "commits": 3, "costUsd": 0.5})
+        );
+        let skipped = serde_json::to_value(SkippedRepo {
+            project: "r".into(),
+            reason: "sin permisos".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            skipped,
+            serde_json::json!({"project": "r", "reason": "sin permisos"})
+        );
+        for (s, name) in [
+            (BranchStatus::Active, "active"),
+            (BranchStatus::Abandoned, "abandoned"),
+        ] {
+            assert_eq!(serde_json::to_value(s).unwrap(), name);
+        }
+    }
+}

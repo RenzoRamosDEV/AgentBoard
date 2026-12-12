@@ -41,7 +41,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    fn priced(&self) -> bool {
+    pub(crate) fn priced(&self) -> bool {
         self.rates[0] > 0.0 || self.rates[1] > 0.0
     }
 }

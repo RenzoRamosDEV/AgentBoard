@@ -315,7 +315,7 @@ fn tools_list() -> Vec<Value> {
         f("get_insights", "Avisos automáticos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
-        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
+        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
         json!({ "name": "get_data_info", "description": "Rango de fechas y totales del historial cargado.", "inputSchema": { "type": "object", "properties": {} } }),
         {
             let mut schema = filter_schema();

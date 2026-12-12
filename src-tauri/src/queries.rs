@@ -854,6 +854,25 @@ mod tests {
     }
 
     #[test]
+    fn los_modelos_locales_no_cuentan_como_sin_precio() {
+        let conn = crate::db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        conn.execute(
+            "INSERT INTO calls (message_id,session_id,ts,model,input_tokens,output_tokens,cost_reported)
+             VALUES ('m5','s3',9100,'llama3.1:8b',10,10,0.42),('m6','s3',9200,'phi-3-gguf',10,10,NULL)",
+            [],
+        )
+        .unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
+        let s = summary(&conn, &Filter::default(), 0).unwrap();
+        assert_eq!(s.unpriced_models, vec!["modelo-x".to_string()]);
+        assert!(
+            (s.cost_usd - 5.5).abs() < 1e-9,
+            "el local no suma su coste reportado"
+        );
+    }
+
+    #[test]
     fn filtros_por_agente_proyecto_y_periodo() {
         let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);

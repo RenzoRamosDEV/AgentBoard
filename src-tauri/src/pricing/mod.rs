@@ -8,6 +8,7 @@
 pub mod aliases;
 pub mod catalog;
 pub mod http;
+pub mod local;
 pub mod source;
 
 use crate::providers::CallRec;
@@ -122,7 +123,21 @@ fn entry_price(entry: &catalog::Entry) -> ModelPrice {
     (entry.rates, tier)
 }
 
-/// Un precio por modelo usado con precio en el catálogo.
+const LOCAL_SOURCE: &str = "local";
+const LOCAL_PRICE: ModelPrice = ([0.0; 5], None);
+
+/// Precio de un modelo y su origen: el del catálogo si es facturable; si no, el de un modelo
+/// local (gratis) o, en último caso, el del catálogo a cero.
+fn resolve_price(model: &str, catalog: &catalog::Catalog) -> Option<(ModelPrice, &'static str)> {
+    let entry = catalog.resolve(model);
+    match entry {
+        Some(entry) if entry.priced() => Some((entry_price(entry), entry.origin.as_str())),
+        _ if local::looks_like_local_model(model) => Some((LOCAL_PRICE, LOCAL_SOURCE)),
+        _ => entry.map(|entry| (entry_price(entry), entry.origin.as_str())),
+    }
+}
+
+/// Un precio por modelo usado con precio en el catálogo o local.
 fn wanted_prices(
     conn: &Connection,
     catalog: &catalog::Catalog,
@@ -131,8 +146,8 @@ fn wanted_prices(
     let mut stmt = conn.prepare("SELECT DISTINCT model FROM calls")?;
     for model in stmt.query_map([], |r| r.get::<_, String>(0))? {
         let model = model?;
-        if let Some(entry) = catalog.resolve(&model) {
-            want.insert(model, entry_price(entry));
+        if let Some((price, _)) = resolve_price(&model, catalog) {
+            want.insert(model, price);
         }
     }
     Ok(want)
@@ -167,16 +182,16 @@ fn write_price(conn: &Connection, sql: &str, model: &str, (base, tier): &ModelPr
     Ok(())
 }
 
-/// Guarda en `prices` el precio del catálogo de un modelo que aún no lo tiene y lo devuelve.
+/// Guarda en `prices` el precio (del catálogo o local) de un modelo que aún no lo tiene y lo
+/// devuelve.
 pub fn materialize_price(
     conn: &Connection,
     model: &str,
     catalog: &catalog::Catalog,
 ) -> Result<Option<ModelPrice>> {
-    let Some(entry) = catalog.resolve(model) else {
+    let Some((price, _)) = resolve_price(model, catalog) else {
         return Ok(None);
     };
-    let price = entry_price(entry);
     write_price(conn, INSERT_PRICE, model, &price)?;
     Ok(Some(price))
 }
@@ -217,8 +232,8 @@ pub struct PriceRow {
     pub model: String,
     /// `[entrada, salida, lectura caché, escritura 5 min, escritura 1 h]`; `None` si no hay precio.
     pub prices: Option<[f64; 5]>,
-    /// `litellm`, `snapshot`, `manual`, `modelsdev` (origen en el catálogo), `reported` (coste
-    /// del agente) o `missing`.
+    /// `litellm`, `snapshot`, `manual`, `modelsdev` (origen en el catálogo), `local` (modelo
+    /// local, gratis), `reported` (coste del agente) o `missing`.
     pub source: String,
     /// Llamadas y coste en el filtro (0 si el modelo no se usó).
     pub calls: i64,
@@ -227,13 +242,12 @@ pub struct PriceRow {
     pub opencode: bool,
 }
 
-/// Origen de un precio materializado: el de su entrada en el catálogo o, si ya no resuelve (catálogo
-/// cambiado y aún sin sincronizar), el del embebido.
+/// Origen de un precio materializado: el de su entrada en el catálogo (o `local`) o, si ya no
+/// resuelve (catálogo cambiado y aún sin sincronizar), el del embebido.
 fn catalog_source(model: &str, catalog: &catalog::Catalog) -> &'static str {
-    catalog
-        .resolve(model)
-        .or_else(|| catalog::Catalog::embedded().resolve(model))
-        .map_or("missing", |entry| entry.origin.as_str())
+    resolve_price(model, catalog)
+        .or_else(|| resolve_price(model, catalog::Catalog::embedded()))
+        .map_or("missing", |(_, source)| source)
 }
 
 /// Modelos usados en el filtro: sin precio primero, luego por llamadas y nombre.
@@ -1187,5 +1201,150 @@ pub(crate) mod tests {
         assert!(sync_prices(&conn, &test_catalog(4e-6)).unwrap());
         assert_eq!(spied(&conn), (vec![("gpt-x-preview".to_string(), 1)], 1));
         assert!((stored_cost(&conn, "b") - 4.0).abs() < 1e-9);
+    }
+
+    /// `q` con precio facturable y, a precio cero, `ollama/llama3.1:8b` (como las filas de
+    /// LiteLLM para Ollama) y `gratis-x`.
+    fn catalog_with_local_candidates() -> catalog::Catalog {
+        catalog::parse_litellm(
+            r#"{"q": {"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6},
+                "ollama/llama3.1:8b": {"input_cost_per_token": 0, "output_cost_per_token": 0},
+                "gratis-x": {"input_cost_per_token": 0, "output_cost_per_token": 0}}"#,
+            catalog::Origin::Litellm,
+        )
+        .unwrap()
+    }
+
+    /// Llamadas de un local con etiqueta que resuelve a precio cero, de uno con huella GGUF sin
+    /// entrada en el catálogo, de una variante `:thinking` con precio y de un modelo desconocido.
+    fn local_and_paid_calls(conn: &Connection) {
+        insert_call(conn, "l1", "llama3.1:8b", 1_000_000, 1_000);
+        insert_call(conn, "l2", "phi-3-gguf", 1_000, 1_000);
+        insert_call(conn, "p", "q:thinking", 1_000_000, 0);
+        insert_call(conn, "u", "modelo-inventado", 10, 10);
+        conn.execute_batch(
+            "UPDATE calls SET cost_reported = 0.42, cache_read = 5000, cache_write = 300,
+                              cache_write_1h = 100 WHERE message_id = 'l1';",
+        )
+        .unwrap();
+        sync_prices(conn, &catalog_with_local_candidates()).unwrap();
+    }
+
+    type StoredCost = (bool, f64, f64);
+
+    fn call_cost(conn: &Connection, id: &str) -> StoredCost {
+        conn.query_row(
+            "SELECT has_price, cost_usd, cache_savings_usd FROM call_costs WHERE message_id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn normalizar_conserva_la_etiqueta_y_la_cuantizacion() {
+        for (raw, expected) in [
+            ("ollama/Llama3.1:8B", "llama3.1:8b"),
+            ("qwen3.6:35b-a3b-bf16", "qwen3.6:35b-a3b-bf16"),
+            (
+                "lmstudio/Mistral-7B-Instruct-Q4_K_M",
+                "mistral-7b-instruct-q4_k_m",
+            ),
+            ("phi-3-gguf", "phi-3-gguf"),
+        ] {
+            assert_eq!(normalize_model(raw), expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn un_modelo_local_cuesta_cero_aunque_reporte_coste() {
+        let conn = db::open_in_memory().unwrap();
+        local_and_paid_calls(&conn);
+        assert_eq!(call_cost(&conn, "l1"), (true, 0.0, 0.0));
+        assert_eq!(call_cost(&conn, "l2"), (true, 0.0, 0.0));
+    }
+
+    #[test]
+    fn un_modelo_local_se_materializa_con_tarifas_a_cero_y_sin_tramo() {
+        let conn = db::open_in_memory().unwrap();
+        local_and_paid_calls(&conn);
+        let prices = stored_prices(&conn).unwrap();
+        for model in ["llama3.1:8b", "phi-3-gguf"] {
+            assert_eq!(
+                prices.get(&(model.to_string(), 0)),
+                Some(&([0.0; 5], None)),
+                "{model}"
+            );
+        }
+        assert!(!prices.contains_key(&("modelo-inventado".to_string(), 0)));
+    }
+
+    #[test]
+    fn con_precio_facturable_en_el_catalogo_no_es_local() {
+        let conn = db::open_in_memory().unwrap();
+        local_and_paid_calls(&conn);
+        let (has_price, cost, _) = call_cost(&conn, "p");
+        assert!(has_price);
+        assert!((cost - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn materializar_un_local_en_la_ingesta_da_tarifas_a_cero() {
+        let conn = db::open_in_memory().unwrap();
+        let catalog = catalog_with_local_candidates();
+        assert_eq!(
+            materialize_price(&conn, "phi-3-gguf", &catalog).unwrap(),
+            Some(([0.0; 5], None))
+        );
+        assert_eq!(
+            materialize_price(&conn, "llama3.1:8b", &catalog).unwrap(),
+            Some(([0.0; 5], None))
+        );
+        assert_eq!(
+            materialize_price(&conn, "modelo-inventado", &catalog).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn listado_con_el_origen_local() {
+        let conn = db::open_in_memory().unwrap();
+        local_and_paid_calls(&conn);
+        let rows =
+            list_prices(&conn, &Filter::default(), &catalog_with_local_candidates()).unwrap();
+        let sources: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| (r.model.as_str(), r.source.as_str()))
+            .collect();
+        assert_eq!(
+            sources,
+            vec![
+                ("modelo-inventado", "missing"),
+                ("llama3.1:8b", "local"),
+                ("phi-3-gguf", "local"),
+                ("q:thinking", "litellm"),
+            ]
+        );
+        assert_eq!((rows[1].prices, rows[1].cost_usd), (Some([0.0; 5]), 0.0));
+    }
+
+    #[test]
+    fn un_precio_cero_del_catalogo_sin_huellas_locales_conserva_su_origen() {
+        let conn = db::open_in_memory().unwrap();
+        insert_call(&conn, "g", "gratis-x", 10, 10);
+        let catalog = catalog_with_local_candidates();
+        sync_prices(&conn, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &catalog).unwrap();
+        assert_eq!(rows[0].source, "litellm");
+        assert_eq!(call_cost(&conn, "g"), (true, 0.0, 0.0));
+    }
+
+    #[test]
+    fn el_libro_de_precios_calcula_lo_mismo_que_la_formula_sql_para_un_local() {
+        let conn = db::open_in_memory().unwrap();
+        local_and_paid_calls(&conn);
+        let stored = assert_same_bits(&conn);
+        let local = stored.iter().find(|r| r.0 == "l1").unwrap();
+        assert_eq!((local.1, local.2, local.3), (true, 0.0, 0.0));
     }
 }

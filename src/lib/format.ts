@@ -1,4 +1,4 @@
-import { getLang, LOCALES } from "./i18n";
+import { getLang, LOCALES, t } from "./i18n";
 // Cifras al estilo $1,234.56 · 21.3K · 97.6%; los textos van en español.
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd4 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
@@ -34,6 +34,28 @@ export const fmt = {
     if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
     const s = Math.round(ms / 1000);
     return `${Math.floor(s / 60)} m ${String(s % 60).padStart(2, "0")} s`;
+  },
+  /** Tokens con unidad separada: «950», «141 k», «9.2 M», «1.5 B». */
+  tokens: (n: number) => {
+    const units: [number, string][] = [
+      [1e9, "B"],
+      [1e6, "M"],
+      [1e3, "k"],
+    ];
+    const hit = units.find(([v]) => Math.abs(n) >= v);
+    if (!hit) return int.format(n);
+    const x = n / hit[0];
+    return `${x >= 10 ? Math.round(x) : Math.round(x * 10) / 10} ${hit[1]}`;
+  },
+  /** Fecha de un commit: «hoy 20:41», «ayer 17:20» o «11 dic 12:30». */
+  commitDate: (ts: number, now = Date.now()) => {
+    const d = new Date(ts);
+    const n = new Date(now);
+    const dayStart = (x: Date, back = 0) => new Date(x.getFullYear(), x.getMonth(), x.getDate() - back).getTime();
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    if (ts >= dayStart(n)) return t("hoy {hora}", { hora: hm });
+    if (ts >= dayStart(n, 1)) return t("ayer {hora}", { hora: hm });
+    return `${d.toLocaleDateString(locale(), { day: "numeric", month: "short" }).replace(".", "")} ${hm}`;
   },
   day: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short" }),
   bytes: (n: number) => {

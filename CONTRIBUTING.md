@@ -163,7 +163,8 @@ src-tauri/src/
   providers/          un módulo por agente (trait Provider)
   ingest.rs           lectura incremental por offsets, sin duplicar
   queries.rs          consultas agregadas del dashboard
-  pricing.rs          precios por modelo (USD / millón de tokens)
+  pricing/            precios por modelo (USD / millón de tokens): catálogo de LiteLLM,
+                      caché pricing-cache.json, descarga y refresco cada 24 h
   watcher.rs          vigilante de archivos en vivo
 src-tauri/mcp/        crate del servidor MCP (stdio, JSON-RPC)
 openspec/             propuestas y especificaciones

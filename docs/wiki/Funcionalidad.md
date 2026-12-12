@@ -22,7 +22,7 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Skills & Agents** | Skills y subagentes invocados. |
 | **MCP Servers** | Servidores MCP usados y su actividad. |
 | **Agent Types** | Subagentes de todos los agentes (Claude Code, Codex, Gemini, OpenCode, Cursor…), por agente y tipo, con su coste. |
-| **Precios y presupuestos** | Precios por modelo editables (origen: por defecto, editado, coste del agente o falta precio), agrupados en secciones plegables (Claude, GPT, OpenCode y Otros) y ordenados por familia y versión, con los que no tienen precio arriba; e importación desde JSON. Presupuestos mensual, diario y por proyecto o agente con su progreso. |
+| **Precios y presupuestos** | Precios por modelo de solo lectura, sacados del catálogo de LiteLLM (origen: LiteLLM, snapshot, manual, models.dev, coste del agente o falta precio), agrupados en secciones plegables (Claude, GPT, OpenCode y Otros) y ordenados por familia y versión, con los que no tienen precio arriba; estado del catálogo (en vivo, en caché o integrado, con su fecha) y botón «Actualizar precios». Presupuestos mensual, diario y por proyecto o agente con su progreso. |
 
 ## Hoy en directo
 
@@ -75,8 +75,10 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
 - **Avisos de presupuesto.** Notificación nativa al llegar al 80 % y al 100 % de cada
   presupuesto: mensual y por proyecto o agente (sobre la proyección del mes) y diario (sobre el
   gasto de hoy).
-- **Precios propios.** Los precios editados se guardan en `settings.json` y recalculan todos los
-  costes al momento, en la app y en el servidor MCP.
+- **Catálogo de precios.** Los precios salen del catálogo público de LiteLLM: la app lo descarga
+  en segundo plano como mucho una vez cada 24 h (o al pulsar «Actualizar precios»), lo guarda en
+  `pricing-cache.json` y, sin red, usa la última caché o el catálogo integrado. Un catálogo nuevo
+  recalcula los costes al momento; el servidor MCP usa la misma caché sin descargar nada.
 - **Exportar.** Las llamadas del filtro activo a CSV o JSON desde la barra superior o Ajustes.
 - **Aspecto e idiomas.** Un único tema oscuro (Grafito); interfaz en español, inglés, portugués
   o francés (o el idioma del sistema).

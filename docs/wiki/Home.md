@@ -7,11 +7,12 @@ el ordenador.
 
 El proyecto nace de una idea sencilla: los agentes de código generan mucha actividad (llamadas,
 tokens, sesiones, herramientas, comandos) y un gasto que normalmente queda repartido y opaco.
-AgentBoard lo reúne en un único panel, sin enviar nada fuera de la máquina.
+AgentBoard lo reúne en un único panel, sin enviar tus datos fuera de la máquina.
 
 ## Principios
 
-- **Local y privado.** No usa proxy, ni claves de API, ni telemetría. Ningún dato sale del equipo.
+- **Local y privado.** No usa proxy, ni claves de API, ni telemetría. Ningún dato del usuario sale
+  del equipo: la única petición de red es un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h.
 - **Solo lectura.** Lee los logs existentes; no modifica el trabajo de los agentes.
 - **Caché local reconstruible.** Lo leído de los logs se guarda en una caché SQLite en la carpeta
   de datos del usuario (solo legible por él) para que el arranque lea solo lo nuevo. Solo contiene

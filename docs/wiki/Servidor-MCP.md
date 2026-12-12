@@ -54,7 +54,7 @@ Casi todas aceptan un filtro opcional: `period` (`today`, `7d`, `30d`, `60d`, `9
 | `get_tools` / `get_shell_commands` | Uso y errores por herramienta o comando. |
 | `get_skills` / `get_mcp_servers` / `get_agent_types` | Skills y subagentes, servidores MCP y tipos de subagente. |
 | `get_daily` / `get_hourly` | Serie por día o por hora local (coste, llamadas, sesiones, tokens). |
-| `get_prices` | Precios por modelo con su origen y su uso en el periodo. |
+| `get_prices` | `{catalog, updatedAt, prices}`: el catálogo vigente (`cache` o `snapshot`, nunca descarga) con su fecha en epoch ms y, por cada modelo usado en el periodo (primero los que no tienen precio), sus cinco precios, su origen (`litellm`, `snapshot`, `manual`, `modelsdev`, `reported` o `missing`), llamadas y coste. |
 | `list_agents` / `list_projects` | Detectados en la máquina, con su coste. |
 | `get_data_info` | Rango de fechas y totales del historial. |
 | `get_projects` | Proyectos del periodo (agrupados por repo), del más caro al más barato: agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste. |

@@ -7,7 +7,8 @@
 **El panel de coste y actividad de tus agentes de código, en local.**
 
 Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini y OpenCode
-—y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Nada sale de la máquina.
+—y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Tus datos no salen de la
+máquina; la única petición de red es un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h.
 
 **[Documentación](https://docs.portafolio-renzoramos.com/agentboard/) · [Descargar](https://github.com/RenzoRamosDEV/AgentBoard/releases/latest)**
 
@@ -38,7 +39,8 @@ deja registros (logs) en el ordenador; AgentBoard los **lee, los cruza y los pre
 panel con coste, tokens, sesiones, actividad, herramientas, modelos y proyectos. Todo el trabajo
 ocurre en la máquina:
 
-- **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato sale del equipo.
+- **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato tuyo sale del
+  equipo: la única petición de red es un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h.
 - **Solo lectura** — lee los logs que ya existen; no toca ni interfiere con el trabajo de los agentes.
 - **Caché local reconstruible** — lo leído de los logs se guarda en una caché **SQLite** en la
   carpeta de datos del usuario, solo legible por él, para que el arranque lea solo lo nuevo. Solo
@@ -74,7 +76,7 @@ ocurre en la máquina:
 | **By Project** | **By Model** |
 | <img src="docs/screenshots/by-project.png" alt="Coste por proyecto con sesiones, llamadas y overhead de contexto" width="100%"> | <img src="docs/screenshots/by-model.png" alt="Coste, llamadas, cache hit y 1-shot por modelo" width="100%"> |
 | **Proyectos** | **Precios y presupuestos** |
-| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo editables y agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%"> |
+| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo del catálogo, agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%"> |
 
 ---
 
@@ -118,8 +120,11 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 
 - Modelos agrupados en secciones plegables (**Claude**, **GPT**, **OpenCode** y **Otros**),
   ordenados por familia y versión; los que **no tienen precio** quedan arriba.
-- Precios editables (USD por millón de tokens, con lectura y escritura de caché), modelos añadidos
-  a mano o **importados desde JSON**; cualquier cambio recalcula los costes al momento.
+- Precios de solo lectura (USD por millón de tokens, con lectura y escritura de caché) del
+  **catálogo de LiteLLM**, con el **origen** de cada uno (LiteLLM, snapshot, manual, models.dev,
+  coste del agente o falta precio).
+- **Estado del catálogo** (en vivo, en caché o integrado, con su fecha) y botón **«Actualizar
+  precios»**; un catálogo nuevo recalcula los costes al momento.
 - **Presupuestos** mensual, diario y por proyecto o agente, con avisos al 80 % y al 100 %.
 
 ### Además
@@ -172,7 +177,8 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 - **Caché fiel a los logs**: si un log desaparece, se sustituye o encoge, sus datos se retiran y
   la caché dice lo mismo que leer los logs presentes desde cero.
 - **Consultas** agregadas (SQL) que alimentan cada apartado, respetando el filtro común.
-- **Precios** por modelo para calcular coste y ahorro por caché.
+- **Precios** por modelo del catálogo de LiteLLM (caché de 24 h o integrado) para calcular coste
+  y ahorro por caché.
 - **Servidor MCP** aparte que reutiliza todo lo anterior.
 
 Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -197,11 +203,13 @@ en cuanto existan. El texto de los prompts y las respuestas no se guarda en ning
 
 | Sistema | Ruta |
 | --- | --- |
-| Linux | `~/.local/share/agentboard/cache.sqlite` (o `$XDG_DATA_HOME/agentboard/`) |
-| macOS | `~/Library/Application Support/agentboard/cache.sqlite` |
-| Windows | `%APPDATA%\agentboard\cache.sqlite` |
+| Linux | `~/.local/share/agentboard/cache.sqlite` y `pricing-cache.json` (o en `$XDG_DATA_HOME/agentboard/`) |
+| macOS | `~/Library/Application Support/agentboard/cache.sqlite` y `pricing-cache.json` |
+| Windows | `%APPDATA%\agentboard\cache.sqlite` y `pricing-cache.json` |
 
-Junto a ella pueden aparecer `cache.sqlite-wal` y `cache.sqlite-shm`. En Unix la carpeta es `0700`
+Junto a ella pueden aparecer `cache.sqlite-wal` y `cache.sqlite-shm`. `pricing-cache.json` es la
+copia del catálogo de precios de LiteLLM (se descarga como mucho una vez cada 24 h; si se borra,
+se usa el catálogo integrado hasta la siguiente descarga). En Unix la carpeta es `0700`
 y los archivos `0600`. Para borrarla: **Ajustes → Datos → Reconstruir caché**, activar **«Solo
 memoria»** (la borra y deja de guardarla) o, con la app cerrada, borrar esos tres archivos. Si la
 caché está dañada o es de otra versión, la app la borra y la reconstruye sola. Si se vuelve a una

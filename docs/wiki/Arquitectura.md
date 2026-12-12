@@ -13,7 +13,7 @@ binario nativo para Linux, Windows y macOS.
   se borra y se reconstruye leyendo los logs (no se migra). Si no se puede crear en disco, la
   sesión sigue en memoria. Un error de corrupción en ejecución pide una reconstrucción.
 - **Escritor único y lectores aparte.** El hilo de ingesta (`ingest_thread.rs`) es el único que
-  escribe: escaneos, cambios de precios y reconstrucciones, en transacciones por lote (5 000
+  escribe: escaneos, sincronizaciones de precios con el catálogo y reconstrucciones, en transacciones por lote (5 000
   filas o 200 ms). Los comandos, la bandeja y los avisos leen por un conjunto de 2 conexiones de
   solo lectura (`ReadPool`): en disco no esperan al escritor ni al revés; en memoria, como mucho
   un lote o una consulta. Cada `COMMIT` sube un contador de generación de datos.
@@ -35,8 +35,15 @@ binario nativo para Linux, Windows y macOS.
   `message_id` para no duplicar.
 - **Consultas.** `queries.rs` resuelve las cifras del panel con agregaciones SQL (por agente,
   modelo, proyecto, actividad, herramienta…), siempre respetando el filtro común.
-- **Precios.** `pricing.rs` guarda el precio por modelo (USD por millón de tokens) y calcula
-  coste y ahorro por caché. Los modelos sin precio conocido cuentan como 0.
+- **Precios.** El módulo `pricing/` calcula coste y ahorro por caché con el precio de cada
+  modelo (USD por millón de tokens). `catalog.rs` lee el catálogo de LiteLLM y resuelve cada
+  modelo en cascada (nombre exacto, alias, prefijos de proveedor); `source.rs` elige el catálogo
+  vigente: al arrancar, la caché `pricing-cache.json` sea cual sea su edad o, sin ella, el
+  integrado (snapshot de LiteLLM más entradas manuales), y un hilo de fondo lo descarga
+  (`http.rs`) si la caché tiene más de 24 h o al pulsar «Actualizar precios». `sync_prices`
+  materializa en `prices` solo los modelos usados, con su tramo de contexto largo, tocando solo
+  las filas que cambian. Los modelos sin precio conocido cuentan como 0 (o con el coste que
+  reporta el agente). Los precios no se editan a mano.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.
   Descarta los eventos de solo acceso y las rutas que ningún provider reconoce (los `-wal`/`-shm`
   de una base SQLite cuentan como la base), agrupa los eventos **por archivo** (150 ms de calma,

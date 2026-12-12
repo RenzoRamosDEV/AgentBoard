@@ -39,11 +39,9 @@ pub type ModelPrice = (Rates, Option<(i64, Rates)>);
 
 impl PriceBook {
     pub fn load(conn: &Connection) -> Result<Self> {
-        let by_model = stored_prices(conn)?
-            .into_iter()
-            .map(|((model, _), price)| (model, price))
-            .collect();
-        Ok(Self { by_model })
+        Ok(Self {
+            by_model: current_prices(conn)?,
+        })
     }
 
     pub fn contains(&self, model: &str) -> bool {
@@ -83,6 +81,15 @@ impl PriceBook {
             },
         }
     }
+}
+
+/// El precio vigente (`valid_from = 0`) de cada modelo materializado.
+fn current_prices(conn: &Connection) -> Result<HashMap<String, ModelPrice>> {
+    Ok(stored_prices(conn)?
+        .into_iter()
+        .filter(|((_, from), _)| *from == 0)
+        .map(|((model, _), price)| (model, price))
+        .collect())
 }
 
 /// Filas de `prices` por `(modelo, valid_from)`.
@@ -236,9 +243,9 @@ pub fn list_prices(
     f: &Filter,
     catalog: &catalog::Catalog,
 ) -> Result<Vec<PriceRow>> {
-    let table: HashMap<String, Rates> = stored_prices(conn)?
+    let table: HashMap<String, Rates> = current_prices(conn)?
         .into_iter()
-        .map(|((model, _), (base, _))| (model, base))
+        .map(|(model, (base, _))| (model, base))
         .collect();
     let source = |model: &str, reported: bool| -> String {
         if table.contains_key(model) {
@@ -784,7 +791,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn el_coste_guardado_es_el_de_la_formula_de_la_vista_0004() {
+    fn el_coste_guardado_sigue_a_los_cambios_de_las_llamadas() {
         let conn = open_with_old_prices();
         varied_calls(&conn);
         assert_cost_matches_book(&conn);
@@ -979,6 +986,32 @@ pub(crate) mod tests {
         );
         assert_eq!((row("g-reportado").1, row("g-reportado").2), (true, 0.42));
         assert_eq!((row("h-sin-nada").1, row("h-sin-nada").2), (false, 0.0));
+    }
+
+    #[test]
+    fn solo_cuenta_el_precio_con_valid_from_cero() {
+        let conn = db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO prices (model, valid_from, input, output) VALUES
+               ('solo-antiguo', 5, 9.0, 0.0),
+               ('con-los-dos', 5, 9.0, 0.0),
+               ('con-los-dos', 0, 2.0, 0.0);",
+        )
+        .unwrap();
+        insert_call(&conn, "a", "solo-antiguo", 1_000_000, 0);
+        insert_call(&conn, "b", "con-los-dos", 1_000_000, 0);
+        let stored = assert_same_bits(&conn);
+        let row = |id: &str| stored.iter().find(|r| r.0 == id).unwrap().clone();
+        assert_eq!(
+            (row("a").1, row("a").2),
+            (false, 0.0),
+            "una fila antigua no es precio"
+        );
+        assert_eq!(
+            (row("b").1, row("b").2),
+            (true, 2.0),
+            "manda la de valid_from = 0"
+        );
     }
 
     #[test]

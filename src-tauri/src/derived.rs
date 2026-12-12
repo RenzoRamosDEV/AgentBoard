@@ -25,10 +25,10 @@ macro_rules! rate {
     };
 }
 
-/// Coste con el precio actual de cada modelo: si los tokens de prompt superan el umbral del tramo,
-/// todas las tarifas son las del tramo. Misma fórmula y orden de operaciones que la vista
-/// `call_costs` de la migración 0004 (mismo resultado en coma flotante); `pricing::PriceBook` la
-/// repite en Rust para el escritor de la ingesta.
+/// Coste con el precio actual de cada modelo (la fila con `valid_from = 0`): si los tokens de
+/// prompt superan el umbral del tramo, todas las tarifas son las del tramo. `pricing::PriceBook`
+/// repite la misma fórmula y el mismo orden de operaciones en Rust para el escritor de la ingesta
+/// (mismo resultado en coma flotante).
 const REFRESH_COSTS: &str = concat!(
     "UPDATE calls SET (has_price, cost_usd, cache_savings_usd) = (
        SELECT p.model IS NOT NULL OR calls.cost_reported IS NOT NULL,
@@ -49,7 +49,7 @@ const REFRESH_COSTS: &str = concat!(
     " - ",
     rate!("cache_read"),
     ") / 1e6, 0)
-       FROM (SELECT 1) LEFT JOIN prices p ON p.model = calls.model)
+       FROM (SELECT 1) LEFT JOIN prices p ON p.model = calls.model AND p.valid_from = 0)
      WHERE has_price IS NULL"
 );
 
@@ -722,8 +722,8 @@ mod tests {
                     8 => {
                         conn.execute(
                             "INSERT OR REPLACE INTO prices (model, valid_from, input, output, cache_read)
-                             VALUES (?1, ?2, ?3, 1.0, 0.1)",
-                            rusqlite::params![model, ts, rng.next(10) as f64 + 0.5],
+                             VALUES (?1, 0, ?2, 1.0, 0.1)",
+                            rusqlite::params![model, rng.next(10) as f64 + 0.5],
                         )
                         .unwrap();
                     }

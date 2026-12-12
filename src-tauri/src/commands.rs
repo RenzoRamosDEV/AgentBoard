@@ -299,10 +299,9 @@ pub async fn list_prices(
     state: tauri::State<'_, AppState>,
     filter: Option<Filter>,
 ) -> CmdResult<Vec<crate::pricing::PriceRow>> {
-    let overrides = run_blocking(|| Ok(settings::load().price_overrides)).await?;
     with_reader(&state, move |c| {
         let catalog = crate::pricing::source::current();
-        crate::pricing::list_prices(c, &filter.unwrap_or_default(), &overrides, &catalog.catalog)
+        crate::pricing::list_prices(c, &filter.unwrap_or_default(), &catalog.catalog)
     })
     .await
 }
@@ -356,10 +355,6 @@ pub async fn set_settings(
     .await?;
     // Al cambiar el presupuesto se vuelven a permitir los avisos.
     state.alerts.reset();
-    // Los precios del usuario recalculan los costes al momento (sin releer logs), en el escritor.
-    let overrides = saved.price_overrides.clone();
-    let ingest = state.ingest.clone();
-    run_blocking(move || ingest.apply_prices(overrides).map_err(anyhow::Error::msg)).await?;
     if let Some(mode) = cache_mode_change(
         previous.memory_only,
         saved.memory_only,

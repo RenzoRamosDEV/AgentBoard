@@ -7,15 +7,12 @@
 //! Registro (ejemplo Claude Code):
 //!   claude mcp add agentboard -- /ruta/a/agentboard-mcp
 
-use agentboard_lib::{
-    db, findings, ingest, pricing, providers, queries, sessions, settings, telemetry,
-};
+use agentboard_lib::{db, findings, ingest, pricing, providers, queries, sessions, telemetry};
 use anyhow::{anyhow, bail, Result};
 use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
-use std::sync::OnceLock;
 
 const PROTOCOL: &str = "2025-06-18";
 
@@ -59,12 +56,8 @@ fn scan() -> Result<Connection> {
         pricing::source::set_current(pricing::source::load_for_mcp(&dir));
     }
     let mut conn = db::open_in_memory()?;
-    // Mismos precios que la app: los del catálogo más los que fijó el usuario en Ajustes.
-    pricing::sync_prices(
-        &conn,
-        price_overrides(),
-        &pricing::source::current().catalog,
-    )?;
+    // Mismos precios que la app: los del catálogo vigente.
+    pricing::sync_prices(&conn, &pricing::source::current().catalog)?;
     ingest::scan_all(&mut conn, &providers::all())?;
     Ok(conn)
 }
@@ -79,16 +72,8 @@ fn prices_response(
     Ok(json!({
         "catalog": status.catalog,
         "updatedAt": status.updated_at,
-        "prices": pricing::list_prices(conn, f, price_overrides(), &catalog.catalog)?,
+        "prices": pricing::list_prices(conn, f, &catalog.catalog)?,
     }))
-}
-
-/// Precios fijados por el usuario en Ajustes, cargados una sola vez: `get_prices` etiqueta
-/// como `edited` exactamente los mismos precios que se aplicaron a la base al arrancar.
-static PRICE_OVERRIDES: OnceLock<Vec<settings::PriceOverride>> = OnceLock::new();
-
-fn price_overrides() -> &'static [settings::PriceOverride] {
-    PRICE_OVERRIDES.get_or_init(|| settings::load().price_overrides)
 }
 
 /// Enruta un mensaje JSON-RPC. Devuelve `None` para notificaciones (sin `id`, sin respuesta).
@@ -332,7 +317,7 @@ fn tools_list() -> Vec<Value> {
         f("get_insights", "Avisos automáticos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
-        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, edited, reported o missing) y su uso en el periodo: los modelos usados (primero los que no tienen precio) y después los editados sin uso."),
+        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
         json!({ "name": "get_data_info", "description": "Rango de fechas y totales del historial cargado.", "inputSchema": { "type": "object", "properties": {} } }),
         {
             let mut schema = filter_schema();
@@ -420,7 +405,7 @@ mod tests {
                ('m2', 's2', {ts2}, 'modelo-fantasma', 1000000);"
         ))
         .unwrap();
-        pricing::sync_prices(&conn, &[], &pricing::source::current().catalog).unwrap();
+        pricing::sync_prices(&conn, &pricing::source::current().catalog).unwrap();
         conn
     }
 
@@ -484,8 +469,6 @@ mod tests {
 
     #[test]
     fn get_prices_da_precio_origen_y_uso() {
-        // Sin precios del usuario: el test no depende del settings.json de la máquina.
-        let _ = PRICE_OVERRIDES.set(Vec::new());
         let conn = base_sembrada();
         let respuesta = llama(&conn, "get_prices", json!({}));
         let filas = respuesta["prices"].as_array().unwrap();
@@ -522,7 +505,6 @@ mod tests {
 
     #[test]
     fn get_prices_indica_el_catalogo_y_su_fecha() {
-        let _ = PRICE_OVERRIDES.set(Vec::new());
         let conn = base_sembrada();
         let sin_cache = tempfile::tempdir().unwrap();
         let snapshot = pricing::source::load_for_mcp(sin_cache.path());

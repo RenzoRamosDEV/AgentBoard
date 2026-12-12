@@ -2,7 +2,7 @@
 //!
 //! Los precios salen del catálogo de LiteLLM (`catalog`), descargado en segundo plano con caché
 //! de 24 h o, sin red, del snapshot embebido (`source`). `prices` materializa solo los modelos
-//! usados y los que tienen precio del usuario (`sync_prices`), con su tramo de contexto largo; el
+//! usados (`sync_prices`), con su tramo de contexto largo; el
 //! coste de cada llamada se calcula con el precio actual, sin depender de su fecha.
 
 pub mod aliases;
@@ -12,7 +12,6 @@ pub mod source;
 
 use crate::providers::CallRec;
 use crate::queries::Filter;
-use crate::settings::PriceOverride;
 use anyhow::Result;
 use catalog::Rates;
 use rusqlite::{params, params_from_iter, Connection};
@@ -116,24 +115,9 @@ fn entry_price(entry: &catalog::Entry) -> ModelPrice {
     (entry.rates, tier)
 }
 
-fn override_price(p: &PriceOverride) -> ModelPrice {
-    (
-        [
-            p.input,
-            p.output,
-            p.cache_read,
-            p.cache_write,
-            p.cache_write_1h,
-        ],
-        None,
-    )
-}
-
-/// Un precio por modelo usado con precio en el catálogo y por modelo con precio del usuario, que
-/// sustituye al del catálogo (tramo incluido).
+/// Un precio por modelo usado con precio en el catálogo.
 fn wanted_prices(
     conn: &Connection,
-    overrides: &[PriceOverride],
     catalog: &catalog::Catalog,
 ) -> Result<BTreeMap<String, ModelPrice>> {
     let mut want = BTreeMap::new();
@@ -143,9 +127,6 @@ fn wanted_prices(
         if let Some(entry) = catalog.resolve(&model) {
             want.insert(model, entry_price(entry));
         }
-    }
-    for p in overrides {
-        want.insert(normalize_model(&p.model), override_price(p));
     }
     Ok(want)
 }
@@ -193,18 +174,13 @@ pub fn materialize_price(
     Ok(Some(price))
 }
 
-/// Deja en `prices` un precio (con `valid_from = 0`) por modelo usado con precio y por precio del
-/// usuario, tocando solo las filas que cambian: los disparadores dejan pendiente el coste de las
-/// llamadas de esos modelos y `derived::refresh` lo recalcula en la misma transacción. Devuelve
-/// si escribió algo.
+/// Deja en `prices` un precio (con `valid_from = 0`) por modelo usado con precio, tocando solo
+/// las filas que cambian: los disparadores dejan pendiente el coste de las llamadas de esos
+/// modelos y `derived::refresh` lo recalcula en la misma transacción. Devuelve si escribió algo.
 #[tracing::instrument(level = "debug", skip_all)]
-pub fn sync_prices(
-    conn: &Connection,
-    overrides: &[PriceOverride],
-    catalog: &catalog::Catalog,
-) -> Result<bool> {
+pub fn sync_prices(conn: &Connection, catalog: &catalog::Catalog) -> Result<bool> {
     let tx = conn.unchecked_transaction()?;
-    let want = wanted_prices(&tx, overrides, catalog)?;
+    let want = wanted_prices(&tx, catalog)?;
     let have = stored_prices(&tx)?;
     let mut wrote = false;
     for (model, from) in have.keys() {
@@ -234,8 +210,8 @@ pub struct PriceRow {
     pub model: String,
     /// `[entrada, salida, lectura caché, escritura 5 min, escritura 1 h]`; `None` si no hay precio.
     pub prices: Option<[f64; 5]>,
-    /// `litellm`, `snapshot`, `manual`, `modelsdev` (origen en el catálogo), `edited`, `reported`
-    /// (coste del agente) o `missing`.
+    /// `litellm`, `snapshot`, `manual`, `modelsdev` (origen en el catálogo), `reported` (coste
+    /// del agente) o `missing`.
     pub source: String,
     /// Llamadas y coste en el filtro (0 si el modelo no se usó).
     pub calls: i64,
@@ -253,27 +229,19 @@ fn catalog_source(model: &str, catalog: &catalog::Catalog) -> &'static str {
         .map_or("missing", |entry| entry.origin.as_str())
 }
 
-/// Modelos usados en el filtro (sin precio primero, luego por llamadas y nombre) y después los
-/// editados sin uso en el filtro, por nombre.
+/// Modelos usados en el filtro: sin precio primero, luego por llamadas y nombre.
 #[tracing::instrument(level = "debug", skip_all)]
 pub fn list_prices(
     conn: &Connection,
     f: &Filter,
-    overrides: &[PriceOverride],
     catalog: &catalog::Catalog,
 ) -> Result<Vec<PriceRow>> {
-    let edited: HashSet<String> = overrides
-        .iter()
-        .map(|p| normalize_model(&p.model))
-        .collect();
     let table: HashMap<String, Rates> = stored_prices(conn)?
         .into_iter()
         .map(|((model, _), (base, _))| (model, base))
         .collect();
     let source = |model: &str, reported: bool| -> String {
-        if edited.contains(model) {
-            "edited".into()
-        } else if table.contains_key(model) {
+        if table.contains_key(model) {
             catalog_source(model, catalog).into()
         } else if reported {
             "reported".into()
@@ -316,21 +284,6 @@ pub fn list_prices(
             .then(b.calls.cmp(&a.calls))
             .then(a.model.cmp(&b.model))
     });
-    let seen: HashSet<String> = used.iter().map(|r| r.model.clone()).collect();
-    let mut unused_edited: Vec<PriceRow> = edited
-        .iter()
-        .filter(|m| !seen.contains(*m))
-        .map(|m| PriceRow {
-            model: m.clone(),
-            prices: table.get(m).copied(),
-            source: "edited".into(),
-            calls: 0,
-            cost_usd: 0.0,
-            opencode: opencode.contains(m),
-        })
-        .collect();
-    unused_edited.sort_by(|a, b| a.model.cmp(&b.model));
-    used.extend(unused_edited);
     Ok(used)
 }
 
@@ -505,43 +458,6 @@ pub(crate) mod tests {
         conn
     }
 
-    fn price(model: &str, input: f64) -> PriceOverride {
-        PriceOverride {
-            model: model.into(),
-            input,
-            output: 0.0,
-            cache_read: 0.0,
-            cache_write: 0.0,
-            cache_write_1h: 0.0,
-        }
-    }
-
-    #[test]
-    fn precio_del_usuario_completa_y_sustituye() {
-        let conn = open_with_old_prices();
-        insert_call(&conn, "a", "kimi-k2", 1_000_000, 0);
-        insert_call(&conn, "b", "claude-sonnet-4-5", 1_000_000, 0);
-        assert_eq!(cost(&conn, "a"), 0.0);
-        sync_prices(
-            &conn,
-            &[price("kimi-k2", 1.0), price("claude-sonnet-4-5", 2.0)],
-            &old_table(),
-        )
-        .unwrap();
-        assert!(
-            (cost(&conn, "a") - 1.0).abs() < 1e-9,
-            "modelo sin precio completado"
-        );
-        assert!(
-            (cost(&conn, "b") - 2.0).abs() < 1e-9,
-            "sustituye al de por defecto"
-        );
-        // Restablecer: sin precios del usuario vuelve el de por defecto (3 USD) y kimi a 0.
-        sync_prices(&conn, &[], &old_table()).unwrap();
-        assert!((cost(&conn, "b") - 3.0).abs() < 1e-9);
-        assert_eq!(cost(&conn, "a"), 0.0);
-    }
-
     /// Catálogo con una entrada de cada origen: descargada, del snapshot, manual y de models.dev.
     fn catalog_of_every_origin() -> catalog::Catalog {
         let row = r#"{"input_cost_per_token": 1e-6, "output_cost_per_token": 2e-6}"#;
@@ -569,7 +485,6 @@ pub(crate) mod tests {
             "m-snap",
             "m-manual",
             "m-modelsdev",
-            "m-editado",
             "kimi-k2",
             "big-pickle",
         ]
@@ -583,43 +498,35 @@ pub(crate) mod tests {
             [],
         )
         .unwrap();
-        let overrides = [price("m-editado", 0.5)];
         let catalog = catalog_of_every_origin();
-        sync_prices(&conn, &overrides, &catalog).unwrap();
-        let rows = list_prices(&conn, &Filter::default(), &overrides, &catalog).unwrap();
+        sync_prices(&conn, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &catalog).unwrap();
         let source = |m: &str| rows.iter().find(|r| r.model == m).unwrap().source.clone();
         for (model, expected) in [
             ("m-live", "litellm"),
             ("m-snap", "snapshot"),
             ("m-manual", "manual"),
             ("m-modelsdev", "modelsdev"),
-            ("m-editado", "edited"),
             ("big-pickle", "reported"),
             ("kimi-k2", "missing"),
         ] {
             assert_eq!(source(model), expected, "{model}");
         }
-        let edited = rows.iter().find(|r| r.model == "m-editado").unwrap();
-        assert_eq!(edited.prices.unwrap()[0], 0.5);
-        assert_eq!(rows.len(), 7);
+        assert_eq!(rows.len(), 6);
     }
 
     #[test]
-    fn listado_sin_modelos_del_catalogo_sin_usar_y_con_editados_sin_uso() {
+    fn listado_solo_con_los_modelos_usados() {
         let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "a", "m-live", 10, 0);
-        let overrides = [price("kimi-k2", 1.0)];
         let catalog = catalog_of_every_origin();
-        sync_prices(&conn, &overrides, &catalog).unwrap();
-        let rows = list_prices(&conn, &Filter::default(), &overrides, &catalog).unwrap();
+        sync_prices(&conn, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &catalog).unwrap();
         let models: Vec<(&str, i64, &str)> = rows
             .iter()
             .map(|r| (r.model.as_str(), r.calls, r.source.as_str()))
             .collect();
-        assert_eq!(
-            models,
-            vec![("m-live", 1, "litellm"), ("kimi-k2", 0, "edited")]
-        );
+        assert_eq!(models, vec![("m-live", 1, "litellm")]);
     }
 
     #[test]
@@ -635,23 +542,11 @@ pub(crate) mod tests {
         ] {
             insert_call(&conn, id, model, 10, 0);
         }
-        let overrides = [price("b-editado", 1.0), price("a-editado", 1.0)];
         let catalog = catalog_of_every_origin();
-        sync_prices(&conn, &overrides, &catalog).unwrap();
-        let rows = list_prices(&conn, &Filter::default(), &overrides, &catalog).unwrap();
+        sync_prices(&conn, &catalog).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &catalog).unwrap();
         let order: Vec<&str> = rows.iter().map(|r| r.model.as_str()).collect();
-        assert_eq!(
-            order,
-            vec![
-                "alfa",
-                "zeta",
-                "m-live",
-                "m-manual",
-                "m-snap",
-                "a-editado",
-                "b-editado"
-            ]
-        );
+        assert_eq!(order, vec!["alfa", "zeta", "m-live", "m-manual", "m-snap"]);
     }
 
     #[test]
@@ -664,7 +559,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         let empty = catalog::parse_litellm("{}", catalog::Origin::Litellm).unwrap();
-        let rows = list_prices(&conn, &Filter::default(), &[], &empty).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &empty).unwrap();
         let source = |m: &str| rows.iter().find(|r| r.model == m).unwrap().source.clone();
         let embedded = catalog::Catalog::embedded()
             .resolve("claude-opus-4-1")
@@ -687,19 +582,25 @@ pub(crate) mod tests {
                       ('c', 'otra', 5000, 'claude-sonnet-4-5', 10, NULL);",
         )
         .unwrap();
-        // gemini-2.5-pro editado: aparece aunque el filtro deje fuera su única llamada.
-        let overrides = [price("gemini-2.5-pro", 1.0)];
-        sync_prices(&conn, &overrides, &old_table()).unwrap();
+        sync_prices(&conn, &old_table()).unwrap();
         let filter = Filter {
             from: Some(4000),
             ..Default::default()
         };
-        let rows = list_prices(&conn, &filter, &overrides, &old_table()).unwrap();
-        let by = |m: &str| rows.iter().find(|r| r.model == m).unwrap();
-        assert!(by("big-pickle").opencode);
-        assert_eq!(by("gemini-2.5-pro").calls, 0);
-        assert!(by("gemini-2.5-pro").opencode, "usado fuera del filtro");
-        assert!(!by("claude-sonnet-4-5").opencode, "solo desde otro agente");
+        let rows = list_prices(&conn, &filter, &old_table()).unwrap();
+        let by = |m: &str| rows.iter().find(|r| r.model == m);
+        assert!(by("big-pickle").unwrap().opencode);
+        assert!(by("gemini-2.5-pro").is_none(), "fuera del filtro no sale");
+        assert!(
+            !by("claude-sonnet-4-5").unwrap().opencode,
+            "solo desde otro agente"
+        );
+        let all = list_prices(&conn, &Filter::default(), &old_table()).unwrap();
+        assert!(
+            all.iter()
+                .any(|r| r.model == "gemini-2.5-pro" && r.opencode),
+            "usado desde OpenCode"
+        );
     }
 
     #[test]
@@ -936,19 +837,10 @@ pub(crate) mod tests {
     fn aplicar_los_mismos_precios_no_escribe_nada() {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
-        sync_prices(&conn, &[], &old_table()).unwrap();
+        sync_prices(&conn, &old_table()).unwrap();
         spy(&conn);
-        sync_prices(&conn, &[], &old_table()).unwrap();
+        sync_prices(&conn, &old_table()).unwrap();
         assert_eq!(spied(&conn), (vec![], 0));
-        let overrides = [price("claude-sonnet-4-5", 2.0), price("kimi-k2", 1.0)];
-        sync_prices(&conn, &overrides, &old_table()).unwrap();
-        assert_eq!(
-            spied(&conn).0,
-            vec![("claude-sonnet-4-5".to_string(), 3)],
-            "solo el modelo cambiado (kimi no tiene llamadas)"
-        );
-        sync_prices(&conn, &overrides, &old_table()).unwrap();
-        assert_eq!(spied(&conn), (vec![], 0), "los mismos precios del usuario");
         assert_cost_matches_book(&conn);
     }
 
@@ -956,7 +848,7 @@ pub(crate) mod tests {
     fn un_precio_por_defecto_distinto_recalcula_solo_ese_modelo() {
         let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
-        sync_prices(&conn, &[], &old_table()).unwrap();
+        sync_prices(&conn, &old_table()).unwrap();
         // Caché de una versión con otro precio por defecto de Haiku y sin el de Opus 4.5.
         conn.execute_batch(
             "UPDATE prices SET input = 99 WHERE model = 'claude-haiku-4-5';
@@ -964,7 +856,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         spy(&conn);
-        sync_prices(&conn, &[], &old_table()).unwrap();
+        sync_prices(&conn, &old_table()).unwrap();
         let (recalc, writes) = spied(&conn);
         assert_eq!(
             recalc,
@@ -1162,7 +1054,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn sincronizar_materializa_solo_lo_usado_y_lo_editado() {
+    fn sincronizar_materializa_solo_lo_usado() {
         let conn = db::open_in_memory().unwrap();
         used_models(&conn);
         conn.execute(
@@ -1170,14 +1062,13 @@ pub(crate) mod tests {
             [],
         )
         .unwrap();
-        let wrote = sync_prices(&conn, &[price("mi-modelo", 7.0)], &test_catalog(2e-6)).unwrap();
+        let wrote = sync_prices(&conn, &test_catalog(2e-6)).unwrap();
         assert!(wrote);
         assert_eq!(
             stored(&conn),
             vec![
                 ("claude-sonnet-4-5".into(), 0, 3.0, Some(200_000), Some(6.0)),
                 ("gpt-x-preview".into(), 0, 2.0, None, None),
-                ("mi-modelo".into(), 0, 7.0, None, None),
             ]
         );
         assert!((cost(&conn, "b") - 2.0).abs() < 1e-9);
@@ -1191,13 +1082,13 @@ pub(crate) mod tests {
     fn sincronizar_actualiza_las_filas_distintas() {
         let conn = db::open_in_memory().unwrap();
         used_models(&conn);
-        sync_prices(&conn, &[], &test_catalog(2e-6)).unwrap();
+        sync_prices(&conn, &test_catalog(2e-6)).unwrap();
         conn.execute(
             "UPDATE prices SET output = 99 WHERE model = 'gpt-x-preview'",
             [],
         )
         .unwrap();
-        assert!(sync_prices(&conn, &[], &test_catalog(2e-6)).unwrap());
+        assert!(sync_prices(&conn, &test_catalog(2e-6)).unwrap());
         let output: f64 = conn
             .query_row(
                 "SELECT output FROM prices WHERE model = 'gpt-x-preview'",
@@ -1212,11 +1103,10 @@ pub(crate) mod tests {
     fn refresco_sin_cambios_no_escribe_ni_recalcula() {
         let conn = db::open_in_memory().unwrap();
         used_models(&conn);
-        let overrides = [price("mi-modelo", 7.0)];
-        sync_prices(&conn, &overrides, &test_catalog(2e-6)).unwrap();
+        sync_prices(&conn, &test_catalog(2e-6)).unwrap();
         spy(&conn);
         let changes = conn.total_changes();
-        assert!(!sync_prices(&conn, &overrides, &test_catalog(2e-6)).unwrap());
+        assert!(!sync_prices(&conn, &test_catalog(2e-6)).unwrap());
         assert_eq!(conn.total_changes(), changes);
         let pending: i64 = conn
             .query_row(
@@ -1230,29 +1120,12 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn el_precio_del_usuario_quita_el_tramo() {
-        let conn = db::open_in_memory().unwrap();
-        used_models(&conn);
-        sync_prices(
-            &conn,
-            &[price("claude-sonnet-4-5", 1.0)],
-            &test_catalog(2e-6),
-        )
-        .unwrap();
-        assert_eq!(
-            stored(&conn)[0],
-            ("claude-sonnet-4-5".into(), 0, 1.0, None, None)
-        );
-        assert!((cost(&conn, "a") - 0.150_001).abs() < 1e-9, "sin tramo");
-    }
-
-    #[test]
     fn un_precio_nuevo_del_catalogo_recalcula_solo_ese_modelo() {
         let conn = db::open_in_memory().unwrap();
         used_models(&conn);
-        sync_prices(&conn, &[], &test_catalog(2e-6)).unwrap();
+        sync_prices(&conn, &test_catalog(2e-6)).unwrap();
         spy(&conn);
-        assert!(sync_prices(&conn, &[], &test_catalog(4e-6)).unwrap());
+        assert!(sync_prices(&conn, &test_catalog(4e-6)).unwrap());
         assert_eq!(spied(&conn), (vec![("gpt-x-preview".to_string(), 1)], 1));
         assert!((cost(&conn, "b") - 4.0).abs() < 1e-9);
     }

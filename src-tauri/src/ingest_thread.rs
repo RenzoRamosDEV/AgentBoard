@@ -1,6 +1,6 @@
 //! Hilo de ingesta: el único escritor de la base. Es dueño de la conexión de escritura y atiende
-//! por canal los escaneos (inicial y del vigilante, que se agrupan), los cambios de precios, que
-//! se aplican entre dos lotes aunque haya un escaneo en curso, y las reconstrucciones de la caché
+//! por canal los escaneos (inicial y del vigilante, que se agrupan), las sincronizaciones de
+//! precios, que se aplican entre dos lotes aunque haya un escaneo en curso, y las reconstrucciones de la caché
 //! (pedidas por el usuario o tras detectar una base dañada). Tras cada `COMMIT` sube la
 //! generación de datos, que invalida la caché de resultados.
 
@@ -10,7 +10,6 @@ use crate::db::{CacheMode, ReadPool, SharedReaders, Storage};
 use crate::derived::Touched;
 use crate::ingest::{self, BatchHooks, ScanStats};
 use crate::providers::Provider;
-use crate::settings::PriceOverride;
 use anyhow::Result;
 use rusqlite::Connection;
 use std::collections::{BTreeSet, VecDeque};
@@ -34,8 +33,7 @@ pub enum Job {
     Scan(Origen),
     /// Relectura dirigida de los archivos que avisó el vigilante.
     Rescan(BTreeSet<PathBuf>),
-    AplicarPrecios(Vec<PriceOverride>, Reply),
-    /// Sincroniza `prices` con el catálogo vigente (tras cambiarlo) y los precios del usuario.
+    /// Sincroniza `prices` con el catálogo vigente (tras cambiarlo).
     SincronizarPrecios(Option<Reply>),
     /// Vacía la caché (en el modo pedido o, sin él, el actual) y vuelve a leer todos los logs.
     Reconstruir(Option<CacheMode>, Option<Reply>),
@@ -76,18 +74,8 @@ impl IngestHandle {
         let _ = self.0.send(Job::Rescan(paths));
     }
 
-    /// Aplica los precios del usuario y espera a que estén confirmados (bloquea: desde un
-    /// comando, dentro de `spawn_blocking`).
-    pub fn apply_prices(&self, overrides: Vec<PriceOverride>) -> Result<(), String> {
-        let (tx, rx) = mpsc::channel();
-        self.0
-            .send(Job::AplicarPrecios(overrides, tx))
-            .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
-        rx.recv()
-            .map_err(|_| "el hilo de ingesta no respondió".to_string())?
-    }
-
-    /// Sincroniza los precios con el catálogo vigente y espera a que estén confirmados (bloquea).
+    /// Sincroniza los precios con el catálogo vigente y espera a que estén confirmados (bloquea:
+    /// desde un comando, dentro de `spawn_blocking`).
     pub fn sync_prices(&self) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         self.0
@@ -124,12 +112,10 @@ impl IngestHandle {
     }
 }
 
-/// Lo que posee el escritor: la base, el conjunto de lectores que publica y de dónde saca los
-/// precios del usuario al reconstruir.
+/// Lo que posee el escritor: la base, el conjunto de lectores que publica y a quién avisa.
 struct WriterState {
     storage: Storage,
     readers: SharedReaders,
-    prices: Box<dyn Fn() -> Vec<PriceOverride> + Send>,
     on_change: Box<OnChange>,
 }
 
@@ -155,20 +141,11 @@ impl IngestThread {
     pub fn spawn(
         storage: Storage,
         readers: SharedReaders,
-        prices: impl Fn() -> Vec<PriceOverride> + Send + 'static,
         providers: Vec<Box<dyn Provider>>,
         generation: Arc<DataGeneration>,
         on_done: impl FnMut(Origen, &ScanStats) + Send + 'static,
     ) -> IngestHandle {
-        Self::spawn_with_changes(
-            storage,
-            readers,
-            prices,
-            providers,
-            generation,
-            on_done,
-            |_, _| {},
-        )
+        Self::spawn_with_changes(storage, readers, providers, generation, on_done, |_, _| {})
     }
 
     /// `spawn` avisando a `on_change` tras cada transacción confirmada con cambios, con la
@@ -176,7 +153,6 @@ impl IngestThread {
     pub fn spawn_with_changes(
         storage: Storage,
         readers: SharedReaders,
-        prices: impl Fn() -> Vec<PriceOverride> + Send + 'static,
         providers: Vec<Box<dyn Provider>>,
         generation: Arc<DataGeneration>,
         on_done: impl FnMut(Origen, &ScanStats) + Send + 'static,
@@ -186,7 +162,6 @@ impl IngestThread {
         let state = WriterState {
             storage,
             readers,
-            prices: Box::new(prices),
             on_change: Box::new(on_change),
         };
         std::thread::spawn(move || run(rx, state, &providers, &generation, on_done));
@@ -198,7 +173,6 @@ impl IngestThread {
 /// reconstrucciones pedidos mientras tanto, al terminar.
 struct Between<'a> {
     rx: &'a Receiver<Job>,
-    prices: &'a (dyn Fn() -> Vec<PriceOverride> + Send),
     generation: &'a DataGeneration,
     deferred: &'a mut VecDeque<Job>,
     on_change: &'a mut dyn FnMut(u64, &Touched),
@@ -222,13 +196,8 @@ impl BatchHooks for Between<'_> {
     fn waiting(&mut self, conn: &mut Connection) -> Result<()> {
         while let Ok(job) = self.rx.try_recv() {
             match job {
-                Job::AplicarPrecios(overrides, reply) => {
-                    if apply_prices(conn, &overrides, &reply) {
-                        self.changed(&Touched::everything());
-                    }
-                }
                 Job::SincronizarPrecios(reply) => {
-                    if sync_catalog(conn, &(self.prices)(), reply) {
+                    if sync_catalog(conn, reply) {
                         self.changed(&Touched::everything());
                     }
                 }
@@ -239,22 +208,10 @@ impl BatchHooks for Between<'_> {
     }
 }
 
-/// Aplica los precios y responde; devuelve si se confirmaron.
-fn apply_prices(conn: &Connection, overrides: &[PriceOverride], reply: &Reply) -> bool {
-    let catalog = crate::pricing::source::current();
-    let result = crate::pricing::sync_prices(conn, overrides, &catalog.catalog).map(|_| ());
-    if let Err(e) = &result {
-        tracing::error!("agentboard: no se pudieron aplicar los precios: {e:#}");
-    }
-    let ok = result.is_ok();
-    let _ = reply.send(result.map_err(|e| format!("{e:#}")));
-    ok
-}
-
 /// Sincroniza los precios con el catálogo vigente, responde si se pidió y devuelve si escribió.
-fn sync_catalog(conn: &Connection, overrides: &[PriceOverride], reply: Option<Reply>) -> bool {
+fn sync_catalog(conn: &Connection, reply: Option<Reply>) -> bool {
     let catalog = crate::pricing::source::current();
-    let result = crate::pricing::sync_prices(conn, overrides, &catalog.catalog);
+    let result = crate::pricing::sync_prices(conn, &catalog.catalog);
     if let Err(e) = &result {
         tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}");
     }
@@ -283,11 +240,7 @@ fn rebuild(
         crate::db::delete_cache_files(&old);
     }
     let storage = Storage::open(mode)?;
-    crate::pricing::sync_prices(
-        &storage.writer,
-        &(state.prices)(),
-        &crate::pricing::source::current().catalog,
-    )?;
+    crate::pricing::sync_prices(&storage.writer, &crate::pricing::source::current().catalog)?;
     publish(state, Arc::new(storage.readers(ReadPool::SIZE)?));
     state.storage = storage;
     state.changed(generation, &Touched::everything());
@@ -378,14 +331,8 @@ fn run(
         let mut pending = match job {
             Job::Scan(origen) => Pending::Full(origen),
             Job::Rescan(paths) => Pending::Paths(paths),
-            Job::AplicarPrecios(overrides, reply) => {
-                if apply_prices(&state.storage.writer, &overrides, &reply) {
-                    state.changed(generation, &Touched::everything());
-                }
-                continue;
-            }
             Job::SincronizarPrecios(reply) => {
-                if sync_catalog(&state.storage.writer, &(state.prices)(), reply) {
+                if sync_catalog(&state.storage.writer, reply) {
                     state.changed(generation, &Touched::everything());
                 }
                 continue;
@@ -411,13 +358,8 @@ fn run(
             match job {
                 Job::Scan(o) => pending = pending.absorb(Pending::Full(o)),
                 Job::Rescan(paths) => pending = pending.absorb(Pending::Paths(paths)),
-                Job::AplicarPrecios(overrides, reply) => {
-                    if apply_prices(&state.storage.writer, &overrides, &reply) {
-                        state.changed(generation, &Touched::everything());
-                    }
-                }
                 Job::SincronizarPrecios(reply) => {
-                    if sync_catalog(&state.storage.writer, &(state.prices)(), reply) {
+                    if sync_catalog(&state.storage.writer, reply) {
                         state.changed(generation, &Touched::everything());
                     }
                 }
@@ -433,7 +375,6 @@ fn run(
         let origen = pending.origen();
         let mut hooks = Between {
             rx: &rx,
-            prices: &*state.prices,
             generation,
             deferred: &mut deferred,
             on_change: &mut *state.on_change,
@@ -566,7 +507,7 @@ mod tests {
         on_done: impl FnMut(Origen, &ScanStats) + Send + 'static,
     ) -> IngestHandle {
         let readers = readers_of(&storage);
-        IngestThread::spawn(storage, readers, Vec::new, providers, generation, on_done)
+        IngestThread::spawn(storage, readers, providers, generation, on_done)
     }
 
     fn fake(fx: &Fixture) -> Vec<Box<dyn Provider>> {
@@ -582,6 +523,30 @@ mod tests {
             .unwrap()
             .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM calls", [], |r| r.get(0))?))
             .unwrap()
+    }
+
+    /// Precio de entrada de `claude-sonnet-4-5` (el modelo del proveedor de prueba) en el catálogo.
+    fn sonnet_catalog_input() -> f64 {
+        crate::pricing::source::current()
+            .catalog
+            .resolve("claude-sonnet-4-5")
+            .unwrap()
+            .rates[0]
+    }
+
+    /// Cambia por fuera del escritor el precio guardado de `claude-sonnet-4-5`, como una caché de
+    /// otra versión: la siguiente sincronización tiene que reescribirlo.
+    fn tamper_sonnet_price(fx: &Fixture) {
+        let db::Target::File(path) = &fx.target else {
+            unreachable!("la caché del fixture está en disco")
+        };
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute(
+                "UPDATE prices SET input = 99 WHERE model = 'claude-sonnet-4-5'",
+                [],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -616,7 +581,6 @@ mod tests {
         let writer = WriterState {
             storage: writer,
             readers,
-            prices: Box::new(Vec::new),
             on_change: Box::new(|_, _| {}),
         };
         run(
@@ -644,7 +608,6 @@ mod tests {
         let writer = WriterState {
             storage: writer,
             readers,
-            prices: Box::new(Vec::new),
             on_change: Box::new(|_, _| {}),
         };
         run(
@@ -698,7 +661,6 @@ mod tests {
         let handle = IngestThread::spawn_with_changes(
             storage,
             readers,
-            Vec::new,
             fake(&fx),
             Default::default(),
             move |_, s| done_tx.send(s.clone()).unwrap(),
@@ -722,7 +684,8 @@ mod tests {
         let stats = done_rx.recv_timeout(WAIT).unwrap();
         assert_eq!(stats.records, 0);
         assert!(change_rx.try_recv().is_err(), "sin cambios no se avisa");
-        handle.apply_prices(Vec::new()).unwrap();
+        tamper_sonnet_price(&fx);
+        handle.sync_prices().unwrap();
         let (_, touched) = change_rx.recv_timeout(WAIT).unwrap();
         assert!(touched.all, "los precios pueden cambiar todo");
     }
@@ -814,29 +777,19 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "a.log no se confirmó");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // El escaneo está parado a mitad (b.log): el cambio de precios no espera a que acabe.
+        // El escaneo está parado a mitad (b.log): la sincronización de precios no espera a que acabe.
+        tamper_sonnet_price(&fx);
         let (reply_tx, reply_rx) = mpsc::channel();
         let h = handle.clone();
-        std::thread::spawn(move || {
-            reply_tx
-                .send(h.apply_prices(vec![PriceOverride {
-                    model: "claude-sonnet-4-5".into(),
-                    input: 1.0,
-                    output: 0.0,
-                    cache_read: 0.0,
-                    cache_write: 0.0,
-                    cache_write_1h: 0.0,
-                }]))
-                .unwrap()
-        });
+        std::thread::spawn(move || reply_tx.send(h.sync_prices()).unwrap());
         assert_eq!(reply_rx.recv_timeout(WAIT).unwrap(), Ok(()));
         let cost: f64 = db::ReadPool::open(&fx.target, 1)
             .unwrap()
             .with(|c| Ok(c.query_row("SELECT SUM(cost_usd) FROM calls", [], |r| r.get(0))?))
             .unwrap();
         assert!(
-            (cost - 1.0).abs() < 1e-9,
-            "m1 ya con el precio nuevo: {cost}"
+            (cost - sonnet_catalog_input()).abs() < 1e-9,
+            "m1 ya con el precio del catálogo: {cost}"
         );
         proceed_tx.send(()).unwrap();
         let stats = done_rx.recv_timeout(WAIT).unwrap();
@@ -883,7 +836,6 @@ mod tests {
         let mut check = Check {
             inner: Between {
                 rx: &rx,
-                prices: &Vec::new,
                 generation: &generation,
                 deferred: &mut deferred,
                 on_change: &mut |_, _| {},
@@ -924,7 +876,6 @@ mod tests {
         let handle = IngestThread::spawn(
             storage,
             readers.clone(),
-            Vec::new,
             fake(&fx),
             Default::default(),
             move |origen, stats| tx.send((origen, stats.records)).unwrap(),
@@ -986,7 +937,6 @@ mod tests {
         let handle = IngestThread::spawn(
             storage,
             readers.clone(),
-            Vec::new,
             fake(&fx),
             Default::default(),
             move |origen, stats| tx.send((origen, stats.records)).unwrap(),
@@ -1034,7 +984,6 @@ mod tests {
         let handle = IngestThread::spawn(
             storage,
             readers.clone(),
-            Vec::new,
             providers,
             Default::default(),
             move |origen, _| tx.send(origen).unwrap(),
@@ -1064,7 +1013,8 @@ mod tests {
         writer
             .writer
             .execute_batch(
-                "CREATE TRIGGER sin_precios BEFORE INSERT ON prices WHEN NEW.model = 'modelo-nuevo'
+                "INSERT INTO prices (model, valid_from, input, output) VALUES ('modelo-viejo', 0, 1, 1);
+                 CREATE TRIGGER sin_borrar BEFORE DELETE ON prices
                    BEGIN SELECT RAISE(ABORT, 'no'); END;",
             )
             .unwrap();
@@ -1072,17 +1022,9 @@ mod tests {
         let handle = spawn(writer, fake(&fx), Default::default(), move |origen, _| {
             tx.send(origen).unwrap();
         });
-        let nuevo = PriceOverride {
-            model: "modelo-nuevo".into(),
-            input: 1.0,
-            output: 0.0,
-            cache_read: 0.0,
-            cache_write: 0.0,
-            cache_write_1h: 0.0,
-        };
         assert!(
-            handle.apply_prices(vec![nuevo]).is_err(),
-            "el precio nuevo no se puede escribir"
+            handle.sync_prices().is_err(),
+            "el precio sin uso no se puede borrar"
         );
         handle.request(Origen::Vigilante);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
@@ -1111,22 +1053,9 @@ mod tests {
                 })
                 .unwrap()
         };
-        let expected = crate::pricing::source::current()
-            .catalog
-            .resolve("claude-sonnet-4-5")
-            .unwrap()
-            .rates[0];
+        let expected = sonnet_catalog_input();
         assert_eq!(price(), expected, "la ingesta materializó el precio");
-        let db::Target::File(path) = &fx.target else {
-            unreachable!("la caché del fixture está en disco")
-        };
-        rusqlite::Connection::open(path)
-            .unwrap()
-            .execute(
-                "UPDATE prices SET input = 99 WHERE model = 'claude-sonnet-4-5'",
-                [],
-            )
-            .unwrap();
+        tamper_sonnet_price(&fx);
         let before = generation.get();
         handle.sync_prices().unwrap();
         assert_eq!(price(), expected);

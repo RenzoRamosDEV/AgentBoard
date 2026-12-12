@@ -977,7 +977,6 @@ pub fn query_outputs(conn: &Connection) -> Result<Vec<(String, String, serde_jso
             json_of(pricing::list_prices(
                 conn,
                 f,
-                &[],
                 &pricing::source::current().catalog,
             )?)?,
         );

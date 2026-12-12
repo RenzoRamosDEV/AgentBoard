@@ -6,6 +6,8 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Sin `deny_unknown_fields`: un `settings.json` antiguo con campos retirados (como
+/// `priceOverrides`) se sigue leyendo; esos campos se ignoran y no se vuelven a escribir.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -18,8 +20,6 @@ pub struct Settings {
     pub daily_budget: Option<f64>,
     /// Presupuestos mensuales de un proyecto o un agente.
     pub budgets: Vec<ScopedBudget>,
-    /// Precios fijados por el usuario; sustituyen a los de por defecto del modelo.
-    pub price_overrides: Vec<PriceOverride>,
     /// Avisar al llegar al 80 % de un presupuesto.
     #[serde(default = "yes")]
     pub alert_at_80: bool,
@@ -49,21 +49,6 @@ pub struct ScopedBudget {
     pub monthly: f64,
 }
 
-/// Precio de un modelo en USD por millón de tokens.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PriceOverride {
-    pub model: String,
-    pub input: f64,
-    pub output: f64,
-    #[serde(default)]
-    pub cache_read: f64,
-    #[serde(default)]
-    pub cache_write: f64,
-    #[serde(default)]
-    pub cache_write_1h: f64,
-}
-
 fn default_system() -> String {
     "system".into()
 }
@@ -75,7 +60,6 @@ impl Default for Settings {
             monthly_budget: None,
             daily_budget: None,
             budgets: Vec::new(),
-            price_overrides: Vec::new(),
             alert_at_80: true,
             alert_at_100: true,
             tray_shows_today: false,
@@ -106,28 +90,6 @@ impl Settings {
             }
             if !b.monthly.is_finite() || b.monthly <= 0.0 {
                 bail!("el presupuesto de {} debe ser mayor que 0", b.label);
-            }
-        }
-        let mut seen = std::collections::HashSet::new();
-        for p in &self.price_overrides {
-            if p.model.trim().is_empty() {
-                bail!("el precio necesita el nombre del modelo");
-            }
-            if !seen.insert(p.model.as_str()) {
-                bail!("el modelo {} tiene dos precios", p.model);
-            }
-            let values = [
-                p.input,
-                p.output,
-                p.cache_read,
-                p.cache_write,
-                p.cache_write_1h,
-            ];
-            if values.iter().any(|v| !v.is_finite() || *v < 0.0) {
-                bail!(
-                    "los precios de {} deben ser números mayores o iguales que 0",
-                    p.model
-                );
             }
         }
         Ok(())
@@ -198,17 +160,9 @@ mod tests {
     }
 
     #[test]
-    fn presupuestos_y_precios_del_usuario() {
+    fn presupuestos_del_usuario() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let price = PriceOverride {
-            model: "kimi-k2".into(),
-            input: 1.0,
-            output: 4.0,
-            cache_read: 0.1,
-            cache_write: 0.0,
-            cache_write_1h: 0.0,
-        };
         let s = Settings {
             daily_budget: Some(30.0),
             budgets: vec![ScopedBudget {
@@ -217,7 +171,6 @@ mod tests {
                 label: "Codex CLI".into(),
                 monthly: 60.0,
             }],
-            price_overrides: vec![price.clone()],
             ..Default::default()
         };
         save_to(&path, &s).unwrap();
@@ -228,8 +181,6 @@ mod tests {
             f(&mut x);
             save_to(&path, &x).is_err()
         };
-        assert!(bad(&|x| x.price_overrides[0].input = -1.0));
-        assert!(bad(&|x| x.price_overrides.push(price.clone())));
         assert!(bad(&|x| x.budgets[0].monthly = 0.0));
         assert!(bad(&|x| x.budgets[0].kind = "rama".into()));
         assert!(bad(&|x| x.daily_budget = Some(f64::NAN)));
@@ -254,6 +205,40 @@ mod tests {
             (s.monthly_budget, s.daily_budget, s.budgets.len()),
             (Some(40.0), None, 0)
         );
+    }
+
+    #[test]
+    fn ajustes_con_precios_editados_se_leen_y_al_guardar_se_descartan() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(
+            &path,
+            include_str!("../tests/data/settings-con-precios-editados.json"),
+        )
+        .unwrap();
+        let loaded = load_from(&path);
+        assert_eq!(
+            loaded,
+            Settings {
+                language: "es".into(),
+                monthly_budget: Some(40.0),
+                budgets: vec![ScopedBudget {
+                    kind: "agent".into(),
+                    key: "codex".into(),
+                    label: "Codex CLI".into(),
+                    monthly: 60.0,
+                }],
+                alert_at_100: false,
+                tray_shows_today: true,
+                ..Default::default()
+            },
+            "el resto de ajustes se conserva"
+        );
+        save_to(&path, &loaded).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("priceOverrides"), "{saved}");
+        assert!(!saved.contains("kimi-k2"), "{saved}");
+        assert_eq!(load_from(&path), loaded);
     }
 
     #[test]

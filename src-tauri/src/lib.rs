@@ -42,14 +42,11 @@ pub fn run() {
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
             let mode = db::startup_mode(settings::load().memory_only, db::default_cache_path());
             let storage = db::Storage::open(mode)?;
-            // Precios del catálogo embebido con los del usuario encima; con una caché existente
-            // solo se tocan los que cambiaron.
-            if let Err(e) = pricing::sync_prices(
-                &storage.writer,
-                &settings::load().price_overrides,
-                &pricing::source::current().catalog,
-            ) {
-                tracing::warn!("agentboard: no se pudieron aplicar los precios del usuario: {e:#}");
+            // Precios del catálogo vigente; con una caché existente solo se tocan los que cambiaron.
+            if let Err(e) =
+                pricing::sync_prices(&storage.writer, &pricing::source::current().catalog)
+            {
+                tracing::warn!("agentboard: no se pudieron sincronizar los precios: {e:#}");
             }
             let readers: commands::Readers =
                 Arc::new(RwLock::new(Arc::new(storage.readers(db::ReadPool::SIZE)?)));
@@ -110,7 +107,6 @@ pub fn run() {
             let ingest = IngestThread::spawn_with_changes(
                 storage,
                 readers.clone(),
-                || settings::load().price_overrides,
                 providers::all(),
                 generation.clone(),
                 move |origen, stats| {

@@ -334,7 +334,6 @@ fn live_app(args: &common::Args) -> Result<LiveApp> {
     let ingest = IngestThread::spawn_with_changes(
         storage,
         readers.clone(),
-        Vec::new,
         common::providers(&args.fixtures),
         Default::default(),
         move |origen, stats| {
@@ -767,7 +766,6 @@ fn warm(
     }
     agentboard_lib::pricing::sync_prices(
         &storage.writer,
-        &[],
         &agentboard_lib::pricing::source::current().catalog,
     )?;
     let readers = storage.readers(db::ReadPool::SIZE)?;

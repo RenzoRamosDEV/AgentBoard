@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type AgentRow, type BreakdownRow, type Filter, type PriceRow, type PriceSource, type PricingStatus, type ScopedBudget, type Settings } from "../lib/api";
 import { fmt } from "../lib/format";
-import { filterKey, useQuery } from "../lib/query";
+import { filterKey, queryStore, useQuery, type QueryStore } from "../lib/query";
 import { t } from "../lib/i18n";
 import { monthStart, projectMonth } from "../lib/period";
 import { BRANDS, brandOf, compareModels, type Brand } from "../lib/modelBrand";
@@ -26,6 +26,16 @@ const CATALOG_KINDS: Record<PricingStatus["catalog"], string> = { live: "en vivo
 /** «Catálogo: en caché · actualizado 12 dic 2026». */
 export function catalogStatusText(status: PricingStatus): string {
   return t("Catálogo: {origen} · actualizado {fecha}", { origen: t(CATALOG_KINDS[status.catalog]), fecha: fmt.date(status.updatedAt) });
+}
+
+/**
+ * Descarga el catálogo y deja obsoletas todas las consultas: los orígenes de la tabla salen del
+ * catálogo vigente y pueden cambiar aunque ningún precio cambie, sin esperar al aviso `data:changed`.
+ */
+export async function refreshCatalog(refresh: () => Promise<PricingStatus>, store: QueryStore = queryStore): Promise<PricingStatus> {
+  const status = await refresh();
+  store.invalidateAll();
+  return status;
 }
 
 /** Aviso de los modelos usados sin precio; `null` si no hay ninguno. */
@@ -161,7 +171,7 @@ export function Pricing({
     setRefreshing(true);
     setOpError(null);
     try {
-      setRefreshed(await api.refreshPrices());
+      setRefreshed(await refreshCatalog(api.refreshPrices));
       flash(t("Precios actualizados."));
     } catch (e) {
       setOpError(t("No se pudieron actualizar los precios: {e}", { e: String(e) }));

@@ -9,6 +9,7 @@
 use crate::db::{CacheMode, ReadPool, SharedReaders, Storage};
 use crate::derived::Touched;
 use crate::ingest::{self, BatchHooks, ScanStats};
+use crate::pricing::source::{CatalogState, PricingStatus};
 use crate::providers::Provider;
 use anyhow::Result;
 use rusqlite::Connection;
@@ -117,6 +118,36 @@ struct WriterState {
     storage: Storage,
     readers: SharedReaders,
     on_change: Box<OnChange>,
+    catalog: CatalogSync,
+}
+
+/// De dónde saca el escritor el catálogo vigente.
+type CatalogSource = dyn Fn() -> Arc<CatalogState> + Send;
+
+/// Sincronización de `prices` con el catálogo vigente, recordando con qué catálogo se hizo la
+/// última: un catálogo nuevo cambia el origen y la fecha que muestra la vista Precios aunque no
+/// cambie ningún precio, así que también se avisa.
+struct CatalogSync {
+    current: Box<CatalogSource>,
+    synced: PricingStatus,
+}
+
+impl CatalogSync {
+    fn of_current() -> Self {
+        Self {
+            current: Box::new(crate::pricing::source::current),
+            synced: crate::pricing::source::current().status(),
+        }
+    }
+
+    /// Sincroniza en `conn` y devuelve si escribió algo o si el catálogo es otro.
+    fn sync(&mut self, conn: &Connection) -> Result<bool> {
+        let catalog = (self.current)();
+        let wrote = crate::pricing::sync_prices(conn, &catalog.catalog)?;
+        let changed = catalog.status() != self.synced;
+        self.synced = catalog.status();
+        Ok(wrote || changed)
+    }
 }
 
 /// Aviso tras cada transacción confirmada con cambios: generación nueva y lo que cambió.
@@ -163,6 +194,7 @@ impl IngestThread {
             storage,
             readers,
             on_change: Box::new(on_change),
+            catalog: CatalogSync::of_current(),
         };
         std::thread::spawn(move || run(rx, state, &providers, &generation, on_done));
         IngestHandle(tx)
@@ -173,6 +205,7 @@ impl IngestThread {
 /// reconstrucciones pedidos mientras tanto, al terminar.
 struct Between<'a> {
     rx: &'a Receiver<Job>,
+    catalog: &'a mut CatalogSync,
     generation: &'a DataGeneration,
     deferred: &'a mut VecDeque<Job>,
     on_change: &'a mut dyn FnMut(u64, &Touched),
@@ -197,7 +230,7 @@ impl BatchHooks for Between<'_> {
         while let Ok(job) = self.rx.try_recv() {
             match job {
                 Job::SincronizarPrecios(reply) => {
-                    if sync_catalog(conn, reply) {
+                    if sync_catalog(self.catalog, conn, reply) {
                         self.changed(&Touched::everything());
                     }
                 }
@@ -208,18 +241,18 @@ impl BatchHooks for Between<'_> {
     }
 }
 
-/// Sincroniza los precios con el catálogo vigente, responde si se pidió y devuelve si escribió.
-fn sync_catalog(conn: &Connection, reply: Option<Reply>) -> bool {
-    let catalog = crate::pricing::source::current();
-    let result = crate::pricing::sync_prices(conn, &catalog.catalog);
+/// Sincroniza los precios con el catálogo vigente, responde si se pidió y devuelve si hay que
+/// avisar del cambio.
+fn sync_catalog(catalog: &mut CatalogSync, conn: &Connection, reply: Option<Reply>) -> bool {
+    let result = catalog.sync(conn);
     if let Err(e) = &result {
         tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}");
     }
-    let wrote = matches!(result, Ok(true));
+    let changed = matches!(result, Ok(true));
     if let Some(reply) = reply {
         let _ = reply.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
     }
-    wrote
+    changed
 }
 
 /// Vacía la caché: crea la base nueva (borrando antes los archivos si había caché en disco),
@@ -240,7 +273,7 @@ fn rebuild(
         crate::db::delete_cache_files(&old);
     }
     let storage = Storage::open(mode)?;
-    crate::pricing::sync_prices(&storage.writer, &crate::pricing::source::current().catalog)?;
+    state.catalog.sync(&storage.writer)?;
     publish(state, Arc::new(storage.readers(ReadPool::SIZE)?));
     state.storage = storage;
     state.changed(generation, &Touched::everything());
@@ -332,7 +365,7 @@ fn run(
             Job::Scan(origen) => Pending::Full(origen),
             Job::Rescan(paths) => Pending::Paths(paths),
             Job::SincronizarPrecios(reply) => {
-                if sync_catalog(&state.storage.writer, reply) {
+                if sync_catalog(&mut state.catalog, &state.storage.writer, reply) {
                     state.changed(generation, &Touched::everything());
                 }
                 continue;
@@ -359,7 +392,7 @@ fn run(
                 Job::Scan(o) => pending = pending.absorb(Pending::Full(o)),
                 Job::Rescan(paths) => pending = pending.absorb(Pending::Paths(paths)),
                 Job::SincronizarPrecios(reply) => {
-                    if sync_catalog(&state.storage.writer, reply) {
+                    if sync_catalog(&mut state.catalog, &state.storage.writer, reply) {
                         state.changed(generation, &Touched::everything());
                     }
                 }
@@ -375,6 +408,7 @@ fn run(
         let origen = pending.origen();
         let mut hooks = Between {
             rx: &rx,
+            catalog: &mut state.catalog,
             generation,
             deferred: &mut deferred,
             on_change: &mut *state.on_change,
@@ -582,6 +616,7 @@ mod tests {
             storage: writer,
             readers,
             on_change: Box::new(|_, _| {}),
+            catalog: CatalogSync::of_current(),
         };
         run(
             rx,
@@ -609,6 +644,7 @@ mod tests {
             storage: writer,
             readers,
             on_change: Box::new(|_, _| {}),
+            catalog: CatalogSync::of_current(),
         };
         run(
             rx,
@@ -833,9 +869,11 @@ mod tests {
                 self.inner.waiting(conn)
             }
         }
+        let mut catalog = CatalogSync::of_current();
         let mut check = Check {
             inner: Between {
                 rx: &rx,
+                catalog: &mut catalog,
                 generation: &generation,
                 deferred: &mut deferred,
                 on_change: &mut |_, _| {},
@@ -1029,6 +1067,50 @@ mod tests {
         handle.request(Origen::Vigilante);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
         assert_eq!(calls(&fx), 1);
+    }
+
+    /// Catálogos que devuelve el escritor en cada sincronización, en orden.
+    fn catalogs(states: Vec<CatalogState>) -> Box<CatalogSource> {
+        let queue = Mutex::new(VecDeque::from(states));
+        Box::new(move || Arc::new(queue.lock().unwrap().pop_front().unwrap()))
+    }
+
+    #[test]
+    fn un_catalogo_nuevo_avisa_aunque_no_cambie_ningun_precio() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let vigente = crate::pricing::source::embedded_state();
+        let misma_fecha = vigente.clone();
+        let otra_fecha = CatalogState {
+            updated_at: vigente.updated_at + 1,
+            ..vigente.clone()
+        };
+        let otro_tipo = CatalogState {
+            kind: crate::pricing::source::CatalogKind::Cache,
+            ..otra_fecha.clone()
+        };
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..4 {
+            tx.send(Job::SincronizarPrecios(None)).unwrap();
+        }
+        drop(tx);
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let seen = changes.clone();
+        let readers = readers_of(&writer);
+        let state = WriterState {
+            storage: writer,
+            readers,
+            on_change: Box::new(move |_, touched| seen.lock().unwrap().push(touched.all)),
+            catalog: CatalogSync {
+                current: catalogs(vec![misma_fecha, otra_fecha, otro_tipo.clone(), otro_tipo]),
+                synced: vigente.status(),
+            },
+        };
+        run(rx, state, &fake(&fx), &DataGeneration::default(), |_, _| {});
+        assert_eq!(
+            *changes.lock().unwrap(),
+            vec![true, true],
+            "el mismo catálogo no avisa; otra fecha u otro tipo, sí y de todo; repetido, ya no"
+        );
     }
 
     #[test]

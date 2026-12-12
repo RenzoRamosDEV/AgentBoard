@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { PriceRow, PriceSource } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { setLang } from "../../lib/i18n";
-import { catalogStatusText, formatPrice, groupPrices, missingPricesText, parsePrice, SOURCES } from "../Pricing";
+import { catalogStatusText, formatPrice, groupPrices, missingPricesText, parsePrice, refreshCatalog, SOURCES } from "../Pricing";
+import { createQueryStore } from "../../lib/query";
 
 describe("parsePrice", () => {
   it("acepta coma decimal y vacío como 0", () => {
@@ -123,3 +124,21 @@ describe("orígenes y catálogo", () => {
   });
 });
 
+
+describe("refreshCatalog", () => {
+  const status = { catalog: "live" as const, updatedAt: 1_800_000_000_000 };
+
+  it("tras actualizar el catálogo invalida las consultas, aunque no cambie ningún precio", async () => {
+    const store = createQueryStore();
+    const before = store.generation();
+    expect(await refreshCatalog(async () => status, store)).toEqual(status);
+    expect(store.generation()).toBeGreaterThan(before);
+  });
+
+  it("si la actualización falla no invalida nada y propaga el error", async () => {
+    const store = createQueryStore();
+    const before = store.generation();
+    await expect(refreshCatalog(async () => Promise.reject(new Error("HTTP 503")), store)).rejects.toThrow("HTTP 503");
+    expect(store.generation()).toBe(before);
+  });
+});

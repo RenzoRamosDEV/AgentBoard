@@ -345,10 +345,11 @@ fn derive_rates(published: Published, claude: bool) -> Rates {
     let input = per_million(published[0]).unwrap_or(0.0);
     let output = per_million(published[1]).unwrap_or(0.0);
     let read = per_million(published[2]).unwrap_or(input * CACHE_READ_FACTOR);
+    // Fuera de Claude (OpenAI, Gemini…) la escritura en caché no se cobra salvo que se publique.
     let write = per_million(published[3]).unwrap_or(if claude {
         input * CLAUDE_CACHE_WRITE_FACTOR
     } else {
-        input
+        0.0
     });
     [input, output, read, write, write * ONE_HOUR_WRITE_FACTOR]
 }
@@ -577,12 +578,34 @@ mod tests {
     }
 
     #[test]
-    fn modelo_no_claude_deriva_lectura_y_escritura_de_la_entrada() {
+    fn modelo_no_claude_sin_precio_de_escritura_no_cobra_la_escritura() {
+        for key in ["gpt-x", "openai/o3", "gemini/gemini-2.5-pro", "deepseek-v3"] {
+            let e = keyed(
+                key,
+                r#""input_cost_per_token": 2e-6, "output_cost_per_token": 8e-6"#,
+            );
+            assert_rates(e.rates, [2.0, 8.0, 0.2, 0.0, 0.0]);
+        }
+    }
+
+    #[test]
+    fn modelo_no_claude_con_precio_de_escritura_lo_respeta() {
         let e = keyed(
-            "gpt-x",
-            r#""input_cost_per_token": 2e-6, "output_cost_per_token": 8e-6"#,
+            "gpt-6",
+            r#""input_cost_per_token": 2e-6, "output_cost_per_token": 8e-6,
+               "cache_creation_input_token_cost": 2.5e-6"#,
         );
-        assert_rates(e.rates, [2.0, 8.0, 0.2, 2.0, 3.2]);
+        assert_rates(e.rates, [2.0, 8.0, 0.2, 2.5, 4.0]);
+    }
+
+    #[test]
+    fn modelo_no_claude_con_escritura_publicada_a_cero() {
+        let e = keyed(
+            "gpt-6",
+            r#""input_cost_per_token": 2e-6, "output_cost_per_token": 8e-6,
+               "cache_creation_input_token_cost": 0"#,
+        );
+        assert_rates(e.rates, [2.0, 8.0, 0.2, 0.0, 0.0]);
     }
 
     #[test]
@@ -641,7 +664,7 @@ mod tests {
         );
         let (threshold, tier) = e.tier.unwrap();
         assert_eq!(threshold, 128_000);
-        assert_rates(tier, [2.5, 30.0, 0.25, 2.5, 4.0]);
+        assert_rates(tier, [2.5, 30.0, 0.25, 0.0, 0.0]);
     }
 
     #[test]
@@ -1064,6 +1087,15 @@ mod tests {
                 [e.rates[0], e.rates[1], 0.0, 0.0, 0.0],
                 [input, output, 0.0, 0.0, 0.0],
             );
+        }
+    }
+
+    #[test]
+    fn en_el_embebido_gpt_5_y_gemini_2_5_pro_no_cobran_la_escritura_de_cache() {
+        for model in ["gpt-5", "gemini-2.5-pro"] {
+            let e = Catalog::embedded().resolve(model).unwrap();
+            assert!(e.rates[0] > 0.0, "{model}");
+            assert_eq!((e.rates[3], e.rates[4]), (0.0, 0.0), "{model}");
         }
     }
 

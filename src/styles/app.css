@@ -542,3 +542,6 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .facts dt { font-size: var(--fs-label); color: var(--text-label); }
 .facts dd { margin: 2px 0 0; font-weight: 500; }
 .cell-icon { display: inline-flex; align-items: center; gap: 8px; }
+.quality { display: flex; flex-direction: column; gap: 10px; }
+.quality-row { display: grid; grid-template-columns: minmax(120px, 160px) minmax(110px, auto) 1fr; align-items: center; gap: 12px; font-size: var(--fs-small); }
+.quality-row .hbar { grid-template-columns: 0 1fr auto; }

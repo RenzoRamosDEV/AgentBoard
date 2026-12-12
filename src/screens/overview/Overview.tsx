@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type AgentRow, type BreakdownRow, type Filter, type Finding, type ProjectSummary, type SessionRow, type SeriesPoint, type Severity, type Summary } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
 import { budgetStatus } from "../../lib/budget";
-import { topAndRest } from "../../lib/chart";
 import { relDelta } from "../../lib/delta";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt, modelName } from "../../lib/format";
@@ -16,15 +15,12 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { Donut, HBars, ProgressBar, StackedBars } from "../../components/charts/index";
+import { HBars, ProgressBar, StackedBars } from "../../components/charts/index";
 import type { Nav, ScreenProps } from "../../app/App";
-import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+import { ModelsShare, Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
 
 const LIVE_TICK_MS = 30_000;
 const TOP_PROJECTS = 5;
-const TOP_MODELS = 4;
-
-const catColor = (i: number) => `var(--cat-${(i % 8) + 1})`;
 
 function Kpis({ d, prev }: { d: Summary; prev: Summary | null }) {
   const perSession = d.sessions ? d.costUsd / d.sessions : 0;
@@ -274,29 +270,6 @@ function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
         .sort((a, b) => b.costUsd - a.costUsd)
         .map((r) => ({ key: r.key, label: r.label, value: r.costUsd, text: fmt.usd(r.costUsd), color: agentStyle(r.key).color, lead: <Monogram agentId={r.key} name={r.label} /> }))}
     />
-  );
-}
-
-function ModelsShare({ rows }: { rows: BreakdownRow[] }) {
-  const items = topAndRest(
-    rows.map((r) => ({ key: r.key, label: modelName(r.label), value: r.costUsd })),
-    TOP_MODELS,
-    t("Resto"),
-  ).map((x, i) => ({ ...x, color: x.key === "__rest" ? "var(--chart-neutral)" : catColor(i) }));
-  const total = rows.reduce((a, r) => a + r.costUsd, 0);
-  return (
-    <div className="share">
-      <Donut ariaLabel={t("Reparto por modelo")} items={items} center={fmt.usd(total)} centerSub={t("{n} modelos", { n: rows.length })} />
-      <div className="legend legend-col">
-        {items.map((x) => (
-          <span key={x.key} className="legend-item">
-            <span className="legend-swatch" style={{ background: x.color }} />
-            <span className="ellipsis">{x.label}</span>
-            <span className="mono">{fmt.usd(x.value)}</span>
-          </span>
-        ))}
-      </div>
-    </div>
   );
 }
 

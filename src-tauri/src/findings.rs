@@ -701,7 +701,7 @@ mod tests {
     const DAY: i64 = 86_400_000;
 
     fn conn() -> Connection {
-        let c = crate::pricing::tests::open_with_old_prices();
+        let c = crate::db::open_in_memory().unwrap();
         c.execute_batch(
             "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
              INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'web','/w','/w');",
@@ -734,13 +734,13 @@ mod tests {
             params![id, s, ts, model, input, cache_read, turn],
         )
         .unwrap();
-        crate::derived::refresh(c).unwrap();
+        crate::pricing::tests::sync_used_prices(c);
     }
 
     #[test]
     fn sin_avisos() {
         // Sin actividad no hay nada que contar.
-        let c = crate::pricing::tests::open_with_old_prices();
+        let c = crate::db::open_in_memory().unwrap();
         assert!(compute(&c, &Filter::default(), 10_000, "UTC")
             .unwrap()
             .is_empty());
@@ -880,7 +880,7 @@ mod tests {
             )
             .unwrap();
         }
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         let v = tool_errors(&c, &Filter::default()).unwrap();
         assert_eq!(v.len(), 1);
         assert!((v[0].params["rate"].as_f64().unwrap() - 0.14).abs() < 1e-9);
@@ -923,7 +923,7 @@ mod tests {
         // Sin el pico, no hay aviso.
         c.execute("DELETE FROM calls WHERE message_id = 'pico'", [])
             .unwrap();
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         assert!(spend_spike(&c, &Filter::default(), "UTC")
             .unwrap()
             .is_none());
@@ -970,7 +970,7 @@ mod tests {
 
     #[test]
     fn avisos_informativos_con_datos_normales() {
-        let c = crate::pricing::tests::open_with_old_prices();
+        let c = crate::db::open_in_memory().unwrap();
         testdata::seed(&c);
         // s1: web (4.5 USD) · s2: api (1 USD) · s3: web, modelo sin precio.
         let k = kinds(&c, &Filter::default());
@@ -994,7 +994,7 @@ mod tests {
 
     #[test]
     fn gravedades_ordenadas_con_good_al_final() {
-        let c = crate::pricing::tests::open_with_old_prices();
+        let c = crate::db::open_in_memory().unwrap();
         testdata::seed(&c);
         // Mucha lectura de caché: el ahorro supera al coste.
         c.execute(
@@ -1002,7 +1002,7 @@ mod tests {
             [],
         )
         .unwrap();
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         let all = compute(&c, &Filter::default(), 100 * DAY, "UTC").unwrap();
         assert_eq!(all.last().unwrap().severity, "good");
         assert!(all.iter().any(|x| x.kind == "cache_savings"));
@@ -1029,7 +1029,7 @@ mod tests {
             )
             .unwrap();
         }
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         let cmd = shell_command_errors(&c, &Filter::default())
             .unwrap()
             .unwrap();

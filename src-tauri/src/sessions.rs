@@ -984,12 +984,12 @@ mod tests {
              INSERT INTO events (session_id, ts, kind) VALUES ('s1', 3000, 'compaction');",
         )
         .unwrap();
-        crate::derived::refresh(conn).unwrap();
+        crate::pricing::tests::sync_used_prices(conn);
     }
 
     #[test]
     fn listado_con_metricas_por_sesion() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         let l = list_sessions(&conn, &Filter::default(), None).unwrap();
         assert_eq!(l.total, 3);
@@ -1012,7 +1012,7 @@ mod tests {
 
     #[test]
     fn detalle_de_sin_proyecto_con_series_y_desgloses() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         conn.execute_batch(
             "INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('sn','claude-code',1000,2000);
@@ -1020,7 +1020,7 @@ mod tests {
                VALUES ('mn','sn',1500,'claude-sonnet-4-5',1000000,0);",
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let d = project_detail(&conn, "", &Filter::default(), "UTC").unwrap();
         assert!(d.project.cost_usd > 0.0);
         assert!(!d.daily.is_empty(), "la serie diaria no puede venir vacía");
@@ -1032,7 +1032,7 @@ mod tests {
 
     #[test]
     fn listado_respeta_el_periodo() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         let f = Filter {
             from: Some(3500),
@@ -1056,7 +1056,7 @@ mod tests {
 
     #[test]
     fn detalle_de_sesion() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         let d = session_detail(&conn, "s1").unwrap();
         assert_eq!(d.timeline.len(), 3);
@@ -1078,7 +1078,7 @@ mod tests {
 
     #[test]
     fn sesion_inexistente() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         assert!(session_detail(&conn, "nada").is_err());
         assert!(!exists(&conn, "nada").unwrap());
@@ -1096,7 +1096,7 @@ mod tests {
 
     #[test]
     fn proyectos_agregan_sesiones_y_worktrees() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         // Worktree del repo de «web» (/w) y una sesión sin proyecto.
         conn.execute_batch(
@@ -1105,7 +1105,7 @@ mod tests {
              INSERT INTO calls (message_id,session_id,ts,model,input_tokens,output_tokens) VALUES ('m6','s4',6000,'claude-haiku-4-5',1000000,0),('m7','s5',8000,'claude-haiku-4-5',10,0);",
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let ps = list_projects(&conn, &Filter::default()).unwrap();
         let web = ps.iter().find(|p| p.key == "/w").unwrap();
         assert_eq!(web.name, "web", "nombre del repo, no del worktree");
@@ -1127,7 +1127,7 @@ mod tests {
 
     #[test]
     fn detalle_de_proyecto() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         let d = project_detail(&conn, "/w", &Filter::default(), "UTC").unwrap();
         assert_eq!(d.sessions.len(), 2);
@@ -1198,7 +1198,7 @@ mod tests {
                 .unwrap();
             }
         }
-        crate::derived::refresh(conn).unwrap();
+        crate::pricing::tests::sync_used_prices(conn);
     }
 
     fn page(limit: usize, offset: usize, sort: SessionSort, desc: bool) -> PageRequest {
@@ -1230,7 +1230,7 @@ mod tests {
 
     #[test]
     fn paginas_sin_repetir_ni_omitir_con_el_total() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         many(&conn);
         let f = Filter::default();
         let mut seen = Vec::new();
@@ -1269,7 +1269,7 @@ mod tests {
 
     #[test]
     fn cada_orden_es_el_de_ordenar_la_lista_completa_con_desempate_por_id() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         many(&conn);
         let f = Filter::default();
         let all = list_sessions(&conn, &f, Some(500)).unwrap().sessions;
@@ -1322,7 +1322,7 @@ mod tests {
 
     #[test]
     fn las_sesiones_de_un_proyecto_por_paginas_y_sus_cifras_sobre_todas() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         many(&conn);
         let f = Filter::default();
         // «web» incluye su worktree (repo_root /w); «» son las sesiones sin proyecto.
@@ -1355,7 +1355,7 @@ mod tests {
 
     #[test]
     fn el_resumen_de_sesion_trae_la_linea_en_columnas_y_los_turnos_por_paginas() {
-        let conn = crate::pricing::tests::open_with_old_prices();
+        let conn = crate::db::open_in_memory().unwrap();
         seed_detail(&conn);
         let d = session_detail(&conn, "s1").unwrap();
         let o = session_overview(&conn, "s1").unwrap();

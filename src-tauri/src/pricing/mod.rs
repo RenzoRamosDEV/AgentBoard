@@ -340,7 +340,14 @@ pub(crate) mod tests {
         .unwrap();
     }
 
+    /// Coste de una llamada tras sincronizar, como la app, los precios de los modelos usados.
     fn cost(conn: &Connection, id: &str) -> f64 {
+        sync_used_prices(conn);
+        stored_cost(conn, id)
+    }
+
+    /// Coste de una llamada con los precios tal como están guardados en `prices`.
+    fn stored_cost(conn: &Connection, id: &str) -> f64 {
         crate::derived::refresh(conn).unwrap();
         conn.query_row(
             "SELECT cost_usd FROM call_costs WHERE message_id = ?1",
@@ -352,14 +359,14 @@ pub(crate) mod tests {
 
     #[test]
     fn coste_con_precio_conocido() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "a", "claude-sonnet-4-5", 1_000_000, 100_000);
         assert!((cost(&conn, "a") - 4.5).abs() < 1e-9);
     }
 
     #[test]
     fn modelo_sin_precio_cuesta_cero() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "b", "modelo-inventado", 1000, 1000);
         assert_eq!(cost(&conn, "b"), 0.0);
         let has: bool = conn
@@ -374,7 +381,7 @@ pub(crate) mod tests {
 
     #[test]
     fn coste_reportado_cuando_no_hay_precio() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "r", "big-pickle", 1000, 10);
         conn.execute(
             "UPDATE calls SET cost_reported = 0.0123 WHERE message_id = 'r'",
@@ -402,7 +409,7 @@ pub(crate) mod tests {
 
     #[test]
     fn nuevo_precio_recalcula_sin_reimportar() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "c", "claude-sonnet-4-5", 1_000_000, 0);
         assert!((cost(&conn, "c") - 3.0).abs() < 1e-9);
         conn.execute(
@@ -410,7 +417,7 @@ pub(crate) mod tests {
             [],
         )
         .unwrap();
-        assert!((cost(&conn, "c") - 1.0).abs() < 1e-9);
+        assert!((stored_cost(&conn, "c") - 1.0).abs() < 1e-9);
     }
 
     #[test]
@@ -453,16 +460,10 @@ pub(crate) mod tests {
         .unwrap()
     }
 
-    /// Base en memoria con todos los precios de la antigua tabla embebida, como antes de que
-    /// `prices` materializase solo los modelos usados.
-    pub(crate) fn open_with_old_prices() -> Connection {
-        let conn = db::open_in_memory().unwrap();
-        let table = old_table();
-        for model in table.keys() {
-            let entry = table.get(model).unwrap();
-            write_price(&conn, INSERT_PRICE, model, &entry_price(entry)).unwrap();
-        }
-        conn
+    /// Materializa, como la app, los precios del catálogo de pruebas de los modelos usados y
+    /// recalcula los derivados.
+    pub(crate) fn sync_used_prices(conn: &Connection) {
+        sync_prices(conn, &old_table()).unwrap();
     }
 
     /// Catálogo con una entrada de cada origen: descargada, del snapshot, manual y de models.dev.
@@ -612,7 +613,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_gpt_6() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         // 1M de entrada + 100K de salida en Astra: 10 + 5 = 15 USD.
         insert_call(&conn, "a", "gpt-6-astra", 1_000_000, 100_000);
         insert_call(&conn, "l", "gpt-6-luna", 1_000_000, 100_000);
@@ -622,7 +623,7 @@ pub(crate) mod tests {
 
     #[test]
     fn gpt_6_cobra_la_escritura_en_cache() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         conn.execute_batch(
             "INSERT OR IGNORE INTO agents VALUES ('a','A','/',0);
              INSERT OR IGNORE INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);",
@@ -640,7 +641,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_la_familia_5_5() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         // 1M de entrada + 100K de salida en Sonnet 5.5: 2 + 1 = 3 USD.
         insert_call(&conn, "s", "claude-sonnet-5-5", 1_000_000, 100_000);
         // 1M de entrada + 100K de salida en Haiku 5.5: 0.10 + 0.05 = 0.15 USD.
@@ -654,7 +655,7 @@ pub(crate) mod tests {
 
     #[test]
     fn multiplicador_de_cache_de_sonnet_5_5_y_mythos() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         conn.execute_batch(
             "INSERT OR IGNORE INTO agents VALUES ('a','A','/',0);
              INSERT OR IGNORE INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);",
@@ -681,7 +682,7 @@ pub(crate) mod tests {
 
     #[test]
     fn gpt_5_3_codex_no_comparte_precio_con_su_base() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         // 1M de entrada + 100K de salida: 1.75 + 1.40 = 3.15 USD (más caro que gpt-5, que daría 2.25).
         insert_call(&conn, "c", "gpt-5.3-codex", 1_000_000, 100_000);
         assert!((cost(&conn, "c") - 3.15).abs() < 1e-9);
@@ -689,7 +690,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_fable_y_mythos_5_2() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         // 1M de entrada + 100K de salida: 8 + 4 = 12 USD.
         insert_call(&conn, "f", "claude-fable-5-2", 1_000_000, 100_000);
         insert_call(&conn, "m", "claude-mythos-5-2", 1_000_000, 100_000);
@@ -707,7 +708,7 @@ pub(crate) mod tests {
 
     #[test]
     fn precios_de_openai_de_diciembre_de_2026() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         // 1M de entrada + 100K de salida en cada modelo.
         for (id, model, usd) in [
             ("a", "gpt-6.2-astra", 12.0),
@@ -788,11 +789,12 @@ pub(crate) mod tests {
                       ('i', 's', 1000, 'gemini-3.8-flash', 1000000, 50000, 0, 0);",
         )
         .unwrap();
+        sync_used_prices(conn);
     }
 
     #[test]
     fn el_coste_guardado_sigue_a_los_cambios_de_las_llamadas() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
         assert_cost_matches_book(&conn);
         for change in [
@@ -811,7 +813,7 @@ pub(crate) mod tests {
 
     #[test]
     fn cambiar_un_precio_recalcula_solo_las_llamadas_de_ese_modelo() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
         spy(&conn);
         conn.execute(
@@ -878,7 +880,7 @@ pub(crate) mod tests {
 
     #[test]
     fn el_libro_de_precios_calcula_lo_mismo_que_la_formula_sql() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         varied_calls(&conn);
         conn.execute_batch(
             "UPDATE prices SET input = 0.1, output = 0.7, cache_read = 0.03, cache_write = 1.1,
@@ -946,7 +948,7 @@ pub(crate) mod tests {
 
     #[test]
     fn el_tramo_se_aplica_igual_en_rust_y_en_sql() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         conn.execute_batch(
             "INSERT INTO agents VALUES ('a','A','/',0);
              INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','a',0,0);
@@ -1016,7 +1018,7 @@ pub(crate) mod tests {
 
     #[test]
     fn la_vista_de_costes_no_tiene_asterisco_ni_subconsultas() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         let sql: String = conn
             .query_row(
                 "SELECT sql FROM sqlite_master WHERE type = 'view' AND name = 'call_costs'",
@@ -1030,7 +1032,7 @@ pub(crate) mod tests {
 
     #[test]
     fn una_llamada_antigua_se_valora_con_el_precio_actual() {
-        let conn = open_with_old_prices();
+        let conn = db::open_in_memory().unwrap();
         insert_call(&conn, "a", "gemini-3.8-flash", 1_000_000, 0);
         assert!((cost(&conn, "a") - 0.75).abs() < 1e-9);
         conn.execute(
@@ -1104,10 +1106,13 @@ pub(crate) mod tests {
                 ("gpt-x-preview".into(), 0, 2.0, None, None),
             ]
         );
-        assert!((cost(&conn, "b") - 2.0).abs() < 1e-9);
+        assert!((stored_cost(&conn, "b") - 2.0).abs() < 1e-9);
         let tier = (150_001.0 * 6.0 + 50_000.0 * 0.6) / 1e6;
-        assert!((cost(&conn, "a") - tier).abs() < 1e-9, "tramo aplicado");
-        assert_eq!(cost(&conn, "c"), 0.0, "kimi-k2 sigue sin precio");
+        assert!(
+            (stored_cost(&conn, "a") - tier).abs() < 1e-9,
+            "tramo aplicado"
+        );
+        assert_eq!(stored_cost(&conn, "c"), 0.0, "kimi-k2 sigue sin precio");
         assert_cost_matches_book(&conn);
     }
 
@@ -1160,6 +1165,6 @@ pub(crate) mod tests {
         spy(&conn);
         assert!(sync_prices(&conn, &test_catalog(4e-6)).unwrap());
         assert_eq!(spied(&conn), (vec![("gpt-x-preview".to_string(), 1)], 1));
-        assert!((cost(&conn, "b") - 4.0).abs() < 1e-9);
+        assert!((stored_cost(&conn, "b") - 4.0).abs() < 1e-9);
     }
 }

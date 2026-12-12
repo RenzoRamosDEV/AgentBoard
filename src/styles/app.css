@@ -548,3 +548,5 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .session-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .session-head h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .session-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.warn-text { color: var(--warning); cursor: help; }
+.commit-subject { display: inline-block; max-width: 360px; vertical-align: bottom; }

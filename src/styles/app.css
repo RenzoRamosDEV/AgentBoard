@@ -545,3 +545,6 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .quality { display: flex; flex-direction: column; gap: 10px; }
 .quality-row { display: grid; grid-template-columns: minmax(120px, 160px) minmax(110px, auto) 1fr; align-items: center; gap: 12px; font-size: var(--fs-small); }
 .quality-row .hbar { grid-template-columns: 0 1fr auto; }
+.session-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.session-head h1 { margin: 0; font-size: 22px; font-weight: 600; }
+.session-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); }

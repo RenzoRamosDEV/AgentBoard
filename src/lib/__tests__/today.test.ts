@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { SessionRow } from "../../lib/api";
-import { ACTIVE_MS, lastUsedSession, todayRanges } from "../TodayLive";
+import type { SessionRow } from "../api";
+import { ACTIVE_MS, lastUsedSession, todayRanges } from "../today";
 
 describe("todayRanges", () => {
   it("hoy desde las 00:00 y ayer hasta la misma hora", () => {

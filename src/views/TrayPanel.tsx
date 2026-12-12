@@ -5,7 +5,8 @@ import { api, type BreakdownRow, type Filter } from "../lib/api";
 import { fmt } from "../lib/format";
 import { getLang, LangContext, resolveLang, setLang, t, type Lang } from "../lib/i18n";
 import { InlineBar } from "../components/Charts";
-import { TodayLive, todayRanges } from "./TodayLive";
+import { TodayLive } from "./TodayLive";
+import { todayRanges } from "../lib/today";
 import { subscribeTray } from "../lib/live";
 import { queryStore } from "../lib/query";
 

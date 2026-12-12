@@ -1,0 +1,123 @@
+import { useEffect, useRef, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { agentStyle } from "../lib/agents";
+import type { Delta } from "../lib/delta";
+
+export function Kpi(p: {
+  label: ReactNode;
+  value: ReactNode;
+  sub?: ReactNode;
+  delta?: Delta | null;
+  /** Cifra en el color de acento (gasto). */
+  highlight?: boolean;
+  /** 28 px (Resumen) en vez de 24. */
+  large?: boolean;
+  /** Explicación del asterisco junto a la cifra. */
+  asterisk?: string;
+}) {
+  return (
+    <div className="kpi">
+      <span className="kpi-label">{p.label}</span>
+      <span className="kpi-row">
+        <span className={`kpi-value ${p.large ? "kpi-value-lg" : ""} ${p.highlight ? "kpi-value-accent" : ""}`}>{p.value}</span>
+        {p.asterisk && (
+          <span className="kpi-asterisk" title={p.asterisk} aria-label={p.asterisk}>
+            *
+          </span>
+        )}
+        {p.delta && <span className={`delta delta-${p.delta.tone}`}>{p.delta.text}</span>}
+      </span>
+      {p.sub && <span className="kpi-sub">{p.sub}</span>}
+    </div>
+  );
+}
+
+export function Monogram({ agentId, name, size = 20 }: { agentId: string; name?: string; size?: 16 | 20 | 28 }) {
+  const { mono, color } = agentStyle(agentId);
+  return (
+    <span className={`monogram monogram-${size}`} title={name ?? agentId} style={{ color, background: `color-mix(in srgb, ${color} 14%, transparent)` }}>
+      {mono}
+    </span>
+  );
+}
+
+export type Tone = "accent" | "success" | "warning" | "error" | "neutral" | "info";
+
+export const Chip = ({ tone = "neutral", children, title }: { tone?: Tone; children: ReactNode; title?: string }) => (
+  <span className={`chip chip-${tone}`} title={title}>
+    {children}
+  </span>
+);
+
+export function Button({ variant = "secondary", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
+  return <button type="button" className={`btn btn-${variant} ${className ?? ""}`} {...rest} />;
+}
+
+export function Segmented<V extends string>(p: { label: string; value: V | null; onChange: (v: V) => void; options: { value: V; label: ReactNode; title?: string }[]; className?: string }) {
+  return (
+    <div role="radiogroup" aria-label={p.label} className={`segmented ${p.className ?? ""}`}>
+      {p.options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={o.value === p.value}
+          aria-label={o.title}
+          title={o.title}
+          className={`segment ${o.value === p.value ? "segment-on" : ""}`}
+          onClick={() => p.onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export function Switch({ label, checked, onChange, disabled }: { label: ReactNode; checked: boolean; onChange: (v: boolean) => void; disabled?: boolean }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} disabled={disabled} className="switch-row" onClick={() => onChange(!checked)}>
+      <span className={`switch ${checked ? "switch-on" : ""}`} aria-hidden />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])';
+
+/** Diálogo modal: Escape cierra y el tabulador no sale de él. */
+export function Dialog({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const previous = document.activeElement as HTMLElement | null;
+    ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    return () => previous?.focus?.();
+  }, [open]);
+  if (!open) return null;
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    if (e.key !== "Tab" || !ref.current) return;
+    const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
+    if (!items.length) return;
+    const [first, last] = [items[0], items[items.length - 1]];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  return (
+    <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="dialog" onKeyDown={onKeyDown}>
+        <h2 className="dialog-title">{title}</h2>
+        {children}
+      </div>
+    </div>
+  );
+}

@@ -540,6 +540,9 @@ pub struct BreakdownRow {
     /// Agente al que pertenece la fila, en los desgloses que mezclan agentes (tipos de subagente).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// `skill` o `subagent` en el desglose de skills.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl BreakdownRow {
@@ -556,6 +559,7 @@ impl BreakdownRow {
             sessions: 0,
             overhead_tokens: 0.0,
             agent: None,
+            kind: None,
         }
     }
 }
@@ -669,6 +673,7 @@ pub(crate) fn breakdown_from(
                 sessions: r.get(8)?,
                 overhead_tokens: r.get(9)?,
                 agent: None,
+                kind: None,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

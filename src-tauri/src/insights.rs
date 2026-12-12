@@ -173,20 +173,21 @@ fn sorted(mut rows: Vec<BreakdownRow>, limit: usize) -> Vec<BreakdownRow> {
 pub fn skills_and_agents(conn: &Connection, f: &Filter) -> Result<Vec<BreakdownRow>> {
     let (w, args) = f.sql("t.ts");
     let mut stmt = conn.prepare(&format!(
-        "SELECT t.detail, COUNT(*), SUM(t.is_error),
-                SUM((SELECT COALESCE(SUM(c.cost_usd), 0) FROM call_costs c WHERE c.message_id = t.message_id))
+        "SELECT t.detail, CASE WHEN t.tool = 'Skill' THEN 'skill' ELSE 'subagent' END,
+                COUNT(*), SUM(t.is_error),
+                SUM((SELECT COALESCE(SUM(c.cost_usd), 0) FROM call_costs c WHERE c.message_id = t.message_id)),
+                COUNT(DISTINCT t.session_id)
          FROM tool_calls t JOIN sessions s ON s.id = t.session_id
          WHERE {w} AND t.tool IN ('Skill', 'Agent', 'Task') AND t.detail IS NOT NULL
-         GROUP BY 1"
+         GROUP BY 1, 2"
     ))?;
     let rows = stmt
         .query_map(params_from_iter(args.iter()), |r| {
-            Ok(BreakdownRow::simple(
-                r.get::<_, String>(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-            ))
+            Ok(BreakdownRow {
+                kind: Some(r.get(1)?),
+                sessions: r.get(5)?,
+                ..BreakdownRow::simple(r.get::<_, String>(0)?, r.get(2)?, r.get(3)?, r.get(4)?)
+            })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(sorted(rows, 50))
@@ -801,5 +802,37 @@ mod tests {
         );
         assert_eq!(get("opencode", "(sin tipo)"), Some(1));
         assert_eq!(rows.len(), 4, "las llamadas fuera de subagentes no cuentan");
+    }
+    #[test]
+    fn skills_y_subagentes_llevan_tipo_y_sesiones() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
+             INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('s1','claude-code',0,0),('s2','claude-code',0,0);
+             INSERT INTO tool_calls (call_id,session_id,ts,tool,detail) VALUES
+               ('u1','s1',0,'Skill','pdf'),('u2','s1',1,'Skill','pdf'),('u3','s2',2,'Skill','pdf'),
+               ('u4','s1',3,'Agent','Explore'),('u5','s2',4,'Task','pdf');",
+        )
+        .unwrap();
+        let rows = skills_and_agents(&conn, &Filter::default()).unwrap();
+        let get = |kind: &str, key: &str| {
+            rows.iter()
+                .find(|r| r.kind.as_deref() == Some(kind) && r.key == key)
+                .map(|r| (r.label.as_str(), r.calls, r.sessions))
+        };
+        assert_eq!(get("skill", "pdf"), Some(("pdf", 3, 2)));
+        assert_eq!(get("subagent", "Explore"), Some(("Explore", 1, 1)));
+        assert_eq!(
+            get("subagent", "pdf"),
+            Some(("pdf", 1, 1)),
+            "la misma etiqueta como subagente es otra fila"
+        );
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn el_tipo_se_omite_en_json_si_no_hay() {
+        let json = serde_json::to_string(&BreakdownRow::simple("x", 1, 0, 0.0)).unwrap();
+        assert!(!json.contains("kind"), "{json}");
     }
 }

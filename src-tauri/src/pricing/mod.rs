@@ -1017,6 +1017,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn el_listado_ignora_los_precios_con_valid_from_distinto_de_cero() {
+        let conn = db::open_in_memory().unwrap();
+        conn.execute(
+            "INSERT INTO prices (model, valid_from, input, output) VALUES ('solo-antiguo', 5, 9.0, 0.0)",
+            [],
+        )
+        .unwrap();
+        insert_call(&conn, "a", "solo-antiguo", 10, 0);
+        crate::derived::refresh(&conn).unwrap();
+        let rows = list_prices(&conn, &Filter::default(), &old_table()).unwrap();
+        assert_eq!(
+            (
+                rows[0].model.as_str(),
+                rows[0].prices,
+                rows[0].source.as_str()
+            ),
+            ("solo-antiguo", None, "missing")
+        );
+    }
+
+    #[test]
     fn la_vista_de_costes_no_tiene_asterisco_ni_subconsultas() {
         let conn = db::open_in_memory().unwrap();
         let sql: String = conn

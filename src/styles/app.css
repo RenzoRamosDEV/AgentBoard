@@ -557,3 +557,10 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .split-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .split-bar { display: flex; gap: 1px; height: 14px; border-radius: 4px; overflow: hidden; background: var(--surface-2); }
 .split-seg { display: block; height: 100%; }
+.src-tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-label); color: var(--text-secondary); }
+.src-local { color: var(--success); }
+.src-missing { color: var(--warning); font-weight: 500; }
+.price-group summary { cursor: pointer; list-style: none; margin-bottom: 0; }
+.price-group[open] summary { margin-bottom: var(--space-3); }
+.price-group summary::-webkit-details-marker { display: none; }
+.price-toolbar { display: flex; justify-content: flex-end; }

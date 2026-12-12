@@ -15,6 +15,7 @@
 //! son aproximados. Una fase posterior los actualizará desde LiteLLM sin reimportar.
 
 pub mod aliases;
+pub mod catalog;
 
 use crate::providers::CallRec;
 use crate::queries::Filter;

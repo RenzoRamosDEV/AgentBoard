@@ -4,7 +4,7 @@ import { filterStore, useFilterState, useLists } from "../lib/filterStore";
 import type { AgentRow, ProjectRow } from "../lib/api";
 import { fmt } from "../lib/format";
 import { t } from "../lib/i18n";
-import { PERIODS, previousRange, type Period } from "../lib/period";
+import { PERIODS, type Period } from "../lib/period";
 import { Popover } from "./Popover";
 import { DownloadIcon, SearchIcon } from "./Icons";
 
@@ -23,10 +23,6 @@ interface Props {
   /** `true` justo después de una relectura en vivo. */
   flash: boolean;
   onExport: (format: "csv" | "json") => void;
-  compare: boolean;
-  setCompare: (v: boolean) => void;
-  /** `false` con «Todo», que no tiene periodo anterior. */
-  canCompare: boolean;
   onSearch: () => void;
 }
 
@@ -61,9 +57,6 @@ export const Topbar = memo(function Topbar(p: { lastScan: number | null; flash: 
       onlyProject={(id) => filterStore.onlyProject(id, projects.map((x) => x.id))}
       lastScan={p.lastScan}
       flash={p.flash}
-      compare={s.compare}
-      setCompare={filterStore.setCompare}
-      canCompare={previousRange(s.period) != null}
       onSearch={p.onSearch}
       onExport={p.onExport}
     />
@@ -153,20 +146,6 @@ function TopbarView(p: Props) {
           {!projects.length && <li className="muted small">{t("Sin proyectos")}</li>}
         </ul>
       </Popover>
-
-      <button
-        type="button"
-        className="chip-button"
-        role="switch"
-        aria-checked={p.compare && p.canCompare}
-        disabled={!p.canCompare}
-        title={p.canCompare ? undefined : t("«Todo» no tiene periodo anterior")}
-        onClick={() => p.setCompare(!p.compare)}
-      >
-        <span className={`switch ${p.compare && p.canCompare ? "on" : ""}`} aria-hidden />
-        <span className="long-label">{t("Comparar con periodo anterior")}</span>
-        <span className="short-label">{t("Comparar")}</span>
-      </button>
 
       <div className="topbar-spacer" />
 

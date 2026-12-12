@@ -52,28 +52,27 @@ describe("almacén de filtro: acciones", () => {
     expect(store.get().period).toEqual({ kind: "7d" });
   });
 
-  it("setCompare cambia la comparación y la guarda", () => {
+  it("setPeriod guarda el periodo y otro arranque lo recupera", () => {
     const storage = fakeStorage();
-    const store = createFilterStore(storage);
-    store.setCompare(false);
-    expect(store.get().compare).toBe(false);
-    expect(storage.data.get("agentboard.compare")).toBe("0");
-    store.setCompare(true);
-    expect(storage.data.get("agentboard.compare")).toBe("1");
-  });
-});
-
-describe("almacén de filtro: comparación guardada", () => {
-  it.each([
-    ["0", false],
-    ["1", true],
-    [undefined, true],
-  ])("con %s guardado vale %s", (saved, expected) => {
-    const store = createFilterStore(fakeStorage(saved === undefined ? {} : { "agentboard.compare": saved }));
-    expect(store.get().compare).toBe(expected);
+    createFilterStore(storage).setPeriod({ kind: "90d" });
+    expect(createFilterStore(storage).get().period).toEqual({ kind: "90d" });
+    const custom = { kind: "custom" as const, from: 10, to: 20 };
+    createFilterStore(storage).setPeriod(custom);
+    expect(createFilterStore(storage).get().period).toEqual(custom);
   });
 
-  it("sin almacenamiento vale true y cambiarla no falla", () => {
+  it.each(['{"kind":"ayer"}', "no es json", '{"kind":"custom","from":5}', '{"kind":"custom","from":9,"to":3}'])(
+    "un periodo guardado no válido (%s) vuelve a 30 días",
+    (saved) => expect(createFilterStore(fakeStorage({ "agentboard.period": saved })).get().period).toEqual({ kind: "30d" }),
+  );
+
+  it("ya no hay comparación: la clave antigua se ignora", () => {
+    const store = createFilterStore(fakeStorage({ "agentboard.compare": "0" }));
+    expect(store.get()).not.toHaveProperty("compare");
+    expect(store.derive(range, agents, projects, new Date(2026, 9, 25, 12)).prevFilter).not.toBeNull();
+  });
+
+  it("sin almacenamiento funciona en memoria", () => {
     const broken = {
       getItem: () => {
         throw new Error("sin almacenamiento");
@@ -83,9 +82,8 @@ describe("almacén de filtro: comparación guardada", () => {
       },
     };
     const store = createFilterStore(broken);
-    expect(store.get().compare).toBe(true);
-    store.setCompare(false);
-    expect(store.get().compare).toBe(false);
+    store.setPeriod({ kind: "7d" });
+    expect(store.get().period).toEqual({ kind: "7d" });
   });
 });
 
@@ -163,10 +161,10 @@ describe("almacén de filtro: filtro derivado", () => {
     expect(store.derive({}, agents, projects).prevFilter).toBeNull();
   });
 
-  it("prevFilter es null sin comparación", () => {
+  it("prevFilter es null con un rango personalizado", () => {
     const store = createFilterStore(fakeStorage());
-    store.setCompare(false);
-    expect(store.derive(range, agents, projects).prevFilter).toBeNull();
+    store.setPeriod({ kind: "custom", from: 10, to: 20 });
+    expect(store.derive({ from: 10, to: 20 }, agents, projects).prevFilter).toBeNull();
   });
 
   it("prevFilter lleva el periodo anterior con los mismos agentes y proyectos", () => {

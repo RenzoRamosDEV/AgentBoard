@@ -173,6 +173,7 @@ pub fn run() {
             commands::get_breakdown,
             commands::get_activity,
             commands::get_activity_daily,
+            commands::get_insights,
             commands::list_agents,
             commands::list_projects,
             commands::get_data_info,

@@ -184,6 +184,28 @@ pub async fn get_activity_daily(
     .await
 }
 
+/// Avisos y recomendaciones del filtro, del más grave al menos.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_insights", level = "info", skip_all)]
+pub async fn get_insights(
+    state: tauri::State<'_, AppState>,
+    filter: Option<Filter>,
+    tz: String,
+) -> CmdResult<Vec<crate::findings::Finding>> {
+    let (filter, now) = (filter.unwrap_or_default(), now_ms());
+    let key = result_cache::key_at_minute("insights", &(&filter, &tz), now);
+    cached(&state, key, move |c| insights_at(c, &filter, &tz, || now)).await
+}
+
+fn insights_at(
+    conn: &Connection,
+    filter: &Filter,
+    tz: &str,
+    clock: impl Fn() -> i64,
+) -> anyhow::Result<Vec<crate::findings::Finding>> {
+    crate::findings::compute(conn, filter, clock(), tz)
+}
+
 #[tauri::command]
 #[tracing::instrument(name = "cmd.list_agents", level = "info", skip_all)]
 pub async fn list_agents(
@@ -462,5 +484,22 @@ mod tests {
         *readers.write().unwrap() = Arc::new(ReadPool::open(&other, 1).unwrap());
         assert_eq!(count(&readers), 1);
         drop(writer);
+    }
+    #[test]
+    fn los_insights_son_los_de_findings_con_el_reloj_dado() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('a','A','/',0);
+             INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('s','a',0,0);
+             INSERT INTO tool_calls (call_id,session_id,ts,tool,target,is_error) VALUES
+               ('u1','s',1000,'Bash','npm test',1),('u2','s',1001,'Bash','npm test',1),
+               ('u3','s',1002,'Bash','npm test',1),('u4','s',1003,'Bash','npm test',0);",
+        )
+        .unwrap();
+        let f = Filter::default();
+        let now = 5_000_000;
+        let got = insights_at(&conn, &f, "UTC", || now).unwrap();
+        let expected = crate::findings::compute(&conn, &f, now, "UTC").unwrap();
+        assert_eq!(got, expected);
     }
 }

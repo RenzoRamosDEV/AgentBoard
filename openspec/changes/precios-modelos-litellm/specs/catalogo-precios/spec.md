@@ -102,15 +102,23 @@ La app SHALL incluir un snapshot de LiteLLM (solo entradas con `mode` `chat`, `r
 - **THEN** snapshot y relleno juntos ocupan 2 MiB o menos
 
 #### Scenario: Modelos de la tabla anterior
-- **WHEN** un modelo de la antigua tabla embebida no está en LiteLLM
+- **WHEN** un modelo de la antigua tabla embebida no tiene en LiteLLM fila de su fabricante
 - **THEN** aparece en el relleno como entrada manual con los mismos precios
 
 ### Requirement: Generación del catálogo embebido
-Un script versionado, ejecutable con `npm run bundle-pricing`, SHALL generar snapshot, relleno y metadatos con prioridad LiteLLM > entradas manuales > models.dev. models.dev MUST aportar solo modelos de los fabricantes del índice que no estén en las otras fuentes, y MUST omitirse (avisando por consola) si su licencia no es MIT. El script MUST NOT ejecutarse en CI ni en el build.
+Un script versionado (`npm run bundle-pricing`) SHALL generar snapshot, relleno y metadatos; MUST NOT ejecutarse en CI ni en el build. Una entrada manual MUST ir al relleno salvo que LiteLLM traiga fila del fabricante con su nombre. models.dev MUST aportar solo modelos de fabricantes del índice que no estén en otra fuente, y MUST omitirse (avisando por consola) si su licencia no es MIT.
 
 #### Scenario: Modelo en LiteLLM y en las manuales
-- **WHEN** un modelo está en LiteLLM y en las entradas manuales
+- **WHEN** un modelo está en las entradas manuales y en LiteLLM con una fila del fabricante (`openai/gpt-5.4` o `gpt-5.4`)
 - **THEN** el relleno no lo contiene y el snapshot trae el precio de LiteLLM
+
+#### Scenario: Manual que LiteLLM solo trae de revendedores
+- **WHEN** un modelo está en las entradas manuales y LiteLLM solo lo trae de revendedores (`vertex_ai/claude-3-5-haiku`)
+- **THEN** el relleno lo contiene como entrada manual
+
+#### Scenario: models.dev frente a un revendedor de LiteLLM
+- **WHEN** models.dev trae un modelo de fabricante que LiteLLM solo trae de un revendedor
+- **THEN** no se añade al relleno
 
 #### Scenario: Modelo de revendedor en models.dev
 - **WHEN** models.dev trae un modelo de un proveedor que no es fabricante del índice
@@ -211,16 +219,35 @@ El precio de un modelo guardado SHALL ser el primer acierto de esta cascada: (1)
 - **WHEN** se busca `kimi-k2` y el catálogo solo tiene `Kimi-K2` con precio > 0
 - **THEN** resuelve al precio de `Kimi-K2`; si ese precio fuera 0 en entrada y salida, no resolvería por este paso
 
+### Requirement: Prioridad de fuentes al resolver
+Si la clave exacta y el índice (pasos 3–4), o el nombre y su canónico (paso 5), aciertan en filas distintas, MUST ganar la que tenga precio y, después: fabricante en LiteLLM (clave sin prefijo o con prefijo de fabricante) > manual del relleno > revendedor en LiteLLM > models.dev; ante empate, la exacta o el nombre sin canonizar. SHALL aplicarse a los catálogos embebido, descargado y en caché; el origen informado MUST ser el de la fila usada.
+
+#### Scenario: Fabricante frente a manual
+- **WHEN** el catálogo descargado trae `anthropic/claude-x` y el relleno una entrada manual `claude-x`
+- **THEN** `claude-x` resuelve al precio de `anthropic/claude-x` con origen `litellm`
+
+#### Scenario: Manual frente a revendedor
+- **WHEN** LiteLLM solo trae `vertex_ai/claude-x` y `vertex_ai/claude-x@20241022`, y el relleno una entrada manual `claude-x`
+- **THEN** `claude-x` y `claude-x@20241022` resuelven a la entrada manual con origen `manual`
+
+#### Scenario: Revendedor frente a models.dev
+- **WHEN** LiteLLM solo trae `vertex_ai/claude-x` con precio y el relleno una entrada de models.dev `claude-x`
+- **THEN** `claude-x` resuelve al precio de `vertex_ai/claude-x`; si esa fila tuviera entrada y salida a 0, resolvería a la de models.dev
+
 ### Requirement: Valores derivados de caché
-Si el catálogo no trae lectura de caché, SHALL valer 0,1 × entrada. Si no trae escritura de caché, la escritura a 5 min SHALL valer 1,25 × entrada para nombres canónicos que empiezan por `claude-` y la entrada en otro caso. La escritura a 1 h SHALL valer siempre 1,6 × escritura a 5 min. Las mismas reglas MUST aplicarse a las tarifas de tramo.
+Si el catálogo no trae lectura de caché, SHALL valer 0,1 × entrada. Si no trae escritura de caché, la escritura a 5 min SHALL valer 1,25 × entrada para nombres canónicos que empiezan por `claude-` y 0 en otro caso (OpenAI y Gemini no cobran la escritura en caché). La escritura a 1 h SHALL valer siempre 1,6 × escritura a 5 min. Las mismas reglas MUST aplicarse a las tarifas de tramo.
 
 #### Scenario: Claude sin precios de caché
 - **WHEN** `claude-sonnet-4-5` trae entrada 3e-6, salida 1,5e-5 y lectura 3e-7 sin escritura
 - **THEN** su escritura a 5 min es 3,75 y a 1 h 6,0 USD por millón
 
 #### Scenario: Modelo no Claude
-- **WHEN** `gpt-x` trae solo entrada 2e-6 y salida 8e-6
-- **THEN** su lectura es 0,2, su escritura a 5 min 2,0 y a 1 h 3,2 USD por millón
+- **WHEN** `gpt-x` (o `gemini-2.5-pro`) trae solo entrada 2e-6 y salida 8e-6
+- **THEN** su lectura es 0,2 y su escritura a 5 min y a 1 h es 0 USD por millón
+
+#### Scenario: Modelo no Claude con escritura publicada
+- **WHEN** `gpt-6` trae `cache_creation_input_token_cost: 2.5e-6`
+- **THEN** su escritura a 5 min es 2,5 y a 1 h 4,0 USD por millón
 
 #### Scenario: Escritura publicada
 - **WHEN** un modelo trae `cache_creation_input_token_cost: 5e-6`

@@ -49,7 +49,7 @@ Alternativa descartada: mantener un único `pricing.rs` (ya ~1000 líneas con te
 - Derivados y tramos se calculan al parsear, usando el nombre canónico de la clave sin prefijo para decidir `claude-`/`gpt-`. Umbral: menor `n` entre las claves `*_above_<n>k_tokens`; tarifas de tramo ausentes = base del mismo campo antes de derivar; luego se aplican los derivados sobre la entrada del tramo.
 
 ### D3. Índice sin prefijo
-Solo las claves con `/` generan entrada en el índice (minúsculas, texto tras la última `/`); las claves sin `/` se encuentran por búsqueda exacta (paso 3) o sin mayúsculas (paso 8). Desempate (a) precio > 0, (b) fabricante, (c) clave menor, implementado como comparación de tuplas determinista.
+Solo las claves con `/` generan entrada en el índice (minúsculas, texto tras la última `/`); las claves sin `/` se encuentran por búsqueda exacta (paso 3) o sin mayúsculas (paso 8). Desempate (a) precio > 0, (b) fabricante, (c) clave menor, implementado como comparación de tuplas determinista (generalizado en D15 con la prioridad de fuentes).
 
 ### D4. Origen del relleno
 `pricing-fallback.json` lleva en cada entrada el campo extra `"agentboard_source": "manual" | "modelsdev"`. `parse_litellm` recibe el origen por defecto del fichero y, solo para el relleno, lee ese campo; cualquier otro campo sigue ignorándose. Alternativas descartadas: dos ficheros de relleno (el requisito fija uno) o listar las claves manuales en el `.meta.json` (separa el dato de su origen).
@@ -110,6 +110,14 @@ Se copian literalmente (con comentario de procedencia y licencia) en `aliases.rs
 - Vista: etiquetas de catálogo «en vivo», «en caché», «integrado»; «LiteLLM» y «models.dev» no se traducen (nombres propios). Se quitan del diccionario «Por defecto» y el enlace de modelos sin usar.
 - OpenRouter: fuera de alcance (Non-Goal); el script solo usa LiteLLM, entradas manuales y models.dev.
 - Paso 6 repite 3–5 sin alias (literal del requisito). Paso 8 compara el nombre en minúsculas con las claves con precio en minúsculas (empate: clave menor).
+
+### D15. Prioridad de fuentes y escritura de caché fuera de Claude (revisión tras comparar con la tabla anterior)
+Al comparar `scripts/pricing-manual.json` con el snapshot salieron dos sobrecobros: (a) si LiteLLM no trae fila del fabricante, ganaba la de un revendedor sobre la entrada manual oficial (`claude-3-5-haiku` de `vertex_ai/…` a 1/5 en vez de 0,8/4; `gemini-3-pro-preview` de `vertex_ai/…`), porque el script dejaba fuera del relleno cualquier manual cuyo nombre sin prefijo estuviera en LiteLLM; (b) la escritura de caché derivada = entrada en modelos no Claude, cuando OpenAI y Gemini no la cobran (la tabla anterior la tenía a 0).
+- Prioridad única `Precedence = Maker < Manual < Reseller < ModelsDev`, calculada por fila a partir de su `Origin` y de su clave (`Litellm`/`Snapshot` sin `/` o con primer segmento en `MAKERS` = fabricante). El rango de una fila es `(sin precio, precedencia)`; el índice sin prefijo desempata además por clave menor (sustituye al desempate de D3 con el mismo resultado entre filas de LiteLLM).
+- Resolución: los pasos 3–4 comparan la clave exacta con la del índice y los pasos 5 comparan el nombre con su canónico, quedándose con el mejor rango (empate: la exacta / el nombre). Así una manual `claude-x` gana a `vertex_ai/claude-x@…` y una fila `anthropic/claude-x` del catálogo descargado gana a la manual aunque esta tenga la clave exacta. El origen informado sale de la fila elegida. El resto de pasos no cambia.
+- Script: una manual va al relleno salvo que LiteLLM traiga fila del fabricante con su nombre (`LITELLM_MAKERS`, copia de `MAKERS`); models.dev sigue excluido si el nombre está en cualquier fuente. El relleno se regeneró con el mismo snapshot (sin red) y añade como manuales `claude-opus-4`, `claude-sonnet-4`, `claude-3-5-haiku`, `gemini-3-pro`, `gemini-3-pro-preview` y `gemini-3-flash` (este último no se usa: el alias `gemini-3-flash` → `gemini-3-flash-preview` lleva a la fila del fabricante, 0,5/3).
+- Escritura derivada: sin `cache_creation_input_token_cost`, Claude = 1,25 × entrada y el resto 0 (también 1 h y tramos). Un precio publicado, incluido 0, se respeta.
+Alternativas descartadas: indexar también las claves sin `/` (cambia el paso 8 y deja que filas a 0 resuelvan sin distinguir mayúsculas); usar la manual siempre que exista (contradice «el catálogo descargado gana» cuando el fabricante publica precio).
 
 ## Risks / Trade-offs
 

@@ -15,7 +15,7 @@ Reglas para todas las tareas:
 - [x] 1.3 (verde) Implementar `parse_litellm(&str, Origin) -> Result<Catalog>` con `Entry`/`Rates` (D2). Verificar que los tests de 1.2 pasan.
 - [x] 1.4 (rojo) Tests de saneamiento por particiones y límites: negativo, `NaN` como texto, infinito, no numérico, `1.0` (válido) y `1.0000001` (ausente), `0` (válido); entrada sin entrada ni salida válidas descartada; solo salida válida → entrada 0; escenario «Precio corrupto» (`-1` y `"NaN"`) sin impedir cargar el resto. Verificar que fallan.
 - [x] 1.5 (verde) Implementar el saneamiento. Verificar que 1.2–1.4 pasan.
-- [x] 1.6 (rojo) Tests de derivados de caché (12) y tramos (13): «Claude sin precios de caché» (3,75 / 6,0), «Modelo no Claude» (0,2 / 2,0 / 3,2), «Escritura publicada» (5,0 / 8,0), «Fila de LiteLLM con tramo» de `anthropic/claude-sonnet-4-5` (base 3,0/15,0/0,3/3,75/6,0; umbral 200 000; tramo 6,0/22,5/0,6/7,5/12,0), varios umbrales (128k y 272k → 128 000), `gemini-x` con claves de tramo → sin tramo, tramo con campo ausente → base. Verificar que fallan.
+- [x] 1.6 (rojo) Tests de derivados de caché (12) y tramos (13): «Claude sin precios de caché» (3,75 / 6,0), «Modelo no Claude» (0,2 / 2,0 / 3,2; revisado en 6.3 a escritura 0), «Escritura publicada» (5,0 / 8,0), «Fila de LiteLLM con tramo» de `anthropic/claude-sonnet-4-5` (base 3,0/15,0/0,3/3,75/6,0; umbral 200 000; tramo 6,0/22,5/0,6/7,5/12,0), varios umbrales (128k y 272k → 128 000), `gemini-x` con claves de tramo → sin tramo, tramo con campo ausente → base. Verificar que fallan.
 - [x] 1.7 (verde) Implementar derivados y tramos al parsear (D2). Verificar que 1.6 pasa.
 - [x] 1.8 (rojo) Tests del índice sin prefijo (D3): «Fabricante frente a revendedor», «Precio cero pierde», «Desempate lexicográfico», minúsculas, claves sin `/` fuera del índice. Verificar que fallan.
 - [x] 1.9 (verde) Implementar el índice. Verificar que 1.8 pasa.
@@ -72,6 +72,13 @@ Reglas para todas las tareas:
   - Pendiente: `cargo-mutants` no está instalado y su instalación necesita red (no permitida en esta ejecución). Sustituto ejecutado: muestreo manual de 18 mutantes sobre el diff (catalog, source, mod, derived, ingest) en tres lotes de menos de 3 min: 17 muertos (94,4 %). Superviviente: quitar la memoria de modelos sin precio del lote en `WriteContext::cost` (mutante equivalente en comportamiento: solo repite la cascada). Fuera del muestreo: `spawn_refresh_loop` (hilo de 24 h con red real) y el adaptador `HttpFetcher` (cubierto con un servidor local).
 - [ ] 5.4 Revisión manual en la app (`npm run tauri dev`): estado del catálogo y fecha en Precios, «Actualizar precios» con red y sin red (error visible), orígenes por fila. Verificar visualmente.
   - Pendiente: requiere revisión visual del usuario en la app (y «con red» haría una descarga real, no permitida en esta ejecución). Cubierto por tests de la vista, del mock y de los comandos.
+
+## 6. Prioridad de fuentes y escritura de caché fuera de Claude (D15)
+
+- [x] 6.1 (rojo) Tests de resolución con particiones: fabricante presente (prefijo y sin prefijo) frente a manual y revendedor; sin fabricante, manual frente a revendedor con precio (nombre, sufijo de fecha y variante con `@`); sin manual, revendedor con precio frente a models.dev; revendedor a 0 frente a models.dev; solo models.dev. Tests de `mergeSources`: manual con clave sin prefijo en LiteLLM fuera del relleno, manual que LiteLLM solo trae de revendedores dentro, models.dev frente a revendedor fuera. Regresión sobre el embebido: `claude-3-5-haiku` (y `-20241022`) = 0,8/4 manual, `gemini-3-flash` = 0,5/3. Verificar que fallan.
+- [x] 6.2 (verde) `Precedence` y rango por fila en `catalog.rs` (índice, clave exacta frente a índice, nombre frente a canónico) y `mergeSources` con `LITELLM_MAKERS`; regenerar `pricing-fallback.json` y el recuento del meta con el mismo snapshot. Commit `fix(precios): preferir la entrada manual a la de un revendedor`.
+- [x] 6.3 (rojo → verde) Escritura derivada 0 fuera de Claude: `gpt-x`, `openai/o3`, `gemini/gemini-2.5-pro`, `deepseek-v3` sin escritura → 0/0; escritura publicada 2,5 → 2,5/4,0; publicada 0 → 0/0; tramo de `gpt-5.4` con escritura 0; regresión `gpt-5` y `gemini-2.5-pro` del embebido con escritura 0. Commit `fix(precios): no cobrar la escritura de caché fuera de Claude`.
+- [x] 6.4 Mutation testing del diff (muestreo manual, `cargo-mutants` no instalado): 13 mutantes (9 Rust, 4 JS) en 122 s, 13 muertos.
 
 ## Workflow follow-up
 

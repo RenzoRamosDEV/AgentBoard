@@ -56,6 +56,8 @@ export interface BreakdownRow {
   overheadTokens: number;
   /** Agente de la fila, en desgloses que mezclan agentes (tipos de subagente). */
   agent?: string;
+  /** Solo en el desglose de skills: si la fila es una skill o un subagente. */
+  kind?: "skill" | "subagent";
 }
 
 export type BreakdownBy = "agent" | "project" | "branch" | "model" | "tool" | "command" | "skill" | "mcp" | "agent_type";
@@ -261,6 +263,91 @@ export interface Settings {
   trayShowsToday: boolean;
   /** Sin caché en disco: al abrir la app se vuelven a leer todos los logs. */
   memoryOnly: boolean;
+  /** Color de acento `#RRGGBB` elegido (no el ajustado a contraste). */
+  accent: string;
+  githubUser: string | null;
+  githubToken: string | null;
+}
+
+export type BranchStatus = "active" | "merged" | "abandoned";
+
+export interface GitBranchRow {
+  projectKey: string;
+  project: string;
+  branch: string;
+  commits: number;
+  costUsd: number;
+  sessions: number;
+  firstTs: number;
+  lastTs: number;
+  status: BranchStatus;
+}
+
+export interface GitCommitRow {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  branch: string | null;
+  projectKey: string;
+  project: string;
+  ts: number;
+  /** `null` = sin sesiones de IA en esa rama desde el commit anterior. */
+  costUsd: number | null;
+}
+
+export interface GitDay {
+  ts: number;
+  commits: number;
+  costUsd: number;
+}
+
+export interface GitOverview {
+  gitAvailable: boolean;
+  repos: number;
+  commits: number;
+  commitsPerDay: number;
+  activeBranches: number;
+  mergedBranches: number;
+  abandonedBranches: number;
+  costPerCommitUsd: number | null;
+  costPerMergedBranchUsd: number | null;
+  daily: GitDay[];
+  branches: GitBranchRow[];
+  commitsLatest: GitCommitRow[];
+  skipped: { project: string; reason: string }[];
+}
+
+export interface ContributionDay {
+  /** `AAAA-MM-DD`. */
+  date: string;
+  count: number;
+}
+
+export interface GithubProfile {
+  login: string;
+  name: string | null;
+  bio: string | null;
+  publicRepos: number;
+  followers: number;
+  days: ContributionDay[];
+  totalLastYear: number;
+  currentStreak: number;
+  longestStreak: number;
+  approximate: boolean;
+  fetchedAt: number;
+  stale: boolean;
+}
+
+export type GithubErrorCode = "offline" | "not_found" | "unauthorized" | "rate_limited";
+
+export type Severity = "critical" | "warn" | "info" | "good";
+
+export interface Finding {
+  kind: string;
+  severity: Severity;
+  params: Record<string, unknown>;
+  /** Texto en español del backend, para los tipos sin traducción propia. */
+  message: string;
 }
 
 /** Origen de un precio: su entrada en el catálogo, coste del agente o sin precio. */
@@ -318,5 +405,9 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
   /** Vacía la caché y relee todos los logs; al terminar llega `ingest://done`. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
+  insights: (filter: Filter) => invoke<Finding[]>("get_insights", { filter, tz: tzName() }),
+  gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),
+  /** `null` = sin cuenta de GitHub. */
+  githubProfile: (force = false) => invoke<GithubProfile | null>("get_github_profile", { force }),
   exportData: (filter: Filter, format: "csv" | "json") => invoke<string>("export_data", { filter, format }),
 };

@@ -61,7 +61,7 @@ export default function App() {
     setSectionState("projects");
     setSessionId(id);
   }, []);
-  const [settings, setSettings] = useState<Settings>({ language: storedLang(), monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false });
+  const [settings, setSettings] = useState<Settings>({ language: storedLang(), monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, accent: "#f2a33a", githubUser: null, githubToken: null });
   const lang = resolveLang(settings.language);
   setLang(lang);
   const [showSettings, setShowSettings] = useState(() => devParams?.get("settings") === "1");

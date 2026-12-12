@@ -18,5 +18,5 @@ export default defineConfig(({ mode }) => ({
     watch: { ignored: ["**/src-tauri/**"] },
   },
   // Zona fija en los tests: los golden dependen del día local (y del cambio de hora).
-  test: { env: { TZ: "Europe/Madrid" } },
+  test: { env: { TZ: "Europe/Madrid" }, setupFiles: ["src/test/setup.ts"] },
 }));

@@ -63,6 +63,9 @@ describe("borrador de ajustes", () => {
     alertAt100: true,
     trayShowsToday: false,
     memoryOnly: false,
+    accent: "#f2a33a",
+    githubUser: null,
+    githubToken: null,
   };
 
   it("cambiar «Solo memoria» deja algo por aplicar", () => {

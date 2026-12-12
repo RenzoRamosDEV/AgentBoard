@@ -95,6 +95,7 @@ function sessionDetail(id: string) {
 function mockSettings() {
   return {
     language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false,
+    accent: "#f2a33a", githubUser: "octocat", githubToken: null,
     budgets: [{ kind: "agent", key: "codex", label: "Codex CLI", monthly: 5 }, { kind: "project", key: "AgentBoard", label: "AgentBoard", monthly: 40 }],
     ...JSON.parse(localStorage.getItem("mockSettings") ?? "{}"),
   };
@@ -105,6 +106,56 @@ function mockLatency(): number {
   const ms = Number(new URLSearchParams(location.search).get("latency"));
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
+
+/** Resumen de Git de ejemplo: ramas en los tres estados y un commit sin sesiones. */
+function mockGitOverview() {
+  const daily = Array.from({ length: 30 }, (_, i) => ({ ts: now - (29 - i) * DAY, commits: (i * 7) % 6, costUsd: 0.5 + ((i * 13) % 9) * 0.6 }));
+  const branch = (project: string, b: string, commits: number, costUsd: number, sessions: number, daysAgo: number, status: "active" | "merged" | "abandoned") => ({
+    projectKey: `/${project}`, project, branch: b, commits, costUsd, sessions, firstTs: now - (daysAgo + 6) * DAY, lastTs: now - daysAgo * DAY, status,
+  });
+  const commit = (i: number, subject: string, b: string | null, project: string, hoursAgo: number, costUsd: number | null) => ({
+    hash: `${(0x9f3a2c1 + i * 7919).toString(16)}e5b7d0a1c4f2`, shortHash: (0x9f3a2c1 + i * 7919).toString(16).slice(0, 7), subject, branch: b,
+    projectKey: `/${project}`, project, ts: now - hoursAgo * HOUR, costUsd,
+  });
+  return {
+    gitAvailable: true, repos: 4, commits: daily.reduce((a, d) => a + d.commits, 0), commitsPerDay: 2.4,
+    activeBranches: 3, mergedBranches: 5, abandonedBranches: 1, costPerCommitUsd: 1.42, costPerMergedBranchUsd: 18.6,
+    daily,
+    branches: [
+      branch("AgentBoard", "feat/v2-sesiones", 14, 38.6, 6, 0, "active"),
+      branch("tuio-web", "fix/pagos", 6, 27.4, 4, 3, "merged"),
+      branch("infra", "chore/modulos", 9, 24.9, 3, 5, "merged"),
+      branch("scripts", "spike/cache", 2, 3.1, 1, 21, "abandoned"),
+    ],
+    commitsLatest: [
+      commit(1, "feat(ui): barra lateral", "feat/v2-sesiones", "AgentBoard", 2, 4.12),
+      commit(2, "fix(pagos): reintento del cobro", "fix/pagos", "tuio-web", 27, 2.3),
+      commit(3, "docs: README", "main", "infra", 60, null),
+    ],
+    skipped: [{ project: "legacy", reason: "no se pudo leer el repositorio" }],
+  };
+}
+
+/** Perfil de GitHub de ejemplo: 371 días hasta hoy. */
+function mockGithubProfile() {
+  const days = Array.from({ length: 371 }, (_, i) => {
+    const d = new Date(now - (370 - i) * DAY);
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return { date, count: (i * 37) % 11 === 0 ? 0 : (i * 7) % 14 };
+  });
+  return {
+    login: "octocat", name: "Lucía Ferrer", bio: "Backend en Acme. Rust, Go y demasiados agentes en paralelo.", publicRepos: 38, followers: 214,
+    days, totalLastYear: days.reduce((a, d) => a + d.count, 0), currentStreak: 9, longestStreak: 34, approximate: false, fetchedAt: now - 12 * 60_000, stale: false,
+  };
+}
+
+/** Avisos de ejemplo, uno de cada severidad. */
+const mockInsights = [
+  { kind: "tool_errors", severity: "critical", params: { tool: "Bash", errors: 96, calls: 1204, rate: 0.08 }, message: "Bash falla en el 8 % de sus llamadas" },
+  { kind: "compactions", severity: "warn", params: { projects: 2, sessions: 5 }, message: "2 proyectos compactan el contexto a menudo" },
+  { kind: "unpriced", severity: "info", params: { models: ["modelo-local"], calls: 12 }, message: "1 modelo sin precio" },
+  { kind: "cache_drop", severity: "good", params: { hit: 0.94 }, message: "La caché acierta el 94 %" },
+];
 
 export function installMocks() {
   const latency = mockLatency();
@@ -356,6 +407,12 @@ export function installMocks() {
         return { firstTs: now - 42 * DAY, calls: 3792, watchedFiles: 212, lastScan: now - 60_000 };
       case "export_data":
         return a.format === "json" ? "[]" : "ts,iso,agent,project,branch,model,input_tokens,output_tokens,cost_usd\n";
+      case "get_git_overview":
+        return mockGitOverview();
+      case "get_github_profile":
+        return mockGithubProfile();
+      case "get_insights":
+        return mockInsights;
       case "get_settings":
         return mockSettings();
       case "set_settings":

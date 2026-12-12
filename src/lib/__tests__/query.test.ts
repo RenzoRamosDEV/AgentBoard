@@ -246,6 +246,43 @@ describe("caché de consultas", () => {
   });
 });
 
+describe("reintentar una consulta", () => {
+  it("invalidate vuelve a pedir solo esa consulta y limpia el error al llegar el dato", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    const b = fakeFetch<string>();
+    store.subscribe("a", a.fetch, noop);
+    store.subscribe("b", b.fetch, noop);
+    a.calls[0].reject("sin conexión");
+    b.calls[0].resolve("y");
+    await flush();
+    expect(store.snapshot("a").error).toBe("sin conexión");
+    store.invalidate("a");
+    expect(a.calls).toHaveLength(2);
+    expect(b.calls).toHaveLength(1);
+    a.calls[1].resolve("x");
+    await flush();
+    expect(store.snapshot("a")).toEqual({ data: "x", error: null });
+  });
+
+  it("una consulta sin suscriptores se pide al volver a suscribirse", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    const off = store.subscribe("a", a.fetch, noop);
+    a.calls[0].resolve("x");
+    await flush();
+    off();
+    store.invalidate("a");
+    expect(a.calls).toHaveLength(1);
+    store.subscribe("a", a.fetch, noop);
+    expect(a.calls).toHaveLength(2);
+  });
+
+  it("invalidar una consulta desconocida no hace nada", () => {
+    expect(() => createQueryStore().invalidate("nada")).not.toThrow();
+  });
+});
+
 describe("clave de un filtro", () => {
   const base = { from: 1, to: 2, agents: ["a", "b"], projects: [1, 2] };
 

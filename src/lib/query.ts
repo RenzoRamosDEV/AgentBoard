@@ -36,6 +36,8 @@ export interface QueryStore {
   setGeneration(g: number): void;
   /** Ajustes guardados: todo lo cargado queda obsoleto. */
   invalidateAll(): void;
+  /** «Reintentar»: solo `id` queda obsoleto y se vuelve a pedir si está montado. */
+  invalidate(id: string): void;
   onGeneration(listener: () => void): () => void;
 }
 
@@ -117,6 +119,13 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
       gen += 1;
       bump();
     },
+    invalidate(id) {
+      const e = entries.get(id);
+      if (!e) return;
+      e.dataGeneration = -1;
+      e.inflightGeneration = -1;
+      if (e.listeners.size) load(e);
+    },
     onGeneration(listener) {
       generationListeners.add(listener);
       return () => generationListeners.delete(listener);
@@ -142,6 +151,9 @@ export function useQuery<T>(cmd: string, key: string, fetcher: () => Promise<T>,
   const read = () => store.snapshot(id) as QuerySnapshot<T>;
   return useSyncExternalStore(subscribe, read, read);
 }
+
+/** Vuelve a pedir la consulta `cmd` con clave `key` (el botón «Reintentar» de una tarjeta). */
+export const retryQuery = (cmd: string, key: string, store: QueryStore = queryStore) => store.invalidate(`${cmd}|${key}`);
 
 /** Generación de datos actual; cambia con cada aviso de datos y al guardar los ajustes. */
 export function useGeneration(store: QueryStore = queryStore): number {

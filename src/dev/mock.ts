@@ -157,8 +157,8 @@ const mockInsights = [
   { kind: "cache_drop", severity: "good", params: { hit: 0.94 }, message: "La caché acierta el 94 %" },
 ];
 
-export function installMocks() {
-  const latency = mockLatency();
+/** Respuestas de ejemplo de cada comando (también para los tests de pantallas). */
+export function createMockHandler() {
   // `?history=<días>`: con «Todo» (sin `from`), series de ese número de días (medición con historial largo).
   const history = Math.max(0, Math.floor(Number(new URLSearchParams(location.search).get("history")) || 0));
   const longHistory = (f: { from?: number }) => history > 0 && f.from == null;
@@ -428,6 +428,12 @@ export function installMocks() {
     console.warn("mock sin implementar:", cmd, args);
     return null;
   };
+  return handle;
+}
+
+export function installMocks() {
+  const latency = mockLatency();
+  const handle = createMockHandler();
   const delayed = latency
     ? async (cmd: string, args: unknown) => {
         const out = handle(cmd, args);

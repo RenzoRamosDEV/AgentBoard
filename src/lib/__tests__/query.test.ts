@@ -302,6 +302,19 @@ describe("peticiones en curso", () => {
   });
 });
 
+describe("clear", () => {
+  it("olvida todo lo cargado", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    store.subscribe("a", a.fetch, noop)();
+    a.calls[0].resolve("x");
+    await flush();
+    expect(store.snapshot("a").data).toBe("x");
+    store.clear();
+    expect(store.snapshot("a").data).toBeUndefined();
+  });
+});
+
 describe("clave de un filtro", () => {
   const base = { from: 1, to: 2, agents: ["a", "b"], projects: [1, 2] };
 

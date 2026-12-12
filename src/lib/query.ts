@@ -38,6 +38,8 @@ export interface QueryStore {
   invalidateAll(): void;
   /** «Reintentar»: solo `id` queda obsoleto y se vuelve a pedir si está montado. */
   invalidate(id: string): void;
+  /** Olvida todo lo cargado (aislamiento entre tests). */
+  clear(): void;
   onGeneration(listener: () => void): () => void;
   /** Peticiones aún sin respuesta (indicador de actividad de la barra superior). */
   pending(): number;
@@ -138,6 +140,7 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
       e.inflightGeneration = -1;
       if (e.listeners.size) load(e);
     },
+    clear: () => entries.clear(),
     pending: () => inFlight,
     onPending(listener) {
       pendingListeners.add(listener);

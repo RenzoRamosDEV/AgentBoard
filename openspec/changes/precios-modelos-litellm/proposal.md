@@ -26,7 +26,7 @@ Los precios de los modelos están escritos a mano en `src-tauri/src/pricing.rs` 
 - `catalogo-precios`: origen, formato, saneamiento, caché, actualización y resolución del catálogo de precios de modelos.
 
 ### Modified Capabilities
-- `precios-modelos`: fórmula de coste con tramos y sin precio por fecha, desaparición de la tabla inicial embebida y de los precios del usuario, origen de cada precio, listado limitado a modelos usados, vista de solo lectura con estado y refresco del catálogo, respuesta de `get_prices`.
+- `precios-modelos`: fórmula de coste con tramos y sin precio por fecha, desaparición de la tabla inicial embebida y de los precios del usuario, origen de cada precio (con modelos locales gratuitos), listado limitado a modelos usados, vista de solo lectura con estado y refresco del catálogo, respuesta de `get_prices`.
 - `rendimiento`: el coste precalculado deja de depender de la fecha de la llamada y se recalcula cuando cambia el catálogo.
 - `insights`: el aviso de modelo caro obtiene el precio del modelo de referencia del catálogo si no está materializado.
 

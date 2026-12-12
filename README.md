@@ -122,7 +122,8 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
   ordenados por familia y versión; los que **no tienen precio** quedan arriba.
 - Precios de solo lectura (USD por millón de tokens, con lectura y escritura de caché) del
   **catálogo de LiteLLM**, con el **origen** de cada uno (LiteLLM, snapshot, manual, models.dev,
-  coste del agente o falta precio).
+  local gratis, coste del agente o falta precio). Los modelos locales (Ollama, LM Studio, GGUF)
+  sin precio en el catálogo cuestan 0.
 - **Estado del catálogo** (en vivo, en caché o integrado, con su fecha) y botón **«Actualizar
   precios»**; un catálogo nuevo recalcula los costes al momento.
 - **Presupuestos** mensual, diario y por proyecto o agente, con avisos al 80 % y al 100 %.

@@ -93,6 +93,14 @@ Reglas para todas las tareas:
 - [x] 7.9 Specs: `servidor-mcp` con el formato nuevo de `get_prices`; deltas de este cambio sin precios del usuario (REMOVED «Precios del usuario»), escenario «Precio nuevo en el catálogo al arrancar» y delta de `insights`. `openspec validate precios-modelos-litellm --strict` y `openspec validate servidor-mcp --strict` pasan.
 - [x] 7.10 Mutation testing del diff por muestreo manual (`cargo-mutants` no instalado) y comprobaciones: `cargo fmt`, `cargo test --workspace`, `cargo clippy --all-targets --workspace`, `npx vitest run`, `npx tsc -b`.
 
+## 8. Modelos locales gratuitos (D17)
+
+- [x] 8.1 (rojo → verde) `pricing::local::looks_like_local_model`: etiquetas (`llama3.1:8b`, `qwen3.6:35b-a3b-bf16`), huellas (`q4_k_m`, `gguf`, `q8`, `q2`, `f16`, `f32`, `bf16`, `fp16`, mayúsculas), límites `q1`/`q9`/`q10`, Bedrock (`-v1:0`, `-1:0`, ARN), URL, sin separador o no final, de pago. Test de que `normalize_model` conserva etiqueta y cuantización.
+- [x] 8.2 (rojo → verde) `resolve_price` en `sync_prices`, `materialize_price` y `list_prices`: local con `cost_reported = 0,42` → coste 0, con precio, fila a 0 sin tramo, origen `local`; local que resuelve a precio cero en el catálogo → local; `q:thinking` con precio → catálogo; precio cero sin huellas → origen del catálogo; desconocido → `missing`; equivalencia `PriceBook`/`REFRESH_COSTS`; `unpriced_models` sin locales. `get_prices` del MCP describe el origen `local`. Commit `feat(precios): tratar los modelos locales como gratuitos`.
+- [x] 8.3 (rojo → verde) Vista Precios: `SOURCES.local` «Local (gratis)» con clase `src-local`, `groupPrices` lo deja en su grupo, traducciones `en`/`pt`/`fr`; `api.ts` y `mock.ts`. Commit `feat(precios): mostrar el origen local en la vista Precios`.
+- [x] 8.4 Documentación (README, wiki `Funcionalidad`, `Servidor-MCP`) y specs (D17, requisitos «Detección de modelos locales» y «Modelos locales gratuitos», deltas de «Listado de precios», «Coste reportado por el agente» y «Modelos sin precio», `get_prices` en `servidor-mcp`). `openspec validate precios-modelos-litellm --strict` pasa.
+- [x] 8.5 Mutation testing del diff por muestreo manual (`cargo-mutants` no instalado) y comprobaciones: `cargo fmt`, `cargo test --workspace`, `cargo clippy --all-targets --workspace`, `npx vitest run`, `npx tsc -b`.
+
 ## Workflow follow-up
 
 - Revisar el resumen final: indicar que las llamadas históricas se valoran con el precio actual del catálogo.

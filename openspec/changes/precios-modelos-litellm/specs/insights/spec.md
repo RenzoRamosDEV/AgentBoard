@@ -13,3 +13,14 @@ El sistema SHALL sumar el coste de los turnos de exploración y conversación cu
 - **GIVEN** solo hay llamadas de `claude-opus-4-5` y `prices` no tiene `claude-sonnet-5`
 - **WHEN** hay 10 USD de turnos de exploración con Opus y el catálogo da a `claude-sonnet-5` 2 USD/M de entrada
 - **THEN** el aviso sale y estima un ahorro de 6 USD
+
+### Requirement: Modelos sin precio
+El sistema SHALL avisar (`warn`) si hay modelos sin precio en el filtro, con cuántos son y cuántas llamadas cuentan como 0 USD. Los modelos locales (origen `local`) tienen precio 0 y MUST NOT contar como modelos sin precio.
+
+#### Scenario: Dos modelos
+- **WHEN** gpt-6-luna y gemini-3.8-flash no tienen precio
+- **THEN** hay un aviso «2 modelos sin precio» con enlace a Precios y presupuestos
+
+#### Scenario: Modelo local
+- **WHEN** en el filtro hay un modelo sin precio y otro local (`phi-3-gguf`)
+- **THEN** el aviso dice «1 modelo sin precio» y no nombra al local

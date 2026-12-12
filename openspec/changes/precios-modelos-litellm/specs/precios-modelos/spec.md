@@ -30,7 +30,7 @@ Cambiar los precios efectivos por un cambio del catálogo SHALL cambiar los cost
 - **THEN** no se escribe ningún precio ni se recalcula ningún coste
 
 ### Requirement: Coste reportado por el agente
-Si una llamada trae un coste reportado por el agente y su modelo no tiene precio en el catálogo, el sistema SHALL usar ese coste y MUST NOT marcar el modelo como "sin precio".
+Si una llamada trae un coste reportado por el agente y su modelo no tiene precio en el catálogo ni es local, el sistema SHALL usar ese coste y MUST NOT marcar el modelo como "sin precio".
 
 #### Scenario: Modelo solo conocido por OpenCode
 - **WHEN** una llamada del modelo `big-pickle` trae coste reportado 0,0123 USD y no hay precio en el catálogo
@@ -41,8 +41,13 @@ Si una llamada trae un coste reportado por el agente y su modelo no tiene precio
 - **WHEN** se calcula el coste
 - **THEN** el coste es 0,42 USD, la llamada cuenta como con precio y el origen del modelo es «coste del agente»
 
+#### Scenario: Modelo local con coste reportado
+- **GIVEN** el modelo local `llama3.1:8b`, sin precio facturable en el catálogo, y una llamada suya con coste reportado 0,42
+- **WHEN** se calcula el coste
+- **THEN** el coste es 0 USD y la llamada cuenta como con precio
+
 ### Requirement: Listado de precios
-El sistema SHALL listar solo los modelos usados en el filtro activo, con sus precios, llamadas, coste y origen del precio: `litellm`, `snapshot`, `manual`, `modelsdev`, coste del agente o falta precio. Los modelos sin precio MUST ir primero, fuera de los grupos por marca; el resto SHALL agruparse por marca.
+El sistema SHALL listar solo los modelos usados en el filtro activo, con sus precios, llamadas, coste y origen del precio: `litellm`, `snapshot`, `manual`, `modelsdev`, `local`, coste del agente o falta precio. Los modelos sin precio MUST ir primero, fuera de los grupos por marca; el resto SHALL agruparse por marca.
 
 #### Scenario: Origen
 - **WHEN** un modelo usado no tiene precio pero sus llamadas traen coste reportado
@@ -59,6 +64,10 @@ El sistema SHALL listar solo los modelos usados en el filtro activo, con sus pre
 #### Scenario: Modelo del catálogo sin usar
 - **WHEN** el catálogo tiene `claude-opus-4-1` y no hay llamadas suyas en el filtro
 - **THEN** no aparece en el listado
+
+#### Scenario: Origen local
+- **WHEN** un modelo usado parece local (`phi-3-gguf`) y no tiene precio facturable en el catálogo
+- **THEN** su origen es `local`, sus precios son 0 y aparece en su grupo de marca, no arriba con los modelos sin precio
 
 ### Requirement: Agrupación por marca en Precios
 La tabla de precios SHALL agrupar los modelos con precio o coste reportado en estos grupos y en este orden: *Claude* (`claude-…`), *GPT* (modelos de OpenAI: `gpt-…`, serie `o` y `codex-…`), *OpenCode* (no son Claude ni GPT y se han usado desde el agente OpenCode en cualquier periodo) y *Otros* (el resto). Un grupo sin filas visibles MUST NOT mostrarse.
@@ -142,6 +151,40 @@ Un cambio del catálogo vigente (de tipo o de fecha) MUST refrescar la vista Pre
 - **GIVEN** la vista Precios muestra modelos con origen `snapshot`
 - **WHEN** se instala un catálogo descargado con los mismos precios para los modelos usados
 - **THEN** la vista se refresca y muestra el origen `litellm` y la fecha nueva, sin escribir precios ni recalcular costes
+
+### Requirement: Detección de modelos locales
+El sistema SHALL tratar como local un modelo cuyo nombre guardado lleva una etiqueta `nombre:tag` que no empieza por `http`, o termina en `-`/`_` seguido de `bf16`, `fp16`, `gguf`, `f16`, `f32` o `q2`…`q8` con variantes `_x` opcionales, sin distinguir mayúsculas. MUST NOT tratar como local una versión de Bedrock al final (`-<n>:<n>`, `-v<n>:<n>`) ni un ARN `arn:aws:bedrock:`.
+
+#### Scenario: Etiqueta de Ollama
+- **WHEN** el modelo es `llama3.1:8b` o `qwen3.6:35b-a3b-bf16`
+- **THEN** es local
+
+#### Scenario: Huellas de cuantización y su límite
+- **WHEN** el modelo es `mistral-7b-instruct-q4_k_m`, `phi-3-gguf`, `x-q8`, `x-q2` o `x_f16`
+- **THEN** es local; `x-q1` y `x-q9` no lo son
+
+#### Scenario: Bedrock, URL y modelos de pago
+- **WHEN** el modelo es `anthropic.claude-haiku-4-5-20251001-v1:0`, `openai.gpt-oss-120b-1:0`, un ARN `arn:aws:bedrock:…`, `http://localhost:11434/x`, `claude-opus-5-5` o `gpt-6-astra`
+- **THEN** no es local
+
+### Requirement: Modelos locales gratuitos
+Si un modelo resuelve en el catálogo a un precio facturable (entrada o salida > 0), el sistema SHALL usar ese precio. Si no y el modelo es local, SHALL materializarlo con todas las tarifas a 0 y sin tramo, con origen `local`: coste y ahorro por caché 0, con precio, sin usar el coste reportado y sin contar como modelo sin precio.
+
+#### Scenario: Local sin precio en el catálogo
+- **WHEN** se usan `llama3.1:8b` y `phi-3-gguf` y no tienen precio facturable en el catálogo
+- **THEN** su coste es 0, cuentan como con precio y su origen es `local`
+
+#### Scenario: Etiqueta con precio en el catálogo
+- **WHEN** `q:thinking` resuelve en el catálogo a un precio facturable
+- **THEN** se usa ese precio y su origen es el del catálogo, no `local`
+
+#### Scenario: Modelo desconocido sin huellas
+- **WHEN** un modelo sin `:` ni sufijo de cuantización no resuelve en el catálogo
+- **THEN** sigue sin precio o con el coste del agente, como hasta ahora
+
+#### Scenario: Mismo coste en la ingesta y en el recálculo
+- **WHEN** se valora una llamada de un modelo local con lectura y escritura de caché
+- **THEN** `PriceBook::cost` y `REFRESH_COSTS` dan el mismo resultado bit a bit: con precio, coste 0 y ahorro 0
 
 ### Requirement: Precios en el servidor MCP
 La herramienta MCP `get_prices` SHALL devolver `{ "catalog": "cache" | "snapshot", "updatedAt": <epoch ms>, "prices": [...] }`, donde `prices` es el mismo listado que la vista Precios para el filtro pedido.

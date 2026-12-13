@@ -1016,3 +1016,18 @@ fn dos_carpetas_del_mismo_repo_git_se_leen_una_sola_vez() {
     assert_eq!(o.cost_per_commit_usd, Some(3.0));
     assert_eq!(git.calls().iter().filter(|(r, _)| r == &sub).count(), 1);
 }
+
+#[test]
+fn una_rama_sin_llamadas_cuesta_cero_positivo() {
+    let w = World::new();
+    let root = w.root("a");
+    w.active_project(1, "a", &root);
+    let git = RepoGit::new(&root)
+        .branch("feat/a", NOW)
+        .commit("c1", NOW - HOUR, Some("feat/a"))
+        .fake(FakeGit::default());
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(o.branches.len(), 1);
+    let json = serde_json::to_string(&o.branches).unwrap();
+    assert!(!json.contains("-0.0"), "{json}");
+}

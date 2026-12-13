@@ -67,7 +67,7 @@ pub(super) fn branch_rows(
                     project: r.project.clone(),
                     branch: b.name.clone(),
                     commits: commit_ts.map_or(0, Vec::len) as i64,
-                    cost_usd: calls.iter().map(|c| c.cost_usd).sum(),
+                    cost_usd: total_cost(calls.iter().copied()),
                     sessions: sessions.len() as i64,
                     first_ts,
                     last_ts,
@@ -134,6 +134,11 @@ pub(super) fn daily(
         .collect()
 }
 
+/// Suma de costes desde `+0.0`: `Sum` de `f64` vacía da `-0.0`, que la interfaz pinta «-$0.00».
+pub(super) fn total_cost<'a>(calls: impl Iterator<Item = &'a Call>) -> f64 {
+    calls.fold(0.0, |acc, c| acc + c.cost_usd)
+}
+
 /// `commits / días` con un decimal.
 pub(super) fn per_day(commits: i64, days: usize) -> f64 {
     (commits as f64 / days.max(1) as f64 * 10.0).round() / 10.0
@@ -195,5 +200,5 @@ fn window_cost(calls: &[&Call], after: Option<i64>, until: i64) -> Option<f64> {
     let start = after.map_or(0, |a| calls.partition_point(|c| c.ts <= a));
     let end = calls.partition_point(|c| c.ts <= until);
     let window = calls.get(start..end).filter(|w| !w.is_empty())?;
-    Some(window.iter().map(|c| c.cost_usd).sum())
+    Some(total_cost(window.iter().copied()))
 }

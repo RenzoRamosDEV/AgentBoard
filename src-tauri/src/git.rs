@@ -305,7 +305,7 @@ pub fn overview(
         now,
     );
     let commits: i64 = repos.iter().map(|r| r.repo.commits.len() as i64).sum();
-    let cost: f64 = calls.iter().map(|c| c.cost_usd).sum();
+    let cost = report::total_cost(calls.iter());
     Ok(GitOverview {
         git_available: true,
         repos: repos.len() as i64,

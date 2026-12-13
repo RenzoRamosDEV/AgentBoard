@@ -97,8 +97,8 @@ Reglas para todo el cambio (no son tareas):
 
 ## 13. Documentación
 
-- [ ] 13.1 README: «Peticiones de red» con `https://github.com/login/device/code`, `https://github.com/login/oauth/access_token`, `https://api.github.com/user`, `/user/emails`, `/graphql` y el avatar; quitar `/users/{usuario}` y la página de contribuciones; el token vive en el almacén de credenciales del sistema y nunca en `settings.json`; cómo desconectar y revocar; requisito de Secret Service en Linux; la sección Git cuenta solo commits de los emails de la cuenta. Actualizar `docs/wiki/Funcionalidad.md` y `docs/wiki/Arquitectura.md`; verificar que ningún documento menciona `githubToken` ni el token personal manual
-- [ ] 13.2 Commit `docs: conexión con GitHub y almacén de credenciales`
+- [x] 13.1 README: «Peticiones de red» con `https://github.com/login/device/code`, `https://github.com/login/oauth/access_token`, `https://api.github.com/user`, `/user/emails`, `/graphql` y el avatar; quitar `/users/{usuario}` y la página de contribuciones; el token vive en el almacén de credenciales del sistema y nunca en `settings.json`; cómo desconectar y revocar; requisito de Secret Service en Linux; la sección Git cuenta solo commits de los emails de la cuenta. Actualizar `docs/wiki/Funcionalidad.md` y `docs/wiki/Arquitectura.md`; verificar que ningún documento menciona `githubToken` ni el token personal manual
+- [x] 13.2 Commit `docs: conexión con GitHub y almacén de credenciales`
 
 ## 14. Verificación integrada
 

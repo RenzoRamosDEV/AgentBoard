@@ -8,7 +8,7 @@
 
 Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini y OpenCode
 —y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Tus datos no salen de la
-máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo si configuras una cuenta de GitHub, las de su perfil público (ver [Peticiones de red](#peticiones-de-red)).
+máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo si conectas tu cuenta de GitHub, las del inicio de sesión y las de tu perfil (ver [Peticiones de red](#peticiones-de-red)).
 
 **[Documentación](https://docs.portafolio-renzoramos.com/agentboard/) · [Descargar](https://github.com/RenzoRamosDEV/AgentBoard/releases/latest)**
 
@@ -40,7 +40,7 @@ panel con coste, tokens, sesiones, actividad, herramientas, modelos y proyectos.
 ocurre en la máquina:
 
 - **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato tuyo sale del
-  equipo: las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo con una cuenta de GitHub configurada, las de su perfil público (ver [Peticiones de red](#peticiones-de-red)).
+  equipo: las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo con la cuenta de GitHub conectada, las del inicio de sesión y las de su perfil (ver [Peticiones de red](#peticiones-de-red)).
 - **Solo lectura** — lee los logs que ya existen; no toca ni interfiere con el trabajo de los agentes.
 - **Caché local reconstruible** — lo leído de los logs se guarda en una caché **SQLite** en la
   carpeta de datos del usuario, solo legible por él, para que el arranque lea solo lo nuevo. Solo
@@ -205,7 +205,8 @@ La sección **Git** ejecuta el `git` instalado sobre las carpetas de los proyect
 lectura**: solo subcomandos de consulta (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`,
 `name-rev`…), sin red, sin escribir en los repos, sin pedir credenciales y con un límite de 10 s
 por invocación (un repo que lo supera se omite y se avisa). Si git no está instalado, la sección
-lo indica.
+lo indica. Solo cuenta los commits cuyo email de autor es uno de los emails verificados (o el
+`noreply`) de la cuenta de GitHub conectada; sin cuenta conectada pide conectarla y no lanza git.
 
 ### La caché
 
@@ -227,25 +228,38 @@ versión de AgentBoard sin caché, esta la ignora y el archivo puede borrarse a 
 
 ### Peticiones de red
 
-Además del catálogo de precios, la app solo habla con GitHub, y solo si hay un usuario de GitHub
-en **Ajustes → GitHub**:
+Además del catálogo de precios, la app solo habla con GitHub, y solo si conectas tu cuenta en
+**Ajustes → Cuenta de GitHub** con **«Conectar con GitHub»** (OAuth *Device Flow*: la app muestra
+un código, lo escribes en `https://github.com/login/device` y autorizas a AgentBoard; nunca se
+escribe una contraseña ni un token a mano):
 
 | Petición | Cuándo | Qué se envía |
 | --- | --- | --- |
-| `GET https://api.github.com/users/{usuario}` | Siempre que se pide el perfil | El usuario y, si lo hay, el token |
+| `POST https://github.com/login/device/code` | Al pulsar «Conectar con GitHub» | El `client_id` público de la app y los permisos `read:user user:email` |
+| `POST https://github.com/login/oauth/access_token` | Mientras esperas a autorizar, al ritmo que marca GitHub | El `client_id` y el código de dispositivo; nunca un secreto de cliente |
+| `GET https://api.github.com/user` | Al conectar y al pedir el perfil | El token |
+| `GET https://api.github.com/user/emails` | Al conectar, para saber qué commits son tuyos | El token |
+| `POST https://api.github.com/graphql` | Al pedir el perfil: calendario de contribuciones | El token |
 | `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen de perfil (tamaño pequeño) | Nada más que la URL del avatar; nunca el token |
-| `POST https://api.github.com/graphql` | Solo con token: calendario exacto | El usuario y el token |
-| `GET https://github.com/users/{usuario}/contributions` | Solo sin token: calendario público | El usuario; nunca el token |
 
-- **Cuándo.** Al abrir el Resumen con usuario configurado, como mucho una vez por hora salvo al
-  pulsar «Reintentar»; nunca en segundo plano.
-- **El token** solo viaja a `https://api.github.com/`, no se siguen redirecciones y no aparece en
-  registros, cachés ni mensajes de error.
+- **Cuándo.** Al conectar la cuenta y al abrir el Resumen con la cuenta conectada, como mucho una
+  vez por hora salvo al pulsar «Reintentar»; nunca en segundo plano.
+- **El token** se guarda en el **almacén de credenciales del sistema** (Credential Manager en
+  Windows, Llavero en macOS, Secret Service en Linux) y nunca en `settings.json`, que solo guarda
+  el login y los emails de la cuenta. Solo viaja a `https://api.github.com/`, no se siguen
+  redirecciones y no aparece en registros, cachés ni mensajes de error. Un token que una versión
+  anterior hubiera dejado en `settings.json` se mueve al almacén al arrancar.
+- **En Linux** hace falta un servicio de Secret Service en marcha (GNOME Keyring o KWallet, por
+  ejemplo); sin él, la conexión falla con «No se pudo acceder al almacén de credenciales del
+  sistema».
 - **Dónde se cachea.** El perfil, el calendario y el avatar (como data URL) se guardan en
   `github-cache.json`, en la carpeta de datos; con **«Solo memoria»** viven solo en memoria y el
   archivo se borra. Sin red se muestra la última copia.
-- **Cómo desactivarlo.** Dejar vacío el usuario de GitHub en Ajustes.
-- El servidor MCP no expone el perfil de GitHub.
+- **Cómo desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token
+  del almacén, el login y los emails de los ajustes y la caché del perfil; después, **«Revocar el
+  acceso en GitHub»** abre la página de GitHub donde se retira el permiso de la app.
+- El servidor MCP no expone el perfil de GitHub ni lee el token: para `get_git_overview` usa solo
+  los emails guardados en `settings.json`.
 
 ## Servidor MCP
 

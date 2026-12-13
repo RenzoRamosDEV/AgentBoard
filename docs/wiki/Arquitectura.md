@@ -51,17 +51,25 @@ binario nativo para Linux, Windows y macOS.
   pruebas. `git/repo.rs` lee cada repo (rama por defecto, ramas locales, commits del periodo y su
   rama con `name-rev` por lotes de 200, ramas fusionadas con `for-each-ref --merged`) y
   `git/report.rs` calcula en memoria la tabla de ramas, los KPIs, la serie diaria y el coste de
-  los últimos commits. `git::overview(conn, git, filtro, tz, now)` recibe la CLI y el reloj, así
-  que se prueba sin procesos ni repos reales. El comando no usa la caché de resultados: el estado
+  los últimos commits. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
+  emails de la cuenta de GitHub (solo cuenta esos commits; sin emails no lanza git) y el reloj, así
+  que se prueba sin procesos ni repos reales. Los repos se agrupan por su carpeta raíz
+  (`rev-parse --show-toplevel`), que les da nombre. El comando no usa la caché de resultados: el estado
   de los repos cambia sin que cambie la base.
 - **GitHub (`github/`).** También *Ports and Adapters*: el puerto `GithubHttp` (`get`,
   `post_json`, `get_bytes`) tiene un adaptador real, `ReqwestGithubHttp` (8 s de plazo, sin
   redirecciones), y un `FakeGithubHttp` para las pruebas; `headers_for` decide las cabeceras por
-  host y solo añade el token a `https://api.github.com/`. `parse.rs` lee el JSON REST y GraphQL y
-  el HTML de contribuciones sin crates nuevos, `calendar.rs` normaliza los días y calcula rachas,
+  host y solo añade el token a `https://api.github.com/` (a `https://github.com/login/` solo
+  `Accept: application/json`). `device.rs` implementa el OAuth *Device Flow* (código, sondeo con
+  `slow_down`, caducidad y cancelación) sobre el puerto `LoginClock` (`clock.rs`, con espera
+  cancelable); `secrets.rs` define el puerto `SecretStore`, con el adaptador `KeyringStore` (crate
+  `keyring`: Credential Manager, Llavero o Secret Service) y un almacén en memoria para las
+  pruebas; `identity.rs` lee el login y los emails verificados; `account.rs` conecta, consulta,
+  desconecta y migra un token antiguo de `settings.json` al almacén. `parse.rs` lee el JSON REST y
+  GraphQL, `calendar.rs` normaliza los días y calcula rachas,
   `avatar.rs` valida y codifica el avatar como data URL, y `cache.rs` define el puerto
   `ProfileCache` con `DiskCache` (`github-cache.json`, escritura atómica) y `MemoryCache`.
-  `github::profile(http, cache, usuario, token, force, now)` aplica la caché de 1 h y sirve la
+  `github::profile(http, cache, cuenta, force, now)` aplica la caché de 1 h y sirve la
   copia antigua sin red, así que se prueba sin red ni reloj reales.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.
   Descarta los eventos de solo acceso y las rutas que ningún provider reconoce (los `-wal`/`-shm`

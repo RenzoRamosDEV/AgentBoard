@@ -17,7 +17,7 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Proyectos** | Una fila por proyecto (agrupando worktrees): agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste, con búsqueda y vistas rápidas. Su detalle muestra el coste acumulado por día, actividades, modelos, ramas, latencia de herramientas y sus sesiones; cada sesión abre su propio detalle (coste acumulado con las compactaciones, turnos y latencia). |
 | **By Activity** | Reparto por tipo de actividad: coding, testing, debugging, exploración, conversación, etc. |
 | **By Model** | Coste, cache hit y llamadas por modelo. |
-| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits del usuario y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, tabla de ramas y los 50 últimos commits con el coste de las llamadas de su rama desde el commit anterior. |
+| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits de la cuenta de GitHub conectada (por los emails de la cuenta; sin cuenta pide conectarla) y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, tabla de ramas y los 50 últimos commits con el coste de las llamadas de su rama desde el commit anterior. |
 | **Tools** | Uso y porcentaje de error por herramienta nativa. |
 | **Shell Commands** | Comandos de shell más ejecutados. |
 | **Skills & Agents** | Skills y subagentes invocados. |
@@ -80,14 +80,21 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   en segundo plano como mucho una vez cada 24 h (o al pulsar «Actualizar precios»), lo guarda en
   `pricing-cache.json` y, sin red, usa la última caché o el catálogo integrado. Un catálogo nuevo
   recalcula los costes al momento; el servidor MCP usa la misma caché sin descargar nada.
-- **Panel de GitHub.** <a id="panel-de-github"></a>Con un usuario en Ajustes → GitHub, el Resumen
-  muestra su imagen de perfil, nombre, bio, repos públicos, seguidores, el calendario de
-  contribuciones del último año y las rachas actual y máxima (calculadas en local). Sin token, el
-  calendario sale de la página pública de contribuciones (si faltan recuentos, se aproximan por el
-  color de cada día y se marca «aprox.»); con token, de la API GraphQL. Se consulta como mucho una
-  vez por hora (o al pulsar «Reintentar») y se cachea en `github-cache.json` (o solo en memoria con
-  «Solo memoria»); sin red se muestra la última copia con «Sin conexión · actualizado hace …».
-  Hosts consultados: `api.github.com`, `github.com` (solo sin token) y
+- **Cuenta de GitHub.** <a id="cuenta-de-github"></a>En Ajustes → Cuenta de GitHub,
+  «Conectar con GitHub» inicia el OAuth *Device Flow*: la app muestra un código («Copiar»,
+  «Abrir GitHub» y una cuenta atrás hasta que caduca), lo escribes en
+  `https://github.com/login/device` y autorizas a AgentBoard. El token se guarda en el almacén de
+  credenciales del sistema (en Linux, Secret Service), nunca en `settings.json`, que solo guarda
+  el login y los emails verificados de la cuenta (con los que Git reconoce tus commits).
+  «Desconectar» borra el token, la identidad y la caché del perfil y ofrece «Revocar el acceso en
+  GitHub». No hay campos para escribir un usuario ni un token a mano.
+- **Panel de GitHub.** <a id="panel-de-github"></a>Con la cuenta conectada, el Resumen muestra su
+  imagen de perfil, nombre, bio, repos públicos, seguidores, el calendario de contribuciones del
+  último año (de la API GraphQL) y las rachas actual y máxima (calculadas en local). Se consulta
+  como mucho una vez por hora (o al pulsar «Reintentar») y se cachea en `github-cache.json` (o
+  solo en memoria con «Solo memoria»); sin red se muestra la última copia con «Sin conexión ·
+  actualizado hace …». Si GitHub rechaza el token, pide volver a conectar la cuenta en Ajustes.
+  Hosts consultados: `github.com` (solo para iniciar sesión), `api.github.com` y
   `avatars.githubusercontent.com` (avatar, nunca con token). El token solo viaja a
   `https://api.github.com/` y no aparece en registros, cachés ni errores.
 - **Exportar.** Las llamadas del filtro activo a CSV o JSON desde la barra superior o Ajustes.

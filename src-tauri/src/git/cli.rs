@@ -27,8 +27,8 @@ mod fake {
 
     type Invocation = (String, Vec<String>);
 
-    /// Respuestas fijas por `(repo, args)` o, si no hay, por prefijo de `args`; y registro de
-    /// las invocaciones.
+    /// Respuestas fijas por `(repo, args)` o, si no hay, por prefijo de `args` (gana el último
+    /// configurado); y registro de las invocaciones.
     #[derive(Default)]
     pub(crate) struct FakeGit {
         answers: HashMap<Invocation, Result<String, GitError>>,
@@ -78,6 +78,7 @@ mod fake {
             let by_prefix = || {
                 self.prefixes
                     .iter()
+                    .rev()
                     .find(|((r, p), _)| *r == key.0 && key.1.starts_with(p))
                     .map(|(_, answer)| answer)
             };
@@ -140,6 +141,7 @@ mod tests {
     #[test]
     fn el_fake_responde_por_prefijo_si_no_hay_respuesta_exacta() {
         let git = FakeGit::default()
+            .with_prefix("/r", &["name-rev"], Ok("anterior".into()))
             .with_prefix("/r", &["name-rev"], Ok("prefijo".into()))
             .with("/r", &["name-rev", "a"], Ok("exacta".into()));
         assert_eq!(

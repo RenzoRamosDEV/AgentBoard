@@ -6,13 +6,16 @@ mod cli;
 mod overview_tests;
 mod process;
 mod repo;
+mod report;
 
 pub use cli::{GitCli, GitError};
 pub use process::ProcessGit;
 
 use crate::queries::Filter;
+use report::{Call, ReadRepo};
 use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
+use std::collections::HashSet;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -134,43 +137,149 @@ fn candidates(conn: &Connection, filter: &Filter) -> anyhow::Result<Vec<Candidat
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Llamadas del periodo de las sesiones de los repos leídos.
+fn period_calls(
+    conn: &Connection,
+    filter: &Filter,
+    repos: &[ReadRepo],
+) -> anyhow::Result<Vec<Call>> {
+    let roots: HashSet<&str> = repos.iter().map(|r| r.root.as_str()).collect();
+    let (w, args) = filter.sql("c.ts");
+    let sql = format!(
+        "SELECT p.repo_root, s.git_branch, s.id, s.is_subagent, c.ts, c.cost_usd
+         FROM call_costs c
+         JOIN sessions s ON s.id = c.session_id
+         JOIN projects p ON p.id = s.project_id
+         WHERE {w}"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(args), |r| {
+        Ok(Call {
+            root: r.get(0)?,
+            branch: r.get(1)?,
+            session: r.get(2)?,
+            is_subagent: r.get(3)?,
+            ts: r.get(4)?,
+            cost_usd: r.get(5)?,
+        })
+    })?;
+    let mut calls = Vec::new();
+    for call in rows {
+        let call = call?;
+        if roots.contains(call.root.as_str()) {
+            calls.push(call);
+        }
+    }
+    Ok(calls)
+}
+
+/// Coste de todas las llamadas de la rama, sin límite de periodo, hasta la fecha de su punta.
+fn merged_branch_cost(
+    conn: &Connection,
+    filter: &Filter,
+    row: &GitBranchRow,
+    tip_ts: i64,
+) -> anyhow::Result<f64> {
+    let unbounded = Filter {
+        from: None,
+        to: None,
+        ..filter.clone()
+    };
+    let (w, mut args) = unbounded.sql("c.ts");
+    args.extend([
+        row.project_key.clone().into(),
+        row.branch.clone().into(),
+        tip_ts.into(),
+    ]);
+    let sql = format!(
+        "SELECT COALESCE(SUM(c.cost_usd), 0)
+         FROM call_costs c
+         JOIN sessions s ON s.id = c.session_id
+         JOIN projects p ON p.id = s.project_id
+         WHERE {w} AND p.repo_root = ? AND s.git_branch = ? AND c.ts <= ?"
+    );
+    Ok(conn.query_row(&sql, params_from_iter(args), |r| r.get(0))?)
+}
+
 /// Resumen de Git del filtro: CLI y reloj inyectados.
 pub fn overview(
     conn: &Connection,
     git: &dyn GitCli,
     filter: &Filter,
-    _tz: &str,
-    _now: i64,
+    tz: &str,
+    now: i64,
 ) -> anyhow::Result<GitOverview> {
-    let mut result = GitOverview::empty();
+    let mut repos = Vec::new();
+    let mut skipped = Vec::new();
     for candidate in candidates(conn, filter)? {
         let root = Path::new(&candidate.root);
         if !root.is_dir() {
             continue;
         }
-        match repo::read(git, root, filter) {
+        let reason = match repo::read(git, root, filter) {
             Ok(Some(repo)) => {
-                result.repos += 1;
-                result.commits += repo.commits.len() as i64;
+                repos.push(ReadRepo {
+                    root: candidate.root,
+                    project: candidate.project,
+                    repo,
+                });
+                continue;
             }
-            Ok(None) => {}
+            Ok(None) => continue,
             Err(GitError::NotInstalled) => {
                 return Ok(GitOverview {
                     git_available: false,
                     ..GitOverview::empty()
                 })
             }
-            Err(GitError::Timeout) => result.skipped.push(SkippedRepo {
-                project: candidate.project,
-                reason: "timeout".into(),
-            }),
-            Err(GitError::Failed(reason)) => result.skipped.push(SkippedRepo {
-                project: candidate.project,
-                reason,
-            }),
-        }
+            Err(GitError::Timeout) => "timeout".to_string(),
+            Err(GitError::Failed(reason)) => reason,
+        };
+        skipped.push(SkippedRepo {
+            project: candidate.project,
+            reason,
+        });
     }
-    Ok(result)
+    if repos.is_empty() {
+        return Ok(GitOverview {
+            skipped,
+            ..GitOverview::empty()
+        });
+    }
+    let calls = period_calls(conn, filter, &repos)?;
+    let rows = report::branch_rows(&repos, &calls, now);
+    let merged_costs = rows
+        .iter()
+        .filter(|(row, _)| row.status == BranchStatus::Merged)
+        .map(|(row, tip)| merged_branch_cost(conn, filter, row, *tip))
+        .collect::<anyhow::Result<Vec<f64>>>()?;
+    let branches: Vec<GitBranchRow> = rows.into_iter().map(|(row, _)| row).collect();
+    let daily = report::daily(
+        &repos,
+        &calls,
+        filter.from,
+        filter.to,
+        &crate::tz::parse(tz),
+        now,
+    );
+    let commits: i64 = repos.iter().map(|r| r.repo.commits.len() as i64).sum();
+    let cost: f64 = calls.iter().map(|c| c.cost_usd).sum();
+    Ok(GitOverview {
+        git_available: true,
+        repos: repos.len() as i64,
+        commits,
+        commits_per_day: report::per_day(commits, daily.len()),
+        active_branches: report::count(&branches, BranchStatus::Active),
+        merged_branches: report::count(&branches, BranchStatus::Merged),
+        abandoned_branches: report::count(&branches, BranchStatus::Abandoned),
+        cost_per_commit_usd: (commits > 0).then(|| cost / commits as f64),
+        cost_per_merged_branch_usd: (!merged_costs.is_empty())
+            .then(|| merged_costs.iter().sum::<f64>() / merged_costs.len() as f64),
+        daily,
+        branches,
+        commits_latest: Vec::new(),
+        skipped,
+    })
 }
 
 #[cfg(test)]

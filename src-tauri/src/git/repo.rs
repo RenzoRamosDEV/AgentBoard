@@ -2,6 +2,7 @@
 //! periodo con su rama.
 
 use super::cli::{GitCli, GitError};
+use super::BranchStatus;
 use crate::queries::Filter;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -9,6 +10,7 @@ use std::path::Path;
 const SEP: char = '\x1f';
 /// Hashes por invocación: acota la línea de órdenes (límite de Windows) y el número de procesos.
 pub(super) const BATCH: usize = 200;
+const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree"];
 pub(super) const EMAIL: &[&str] = &["config", "user.email"];
 pub(super) const ORIGIN_HEAD: &[&str] = &[
@@ -94,6 +96,20 @@ pub(super) fn read(
         merged,
         commits,
     }))
+}
+
+impl Repo {
+    /// Fusionada si es ancestro de la rama por defecto; si no, abandonada si su punta tiene más
+    /// de 30 días.
+    pub(super) fn status(&self, branch: &LocalBranch, now: i64) -> BranchStatus {
+        if self.merged.contains(&branch.name) {
+            BranchStatus::Merged
+        } else if branch.tip_ts < now - ABANDONED_AFTER_MS {
+            BranchStatus::Abandoned
+        } else {
+            BranchStatus::Active
+        }
+    }
 }
 
 pub(super) fn strs(args: &[String]) -> Vec<&str> {
@@ -550,6 +566,16 @@ mod tests {
         }
     }
 
+    const DAY: i64 = 86_400_000;
+    const NOW: i64 = 1_797_076_800_000; // 12 dic 2026 12:00 UTC
+
+    fn branch(name: &str, tip_ts: i64) -> LocalBranch {
+        LocalBranch {
+            name: name.into(),
+            tip_ts,
+        }
+    }
+
     #[test]
     fn las_ramas_fusionadas_salen_de_una_sola_invocacion_sobre_la_rama_por_defecto() {
         let git = with_refs(
@@ -586,5 +612,32 @@ mod tests {
             .calls()
             .iter()
             .any(|(_, a)| a.contains(&"--merged".to_string())));
+    }
+
+    #[test]
+    fn estado_de_rama_con_now_fijo() {
+        let repo = Repo {
+            merged: ["fix/auth".to_string()].into_iter().collect(),
+            ..Repo::default()
+        };
+        let cases = [
+            (branch("fix/auth", NOW - 6 * DAY), BranchStatus::Merged),
+            (branch("fix/auth", NOW - 90 * DAY), BranchStatus::Merged),
+            (
+                branch("spike/streaming", NOW - 30 * DAY),
+                BranchStatus::Active,
+            ),
+            (
+                branch("spike/old", NOW - 30 * DAY - 60_000),
+                BranchStatus::Abandoned,
+            ),
+            (
+                branch("spike/old", NOW - 30 * DAY - 1),
+                BranchStatus::Abandoned,
+            ),
+        ];
+        for (b, status) in cases {
+            assert_eq!(repo.status(&b, NOW), status, "{b:?}");
+        }
     }
 }

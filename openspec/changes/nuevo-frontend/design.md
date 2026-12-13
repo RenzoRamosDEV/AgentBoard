@@ -112,7 +112,7 @@ Textos de cabecera: Resumen «Todo de un vistazo»; Gasto diario «¿Cuánto gas
 - **Git**: metadatos «{rango} · {n} repositorios locales» → KPI ×4 → «Commits por día y gasto en IA» → «Ramas» → «Últimos commits». Estados vacío / sin git / omitidos.
 - **Herramientas**: KPI ×4 → tabla (Herramienta, Agentes, Llamadas, Errores, Tasa de error, barra correctas/errores). Agentes por herramienta: `get_breakdown(tool)` con `agents=[id]` en paralelo.
 - **Comandos de shell**: búsqueda → tabla (Comando `$ …`, Llamadas con barra neutra relativa al comando más usado de la tabla, Errores, Tasa de error, Coste asociado) → nota.
-- **Skills y subagentes**: KPI ×4 → tablas «Skills» y «Subagentes» (Nombre, Invocaciones, Coste, Sesiones, Errores).
+- **Skills y subagentes**: KPI ×4 → tablas «Skills» y «Subagentes» (Nombre con barra de 3 px del acento bajo él, relativa a las invocaciones máximas de su tabla; Invocaciones, Coste, Sesiones, Errores).
 - **Servidores MCP**: metadatos «{n} servidores · {m} agentes» → KPI (Llamadas MCP, Coste asociado, Sobrecarga de contexto, Coste de la sobrecarga) → tabla expandible (Servidor, Llamadas, Errores, Tasa, Coste, Sobrecarga) → nota de sobrecarga.
 - **Tipos de agente**: KPI (Conversación principal, Subagentes, Tipo de subagente más caro) → «Principal frente a subagentes» → «Desglose por tipo de subagente» (Tipo, Agente, Coste, % del agente).
 - **Precios**: cabecera con chip de catálogo + «Actualizar precios» → aviso de fallo → nota de solo lectura → «Requiere atención» → grupos Claude, GPT, OpenCode, Otros (`brandOf`/`compareModels` existentes, plegables) con interruptor «Mostrar modelos sin usar» → «Presupuesto mensual» y «Presupuesto diario».

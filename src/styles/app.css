@@ -346,6 +346,8 @@
 .meter > span { display: block; height: 100%; border-radius: inherit; }
 .meter-accent > span { background: var(--accent); }
 .meter-neutral > span { background: var(--text-faint); }
+.name-meter { display: flex; flex-direction: column; gap: 6px; min-width: 120px; }
+.name-meter > .meter { flex: none; }
 .meter-cell { display: flex; align-items: center; gap: 10px; min-width: 140px; }
 .meter-cell > :first-child { flex: none; min-width: 46px; font-variant-numeric: tabular-nums; }
 .rate-bar { display: inline-flex; width: 120px; height: 6px; border-radius: var(--radius-pill); overflow: hidden; background: var(--surface-2); vertical-align: middle; }

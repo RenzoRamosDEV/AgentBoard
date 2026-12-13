@@ -21,6 +21,9 @@ describe("Skills y subagentes", () => {
     expect(within(skills).getAllByRole("rowheader").map((r) => r.textContent)).toEqual(["dataviz", "pdf"]);
     expect(within(subs).getAllByRole("rowheader").map((r) => r.textContent)).toEqual(["Explore"]);
     expect(within(skills).getByRole("rowheader", { name: "pdf" }).closest("tr")!.textContent).toContain("2");
+    const bar = (table: HTMLElement, name: string) => within(table).getByRole("rowheader", { name }).querySelector<HTMLElement>(".meter > span")!.style.width;
+    expect([bar(skills, "dataviz"), bar(skills, "pdf"), bar(subs, "Explore")]).toEqual(["100%", "60%", "100%"]);
+    expect(within(skills).getByRole("rowheader", { name: "pdf" }).querySelector<HTMLElement>(".meter")!.style.height).toBe("3px");
     const kpi = (label: string) => screen.getByText(label, { selector: ".kpi-label" }).closest(".kpi")!;
     expect(kpi("Invocaciones de skills").querySelector(".kpi-value")!.textContent).toBe("8");
     expect(kpi("Coste en skills").textContent).toContain("5.0% del gasto");

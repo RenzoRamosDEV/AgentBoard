@@ -3,13 +3,24 @@ import { fmt } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi } from "../../components/controls";
+import { Meter } from "../../components/charts";
 import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { pct1 } from "../tools/Tools";
 
-const columns = (): Column<BreakdownRow>[] => [
-  { key: "name", label: t("Nombre"), sortValue: (r) => r.label, render: (r) => <span className="mono">{r.label}</span> },
+const columns = (maxCalls: number): Column<BreakdownRow>[] => [
+  {
+    key: "name",
+    label: t("Nombre"),
+    sortValue: (r) => r.label,
+    render: (r) => (
+      <span className="name-meter">
+        <span className="mono">{r.label}</span>
+        <Meter value={r.calls} max={maxCalls} height={3} />
+      </span>
+    ),
+  },
   { key: "calls", label: t("Invocaciones"), align: "right", sortValue: (r) => r.calls, render: (r) => fmt.int(r.calls) },
   { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
   { key: "sessions", label: t("Sesiones"), align: "right", sortValue: (r) => r.sessions, render: (r) => fmt.int(r.sessions) },
@@ -19,7 +30,7 @@ const columns = (): Column<BreakdownRow>[] => [
 function Table({ title, rows, empty }: { title: string; rows: BreakdownRow[]; empty: string }) {
   return (
     <Card title={title}>
-      {rows.length ? <DataTable rows={rows} columns={columns()} rowKey={(r) => r.key} defaultSort={{ key: "calls", desc: true }} minWidth={560} /> : <p className="note">{empty}</p>}
+      {rows.length ? <DataTable rows={rows} columns={columns(Math.max(0, ...rows.map((r) => r.calls)))} rowKey={(r) => r.key} defaultSort={{ key: "calls", desc: true }} minWidth={560} /> : <p className="note">{empty}</p>}
     </Card>
   );
 }

@@ -14,7 +14,7 @@ pub(super) const BATCH: usize = 200;
 const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
 /// Filas de `commitsLatest`.
 pub(super) const LATEST: usize = 50;
-pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree"];
+pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
 pub(super) const EMAIL: &[&str] = &["config", "user.email"];
 pub(super) const ORIGIN_HEAD: &[&str] = &[
     "symbolic-ref",
@@ -68,17 +68,23 @@ pub(super) struct Repo {
     pub commit_ts: HashMap<String, i64>,
 }
 
-/// Datos de git del repo; `None` si `root` no es un árbol de trabajo de git.
-pub(super) fn read(
-    git: &dyn GitCli,
-    root: &Path,
-    filter: &Filter,
-) -> Result<Option<Repo>, GitError> {
+/// Carpeta raíz del árbol de trabajo que contiene `root`; `None` si no es un repo git.
+pub(super) fn toplevel(git: &dyn GitCli, root: &Path) -> Result<Option<String>, GitError> {
     match git.run(root, IS_REPO) {
-        Ok(out) if out.trim() == "true" => {}
-        Ok(_) | Err(GitError::Failed(_)) => return Ok(None),
-        Err(e) => return Err(e),
+        Ok(out) => {
+            let mut lines = out.lines().map(str::trim);
+            Ok(
+                (lines.next() == Some("true"))
+                    .then(|| lines.next().unwrap_or_default().to_string()),
+            )
+        }
+        Err(GitError::Failed(_)) => Ok(None),
+        Err(e) => Err(e),
     }
+}
+
+/// Datos de git del repo de `root`, que debe ser un árbol de trabajo.
+pub(super) fn read(git: &dyn GitCli, root: &Path, filter: &Filter) -> Result<Repo, GitError> {
     let email = optional(git.run(root, EMAIL))?.map(|e| e.to_lowercase());
     let origin_head = optional(git.run(root, ORIGIN_HEAD))?;
     let branches = parse_refs(&git.run(root, REFS)?);
@@ -101,13 +107,13 @@ pub(super) fn read(
             .collect(),
         None => HashSet::new(),
     };
-    Ok(Some(Repo {
+    Ok(Repo {
         default_branch,
         branches,
         merged,
         commits,
         commit_ts,
-    }))
+    })
 }
 
 /// Orden de `commitsLatest`: el más reciente primero y, en empate, por hash.
@@ -310,7 +316,7 @@ pub(super) mod fake {
     /// Repo legible sin `user.email`, sin `origin`, sin ramas, en HEAD separado, sin commits y
     /// sin nombres de `name-rev` ni ramas fusionadas.
     pub(in crate::git) fn readable(git: FakeGit, root: &str) -> FakeGit {
-        git.with(root, IS_REPO, Ok("true\n".into()))
+        git.with(root, IS_REPO, Ok(format!("true\n{root}\n")))
             .with(root, EMAIL, Err(GitError::Failed(String::new())))
             .with(root, ORIGIN_HEAD, Err(GitError::Failed(String::new())))
             .with(root, REFS, Ok(String::new()))
@@ -334,7 +340,7 @@ mod tests {
     const R: &str = "/r";
 
     fn read_ok(git: &FakeGit, filter: &Filter) -> Repo {
-        read(git, Path::new(R), filter).unwrap().unwrap()
+        read(git, Path::new(R), filter).unwrap()
     }
 
     fn log_line(hash: &str, secs: i64, parents: &str, email: &str, subject: &str) -> String {

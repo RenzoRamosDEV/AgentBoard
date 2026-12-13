@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 /// Un repo leído con éxito.
 pub(super) struct ReadRepo {
     pub root: String,
+    /// Carpetas `repo_root` de los proyectos que son este repo (la primera es `root`).
+    pub folders: Vec<String>,
     pub project: String,
     pub repo: Repo,
 }

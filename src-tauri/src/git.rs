@@ -18,7 +18,7 @@ use crate::queries::Filter;
 use report::{Call, ReadRepo};
 use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -146,7 +146,10 @@ fn period_calls(
     filter: &Filter,
     repos: &[ReadRepo],
 ) -> anyhow::Result<Vec<Call>> {
-    let roots: HashSet<&str> = repos.iter().map(|r| r.root.as_str()).collect();
+    let canonical: HashMap<&str, &str> = repos
+        .iter()
+        .flat_map(|r| r.folders.iter().map(|f| (f.as_str(), r.root.as_str())))
+        .collect();
     let (w, args) = filter.sql("c.ts");
     let sql = format!(
         "SELECT p.repo_root, s.git_branch, s.id, s.is_subagent, c.ts, c.cost_usd
@@ -168,8 +171,9 @@ fn period_calls(
     })?;
     let mut calls = Vec::new();
     for call in rows {
-        let call = call?;
-        if roots.contains(call.root.as_str()) {
+        let mut call = call?;
+        if let Some(root) = canonical.get(call.root.as_str()) {
+            call.root = root.to_string();
             calls.push(call);
         }
     }
@@ -180,7 +184,8 @@ fn period_calls(
 fn merged_branch_cost(
     conn: &Connection,
     filter: &Filter,
-    row: &GitBranchRow,
+    folders: &[String],
+    branch: &str,
     tip_ts: i64,
 ) -> anyhow::Result<f64> {
     let unbounded = Filter {
@@ -189,19 +194,40 @@ fn merged_branch_cost(
         ..filter.clone()
     };
     let (w, mut args) = unbounded.sql("c.ts");
-    args.extend([
-        row.project_key.clone().into(),
-        row.branch.clone().into(),
-        tip_ts.into(),
-    ]);
+    args.extend(folders.iter().map(|f| f.clone().into()));
+    args.extend([branch.to_string().into(), tip_ts.into()]);
+    let in_folders = vec!["?"; folders.len()].join(",");
     let sql = format!(
         "SELECT COALESCE(SUM(c.cost_usd), 0)
          FROM call_costs c
          JOIN sessions s ON s.id = c.session_id
          JOIN projects p ON p.id = s.project_id
-         WHERE {w} AND p.repo_root = ? AND s.git_branch = ? AND c.ts <= ?"
+         WHERE {w} AND p.repo_root IN ({in_folders}) AND s.git_branch = ? AND c.ts <= ?"
     );
     Ok(conn.query_row(&sql, params_from_iter(args), |r| r.get(0))?)
+}
+
+/// Qué es la carpeta de un candidato para git.
+enum Lookup {
+    NotRepo,
+    /// Otra carpeta del repo leído en esa posición.
+    Known(usize),
+    Read(String, repo::Repo),
+}
+
+fn lookup(
+    git: &dyn GitCli,
+    root: &Path,
+    filter: &Filter,
+    known: &HashMap<String, usize>,
+) -> Result<Lookup, GitError> {
+    let Some(toplevel) = repo::toplevel(git, root)? else {
+        return Ok(Lookup::NotRepo);
+    };
+    if let Some(&i) = known.get(&toplevel) {
+        return Ok(Lookup::Known(i));
+    }
+    Ok(Lookup::Read(toplevel, repo::read(git, root, filter)?))
 }
 
 /// Resumen de Git del filtro: CLI y reloj inyectados.
@@ -212,23 +238,30 @@ pub fn overview(
     tz: &str,
     now: i64,
 ) -> anyhow::Result<GitOverview> {
-    let mut repos = Vec::new();
+    let mut repos: Vec<ReadRepo> = Vec::new();
+    let mut by_toplevel = HashMap::new();
     let mut skipped = Vec::new();
     for candidate in candidates(conn, filter)? {
         let root = Path::new(&candidate.root);
         if !root.is_dir() {
             continue;
         }
-        let reason = match repo::read(git, root, filter) {
-            Ok(Some(repo)) => {
+        let reason = match lookup(git, root, filter, &by_toplevel) {
+            Ok(Lookup::Read(toplevel, repo)) => {
+                by_toplevel.insert(toplevel, repos.len());
                 repos.push(ReadRepo {
+                    folders: vec![candidate.root.clone()],
                     root: candidate.root,
                     project: candidate.project,
                     repo,
                 });
                 continue;
             }
-            Ok(None) => continue,
+            Ok(Lookup::Known(i)) => {
+                repos[i].folders.push(candidate.root);
+                continue;
+            }
+            Ok(Lookup::NotRepo) => continue,
             Err(GitError::NotInstalled) => {
                 return Ok(GitOverview {
                     git_available: false,
@@ -254,7 +287,13 @@ pub fn overview(
     let merged_costs = rows
         .iter()
         .filter(|(row, _)| row.status == BranchStatus::Merged)
-        .map(|(row, tip)| merged_branch_cost(conn, filter, row, *tip))
+        .map(|(row, tip)| {
+            let folders = repos
+                .iter()
+                .find(|r| r.root == row.project_key)
+                .map_or(&[][..], |r| r.folders.as_slice());
+            merged_branch_cost(conn, filter, folders, &row.branch, *tip)
+        })
         .collect::<anyhow::Result<Vec<f64>>>()?;
     let branches: Vec<GitBranchRow> = rows.into_iter().map(|(row, _)| row).collect();
     let daily = report::daily(

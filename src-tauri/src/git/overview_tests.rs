@@ -95,16 +95,8 @@ fn sin_git_instalado_el_resumen_es_vacio_y_no_se_invoca_mas() {
     w.active_project(1, "a", &a);
     w.active_project(2, "b", &b);
     let git = FakeGit::default()
-        .with(
-            &a,
-            &["rev-parse", "--is-inside-work-tree"],
-            Err(GitError::NotInstalled),
-        )
-        .with(
-            &b,
-            &["rev-parse", "--is-inside-work-tree"],
-            Err(GitError::NotInstalled),
-        );
+        .with(&a, IS_REPO, Err(GitError::NotInstalled))
+        .with(&b, IS_REPO, Err(GitError::NotInstalled));
     let o = w.overview(&git, &Filter::default());
     assert_eq!(
         o,
@@ -150,7 +142,7 @@ fn un_proyecto_que_no_es_repo_git_se_ignora_en_silencio() {
     w.active_project(2, "plain", &plain);
     let git = git_repo(FakeGit::default(), &repo).with(
         &plain,
-        &["rev-parse", "--is-inside-work-tree"],
+        IS_REPO,
         Err(GitError::Failed("fatal: not a git repository".into())),
     );
     let o = w.overview(&git, &Filter::default());
@@ -162,11 +154,7 @@ fn una_salida_distinta_de_true_no_es_repo() {
     let w = World::new();
     let bare = w.root("bare");
     w.active_project(1, "bare", &bare);
-    let git = FakeGit::default().with(
-        &bare,
-        &["rev-parse", "--is-inside-work-tree"],
-        Ok("false\n".into()),
-    );
+    let git = FakeGit::default().with(&bare, IS_REPO, Ok("false\n".into()));
     let o = w.overview(&git, &Filter::default());
     assert_eq!((o.repos, o.skipped.len()), (0, 0));
 }
@@ -221,11 +209,7 @@ fn un_repo_que_vence_el_plazo_se_omite_con_motivo_timeout() {
     let (ok, slow) = (w.root("atlas-api"), w.root("ml-pipeline"));
     w.active_project(1, "atlas-api", &ok);
     w.active_project(2, "ml-pipeline", &slow);
-    let git = git_repo(FakeGit::default(), &ok).with(
-        &slow,
-        &["rev-parse", "--is-inside-work-tree"],
-        Err(GitError::Timeout),
-    );
+    let git = git_repo(FakeGit::default(), &ok).with(&slow, IS_REPO, Err(GitError::Timeout));
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.repos, 1);
     assert_eq!(
@@ -249,11 +233,7 @@ fn el_repo_compartido_se_nombra_por_el_proyecto_de_su_carpeta_raiz() {
         )
         .unwrap();
     w.session("s2", "claude-code", 2, None, false);
-    let git = FakeGit::default().with(
-        &root,
-        &["rev-parse", "--is-inside-work-tree"],
-        Err(GitError::Timeout),
-    );
+    let git = FakeGit::default().with(&root, IS_REPO, Err(GitError::Timeout));
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.skipped[0].project, "mono");
 }
@@ -1011,4 +991,28 @@ fn diez_repos_con_500_commits_caben_en_el_presupuesto_de_tiempo_e_invocaciones()
         let calls = git.calls().iter().filter(|(r, _)| r == root).count();
         assert!(calls <= limit, "{root}: {calls} > {limit}");
     }
+}
+
+#[test]
+fn dos_carpetas_del_mismo_repo_git_se_leen_una_sola_vez() {
+    let w = World::new();
+    let (top, sub) = (w.root("mono"), w.root("mono/src-tauri"));
+    w.project(1, "mono", &top);
+    w.project(2, "src-tauri", &sub);
+    w.session_call("s1", "claude-code", 1, Some("feat/a"), NOW - 2 * HOUR, 1.0);
+    w.session_call("s2", "claude-code", 2, Some("feat/a"), NOW - HOUR, 2.0);
+    let git = RepoGit::new(&top)
+        .branch("feat/a", NOW - HOUR)
+        .merged("feat/a")
+        .commit("c1", NOW - HOUR, Some("feat/a"))
+        .fake(FakeGit::default())
+        .with(&sub, IS_REPO, Ok(format!("true\n{top}\n")));
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!((o.repos, o.commits), (1, 1));
+    assert_eq!(branch_rows(&o), vec![("feat/a".into(), 1, 3.0)]);
+    assert_eq!(o.branches[0].sessions, 2);
+    assert_eq!(o.cost_per_merged_branch_usd, Some(3.0));
+    assert_eq!(o.commits_latest[0].cost_usd, Some(3.0));
+    assert_eq!(o.cost_per_commit_usd, Some(3.0));
+    assert_eq!(git.calls().iter().filter(|(r, _)| r == &sub).count(), 1);
 }

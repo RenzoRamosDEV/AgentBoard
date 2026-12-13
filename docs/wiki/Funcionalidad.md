@@ -80,6 +80,16 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   en segundo plano como mucho una vez cada 24 h (o al pulsar «Actualizar precios»), lo guarda en
   `pricing-cache.json` y, sin red, usa la última caché o el catálogo integrado. Un catálogo nuevo
   recalcula los costes al momento; el servidor MCP usa la misma caché sin descargar nada.
+- **Panel de GitHub.** <a id="panel-de-github"></a>Con un usuario en Ajustes → GitHub, el Resumen
+  muestra su imagen de perfil, nombre, bio, repos públicos, seguidores, el calendario de
+  contribuciones del último año y las rachas actual y máxima (calculadas en local). Sin token, el
+  calendario sale de la página pública de contribuciones (si faltan recuentos, se aproximan por el
+  color de cada día y se marca «aprox.»); con token, de la API GraphQL. Se consulta como mucho una
+  vez por hora (o al pulsar «Reintentar») y se cachea en `github-cache.json` (o solo en memoria con
+  «Solo memoria»); sin red se muestra la última copia con «Sin conexión · actualizado hace …».
+  Hosts consultados: `api.github.com`, `github.com` (solo sin token) y
+  `avatars.githubusercontent.com` (avatar, nunca con token). El token solo viaja a
+  `https://api.github.com/` y no aparece en registros, cachés ni errores.
 - **Exportar.** Las llamadas del filtro activo a CSV o JSON desde la barra superior o Ajustes.
 - **Aspecto e idiomas.** Un único tema oscuro (Grafito); interfaz en español, inglés, portugués
   o francés (o el idioma del sistema).

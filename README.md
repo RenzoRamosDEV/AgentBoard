@@ -8,7 +8,7 @@
 
 Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini y OpenCode
 —y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Tus datos no salen de la
-máquina; la única petición de red es un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h.
+máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo si configuras una cuenta de GitHub, las de su perfil público (ver [Peticiones de red](#peticiones-de-red)).
 
 **[Documentación](https://docs.portafolio-renzoramos.com/agentboard/) · [Descargar](https://github.com/RenzoRamosDEV/AgentBoard/releases/latest)**
 
@@ -40,7 +40,7 @@ panel con coste, tokens, sesiones, actividad, herramientas, modelos y proyectos.
 ocurre en la máquina:
 
 - **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato tuyo sale del
-  equipo: la única petición de red es un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h.
+  equipo: las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo con una cuenta de GitHub configurada, las de su perfil público (ver [Peticiones de red](#peticiones-de-red)).
 - **Solo lectura** — lee los logs que ya existen; no toca ni interfiere con el trabajo de los agentes.
 - **Caché local reconstruible** — lo leído de los logs se guarda en una caché **SQLite** en la
   carpeta de datos del usuario, solo legible por él, para que el arranque lea solo lo nuevo. Solo
@@ -211,9 +211,9 @@ lo indica.
 
 | Sistema | Ruta |
 | --- | --- |
-| Linux | `~/.local/share/agentboard/cache.sqlite` y `pricing-cache.json` (o en `$XDG_DATA_HOME/agentboard/`) |
-| macOS | `~/Library/Application Support/agentboard/cache.sqlite` y `pricing-cache.json` |
-| Windows | `%APPDATA%\agentboard\cache.sqlite` y `pricing-cache.json` |
+| Linux | `~/.local/share/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` (o en `$XDG_DATA_HOME/agentboard/`) |
+| macOS | `~/Library/Application Support/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
+| Windows | `%APPDATA%\agentboard\cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
 
 Junto a ella pueden aparecer `cache.sqlite-wal` y `cache.sqlite-shm`. `pricing-cache.json` es la
 copia del catálogo de precios de LiteLLM (se descarga como mucho una vez cada 24 h; si se borra,
@@ -224,6 +224,28 @@ caché está dañada o es de otra versión, la app la borra y la reconstruye sol
 versión de AgentBoard sin caché, esta la ignora y el archivo puede borrarse a mano.
 
 ---
+
+### Peticiones de red
+
+Además del catálogo de precios, la app solo habla con GitHub, y solo si hay un usuario de GitHub
+en **Ajustes → GitHub**:
+
+| Petición | Cuándo | Qué se envía |
+| --- | --- | --- |
+| `GET https://api.github.com/users/{usuario}` | Siempre que se pide el perfil | El usuario y, si lo hay, el token |
+| `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen de perfil (tamaño pequeño) | Nada más que la URL del avatar; nunca el token |
+| `POST https://api.github.com/graphql` | Solo con token: calendario exacto | El usuario y el token |
+| `GET https://github.com/users/{usuario}/contributions` | Solo sin token: calendario público | El usuario; nunca el token |
+
+- **Cuándo.** Al abrir el Resumen con usuario configurado, como mucho una vez por hora salvo al
+  pulsar «Reintentar»; nunca en segundo plano.
+- **El token** solo viaja a `https://api.github.com/`, no se siguen redirecciones y no aparece en
+  registros, cachés ni mensajes de error.
+- **Dónde se cachea.** El perfil, el calendario y el avatar (como data URL) se guardan en
+  `github-cache.json`, en la carpeta de datos; con **«Solo memoria»** viven solo en memoria y el
+  archivo se borra. Sin red se muestra la última copia.
+- **Cómo desactivarlo.** Dejar vacío el usuario de GitHub en Ajustes.
+- El servidor MCP no expone el perfil de GitHub.
 
 ## Servidor MCP
 

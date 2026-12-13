@@ -54,6 +54,15 @@ binario nativo para Linux, Windows y macOS.
   los últimos commits. `git::overview(conn, git, filtro, tz, now)` recibe la CLI y el reloj, así
   que se prueba sin procesos ni repos reales. El comando no usa la caché de resultados: el estado
   de los repos cambia sin que cambie la base.
+- **GitHub (`github/`).** También *Ports and Adapters*: el puerto `GithubHttp` (`get`,
+  `post_json`, `get_bytes`) tiene un adaptador real, `ReqwestGithubHttp` (8 s de plazo, sin
+  redirecciones), y un `FakeGithubHttp` para las pruebas; `headers_for` decide las cabeceras por
+  host y solo añade el token a `https://api.github.com/`. `parse.rs` lee el JSON REST y GraphQL y
+  el HTML de contribuciones sin crates nuevos, `calendar.rs` normaliza los días y calcula rachas,
+  `avatar.rs` valida y codifica el avatar como data URL, y `cache.rs` define el puerto
+  `ProfileCache` con `DiskCache` (`github-cache.json`, escritura atómica) y `MemoryCache`.
+  `github::profile(http, cache, usuario, token, force, now)` aplica la caché de 1 h y sirve la
+  copia antigua sin red, así que se prueba sin red ni reloj reales.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.
   Descarta los eventos de solo acceso y las rutas que ningún provider reconoce (los `-wal`/`-shm`
   de una base SQLite cuentan como la base), agrupa los eventos **por archivo** (150 ms de calma,

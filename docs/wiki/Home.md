@@ -12,7 +12,10 @@ AgentBoard lo reúne en un único panel, sin enviar tus datos fuera de la máqui
 ## Principios
 
 - **Local y privado.** No usa proxy, ni claves de API, ni telemetría. Ningún dato del usuario sale
-  del equipo: la única petición de red es un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h.
+  del equipo: las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo
+  público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo con una cuenta de GitHub
+  configurada, las de su perfil público a `api.github.com`, `github.com` y
+  `avatars.githubusercontent.com` (ver [Funcionalidad](Funcionalidad.md#panel-de-github)).
 - **Solo lectura.** Lee los logs existentes; no modifica el trabajo de los agentes.
 - **Caché local reconstruible.** Lo leído de los logs se guarda en una caché SQLite en la carpeta
   de datos del usuario (solo legible por él) para que el arranque lea solo lo nuevo. Solo contiene

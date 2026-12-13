@@ -43,11 +43,11 @@ Reglas para todo el cambio (no son tareas):
 
 ## 6. Ajustes y migración del token
 
-- [ ] 6.1 Rojo: en `settings.rs` — archivo antiguo sin `githubEmails` → `[]`; archivo con `githubToken` se lee sin error; guardar nunca escribe `githubToken` (golden del JSON guardado); `githubEmails` hace ida y vuelta; `Debug` no contiene el token
-- [ ] 6.2 Rojo: `account::migrate_plaintext_token` sobre `tempfile` y `MemorySecretStore` — token antiguo → almacén con `ghp_x`, archivo sin `githubToken` y resto de valores iguales; almacén que falla → archivo sin `ghp_x`, almacén vacío, aviso registrado sin el token (capturando `tracing`); sin `githubToken` → archivo sin tocar (fecha de modificación igual); segunda ejecución idempotente
-- [ ] 6.3 Rojo: `set_settings` conserva `githubUser` y `githubEmails` del archivo aunque la interfaz envíe `null`/`[]` (escenario «Guardar otro ajuste»)
-- [ ] 6.4 Verde: `github_emails` con `serde(default)`, `github_token` con `skip_serializing`, `account::migrate_plaintext_token` llamado en el arranque de `lib.rs`, `set_settings` que preserva los campos de cuenta; verificar `cargo test settings github::account commands`
-- [ ] 6.5 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(ajustes): mover el token de GitHub al almacén del sistema`
+- [x] 6.1 Rojo: en `settings.rs` — archivo antiguo sin `githubEmails` → `[]`; archivo con `githubToken` se lee sin error; guardar nunca escribe `githubToken` (golden del JSON guardado); `githubEmails` hace ida y vuelta; `Debug` no contiene el token
+- [x] 6.2 Rojo: `account::migrate_plaintext_token` sobre `tempfile` y `MemorySecretStore` — token antiguo → almacén con `ghp_x`, archivo sin `githubToken` y resto de valores iguales; almacén que falla → archivo sin `ghp_x`, almacén vacío, aviso registrado sin el token (capturando `tracing`); sin `githubToken` → archivo sin tocar (fecha de modificación igual); segunda ejecución idempotente
+- [x] 6.3 Rojo: `set_settings` conserva `githubUser` y `githubEmails` del archivo aunque la interfaz envíe `null`/`[]` (escenario «Guardar otro ajuste»)
+- [x] 6.4 Verde: `github_emails` con `serde(default)`, `github_token` con `skip_serializing`, `account::migrate_plaintext_token` llamado en el arranque de `lib.rs`, `set_settings` que preserva los campos de cuenta; verificar `cargo test settings github::account commands`
+- [x] 6.5 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(ajustes): mover el token de GitHub al almacén del sistema`
 
 ## 7. Casos de uso de la cuenta
 

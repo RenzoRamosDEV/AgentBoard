@@ -454,9 +454,10 @@ pub async fn set_settings(
     settings: Settings,
 ) -> CmdResult<Settings> {
     let (previous, saved) = run_blocking(move || {
-        let previous = settings::load();
-        settings::save(&settings)?;
-        Ok((previous, settings::load()))
+        let path = settings::default_path()
+            .ok_or_else(|| anyhow::anyhow!("no se encontró la carpeta de configuración"))?;
+        let previous = settings::load_from(&path);
+        Ok((previous, save_from_interface(&path, settings)?))
     })
     .await?;
     // Al cambiar el presupuesto se vuelven a permitir los avisos.
@@ -471,6 +472,19 @@ pub async fn set_settings(
         run_blocking(move || ingest.rebuild(Some(mode)).map_err(anyhow::Error::msg)).await?;
     }
     Ok(saved)
+}
+
+/// La interfaz no decide la cuenta de GitHub: `githubUser` y `githubEmails` se conservan del
+/// archivo y solo los cambian los comandos de la cuenta.
+fn save_from_interface(path: &std::path::Path, received: Settings) -> anyhow::Result<Settings> {
+    let current = settings::load_from(path);
+    let merged = Settings {
+        github_user: current.github_user,
+        github_emails: current.github_emails,
+        ..received
+    };
+    settings::save_to(path, &merged)?;
+    Ok(settings::load_from(path))
 }
 
 /// Modo al que pasa la caché si «Solo memoria» cambió: a memoria (la reconstrucción borra la del
@@ -603,6 +617,42 @@ mod tests {
             assert!(!file.exists());
             forget_github_disk_cache(&crate::db::CacheMode::Memoria, None);
         }
+    }
+
+    #[test]
+    fn guardar_desde_la_interfaz_conserva_la_cuenta_de_github() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let account = Settings {
+            github_user: Some("octocat".into()),
+            github_emails: vec!["yo@x.com".into()],
+            ..Settings::default()
+        };
+        settings::save_to(&path, &account).unwrap();
+        let received = Settings {
+            accent: "#3cc7c0".into(),
+            github_user: None,
+            github_emails: vec![],
+            ..Settings::default()
+        };
+        let saved = save_from_interface(&path, received).unwrap();
+        assert_eq!(
+            (
+                saved.accent.as_str(),
+                saved.github_user.as_deref(),
+                saved.github_emails.clone()
+            ),
+            ("#3cc7c0", Some("octocat"), vec!["yo@x.com".to_string()])
+        );
+        assert_eq!(settings::load_from(&path), saved);
+        let intruder = Settings {
+            github_user: Some("hubot".into()),
+            github_emails: vec!["hubot@x.com".into()],
+            ..Settings::default()
+        };
+        let saved = save_from_interface(&path, intruder).unwrap();
+        assert_eq!(saved.github_user.as_deref(), Some("octocat"));
+        assert_eq!(saved.github_emails, vec!["yo@x.com".to_string()]);
     }
 
     #[test]

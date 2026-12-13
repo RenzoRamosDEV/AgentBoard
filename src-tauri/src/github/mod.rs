@@ -1,5 +1,6 @@
 //! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
 
+pub mod account;
 mod avatar;
 pub(crate) mod cache;
 mod calendar;

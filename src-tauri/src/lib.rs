@@ -42,6 +42,12 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .setup(|app| {
             db::remove_legacy_db();
+            if let Some(path) = settings::default_path() {
+                github::account::migrate_plaintext_token(
+                    &github::secrets::KeyringStore::default(),
+                    &path,
+                );
+            }
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
             let mode = db::startup_mode(settings::load().memory_only, db::default_cache_path());
             let storage = db::Storage::open(mode)?;

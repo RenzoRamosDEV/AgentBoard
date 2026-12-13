@@ -8,6 +8,7 @@ const D1 = `
   --text-primary:#ededee; --text-secondary:#b4b4b8; --text-label:#9a9a9f; --text-muted:#848489; --text-faint:#5d5d63;
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
   --accent:#f2a33a; --accent-ink:#0f0f10;
+  --card-edge:var(--accent);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
   --accent-muted:color-mix(in srgb, var(--accent) 34%, var(--bg));
   --accent-line:color-mix(in srgb, var(--accent) 55%, var(--bg));
@@ -25,7 +26,7 @@ const D1 = `
   --fs-title:22px; --fs-kpi:24px; --fs-kpi-lg:28px; --fs-live:34px; --fs-tray:44px;
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px; --space-8:32px; --space-12:48px;
   --radius-xs:2px; --radius-badge:5px; --radius-chip:6px; --radius-nav:7px; --radius-control:8px; --radius-group:9px;
-  --radius-card:10px; --radius-window:12px; --radius-dialog:14px; --radius-pill:999px;
+  --radius-card:0; --radius-popover:10px; --radius-window:12px; --radius-dialog:14px; --radius-pill:999px;
   --shadow-tooltip:0 8px 24px rgb(0 0 0 / 0.45); --shadow-popover:0 12px 32px rgb(0 0 0 / 0.5); --shadow-dialog:0 24px 64px rgb(0 0 0 / 0.6);
   --focus-ring:0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 `;

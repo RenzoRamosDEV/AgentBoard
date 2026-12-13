@@ -30,6 +30,7 @@
   --text-primary:#ededee; --text-secondary:#b4b4b8; --text-label:#9a9a9f; --text-muted:#848489; --text-faint:#5d5d63;
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
   --accent:#f2a33a; --accent-ink:#0f0f10;
+  --card-edge:var(--accent);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
   --accent-muted:color-mix(in srgb, var(--accent) 34%, var(--bg));
   --accent-line:color-mix(in srgb, var(--accent) 55%, var(--bg));
@@ -47,7 +48,7 @@
   --fs-title:22px; --fs-kpi:24px; --fs-kpi-lg:28px; --fs-live:34px; --fs-tray:44px;
   --space-1:4px; --space-2:8px; --space-3:12px; --space-4:16px; --space-5:20px; --space-6:24px; --space-8:32px; --space-12:48px;
   --radius-xs:2px; --radius-badge:5px; --radius-chip:6px; --radius-nav:7px; --radius-control:8px; --radius-group:9px;
-  --radius-card:10px; --radius-window:12px; --radius-dialog:14px; --radius-pill:999px;
+  --radius-card:0; --radius-popover:10px; --radius-window:12px; --radius-dialog:14px; --radius-pill:999px;
   --shadow-tooltip:0 8px 24px rgb(0 0 0 / 0.45); --shadow-popover:0 12px 32px rgb(0 0 0 / 0.5); --shadow-dialog:0 24px 64px rgb(0 0 0 / 0.6);
   --focus-ring:0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
 }
@@ -89,9 +90,9 @@ Textos de cabecera: Resumen «Todo de un vistazo»; Gasto diario «¿Cuánto gas
 | Estado | ancho 136 · punto 7 · 12 px · gap 6 |
 | Contenido | relleno 24 28 56 · ancho máx. 1680 · gap 20 |
 | Cabecera | h1 22/600 · pregunta 14 `--text-label` · gap 4 · metadatos 12.5 a la derecha |
-| Tarjeta | `--surface-1` · borde 1 · radio 10 · relleno 16 · título 14/600 + subtítulo 12 |
+| Tarjeta | `--surface-1` · borde 1 en degradado (`--card-edge` → `--border`, 135°) · radio 0 · relleno 16 · título 14/600 + subtítulo 12 |
 | Aviso parcial | relleno 8 12 · radio 8 · icono 15 `--warning` · 12.5 |
-| KPI | relleno 14 16 · radio 10 · gap 6 · etiqueta 12 · valor 28 (Resumen) / 24 · subtítulo 12 · Resumen `repeat(3, minmax(0,1fr))` gap 12 · resto `repeat(auto-fit, minmax(200px,1fr))` |
+| KPI | relleno 14 16 · borde como Tarjeta · radio 0 · gap 6 · etiqueta 12 · valor 28 (Resumen) / 24 · subtítulo 12 · Resumen `repeat(3, minmax(0,1fr))` gap 12 · resto `repeat(auto-fit, minmax(200px,1fr))` |
 | Tabla | cabecera 12/500 relleno 9 12 fondo `--surface-1` · celda 13 relleno 9 12 · fila 37 (50 con 2.ª línea) · paginación 28×28 radio 7 texto 12 · `min-width` 860–1320 con scroll horizontal |
 | Paleta | ancho máx. 620 · 96 desde arriba · radio 14 · input h52 15 px · filas h36 |
 | Diálogo | ancho máx. 440 · relleno 20 · radio 14 · botones h34 |
@@ -213,4 +214,5 @@ Rollback: revertir los commits del cambio; `settings.json` con los campos nuevos
 - **Ganchos del arnés de rendimiento**: la nueva app lleva `data-perf` en la navegación (`nav-{id}`), los periodos (`period-{kind}`), el menú de agentes (`agents`) y cada agente (`agent-{id}`), los mismos que usaba el arnés.
 - **Recorrido 12.3**: se hizo con Chrome headless (protocolo de DevTools) sobre el servidor de desarrollo ya abierto, con `?probe=1`: 14 pantallas, detalle de proyecto y de sesión y paleta, a 1024, 1280 y 1440 px, en los cuatro idiomas; bandeja a 360 px; acento en vivo (#f2a33a → #57c785). Solo apareció un desborde: el estado «Actualizado hace…» recortado en español, ya corregido.
 - **Límite de errores por pantalla**: un error al pintar una pantalla no desmonta la app. `AppShell` envuelve la pantalla activa (con su `Suspense`) en `ErrorBoundary` (`src/components/ErrorBoundary.tsx`) con `key` = pantalla + proyecto + sesión, así que se reinicia al navegar; muestra `ErrorState` con «Algo salió mal», el mensaje y «Reintentar» (reinicia el límite), y registra el error con `console.error`. Barra lateral, barra superior y paleta siguen activas. `main.tsx` añade un `RootBoundary` de último nivel (ventana principal y bandeja) con «Algo salió mal» y «Recargar», para que ninguna ventana quede vacía.
+- **Tarjetas rectas con borde en degradado** (estilo «Grafito» del frontend anterior): `.card` y `.kpi` (y con ellas KPI, panel de GitHub, tarjetas de agente, Git, Precios, Ajustes, detalles y la vista previa de Apariencia) tienen `--radius-card: 0` y un borde transparente de 1 px sobre el que un `::before` absoluto pinta `linear-gradient(135deg, var(--card-edge), transparent 40%, transparent 65%, var(--border))`, recortado al anillo con `mask-composite: exclude`; se ven dos «L», acento arriba a la izquierda y gris abajo a la derecha. `--card-edge` vale `var(--accent)`, así que sigue al acento de Ajustes; `.card-danger` lo cambia a `--error`. Ninguna tarjeta hace scroll propio (las tablas se desplazan en `.table-scroll` interior), por eso basta el pseudo-elemento y no hace falta `border-image`. Se conserva el fondo `--surface-1`: probado también transparente como el anterior, pero con el tramo central del borde desvanecido las tarjetas perdían el contorno y el Resumen se leía peor. Los menús emergentes conservan su radio con `--radius-popover: 10px`; las cajas punteadas internas (agente excluido, vista previa) pasan a radio 0; botones, chips, entradas, avatares, puntos y monogramas no cambian.
 - **Claves de caché y forma del dato**: `queryStore` guarda los datos por `cmd|clave` y sobrevive a la recarga en caliente; si una consulta cambia la forma de su dato, cambia también su `cmd` (`model_names_per_agent`, antes recuentos en `models_per_agent`; `today_live_hourly`, al añadir `hourly`).

@@ -1,11 +1,15 @@
 ## ADDED Requirements
 
 ### Requirement: Tema oscuro único con base fija
-La interfaz SHALL usar un único tema oscuro con base fija: fondo `#0f0f10`; superficies `#161618`, `#1c1c1f` y `#232326`; bordes `#262629` y `#2e2e32`; textos `#ededee` (primario), `#b4b4b8` (secundario), `#9a9a9f` (etiquetas), `#848489` (solo ejes) y `#5d5d63` (vacíos). Las tarjetas SHALL separarse del fondo con la superficie `#161618`, un borde de 1 px y radio 10, sin sombra; solo menús, tooltips y diálogos llevan sombra.
+La interfaz SHALL usar un único tema oscuro con base fija: fondo `#0f0f10`; superficies `#161618`, `#1c1c1f` y `#232326`; bordes `#262629` y `#2e2e32`; textos `#ededee` (primario), `#b4b4b8` (secundario), `#9a9a9f` (etiquetas), `#848489` (solo ejes) y `#5d5d63` (vacíos). Las tarjetas SHALL separarse del fondo con la superficie `#161618`, esquinas rectas y un borde de 1 px en degradado del acento al gris, sin sombra; solo menús, tooltips y diálogos llevan sombra.
 
 #### Scenario: Tarjeta
 - **WHEN** se muestra cualquier tarjeta
-- **THEN** su fondo es `#161618`, su borde 1 px `#262629`, su radio 10 px y no tiene sombra
+- **THEN** su fondo es `#161618`, sus esquinas son rectas, su borde de 1 px es un degradado del acento (arriba a la izquierda) a `#262629` (abajo a la derecha) y no tiene sombra
+
+#### Scenario: El borde de la tarjeta sigue al acento
+- **WHEN** el usuario cambia el color de acento en Ajustes
+- **THEN** el tramo de acento del borde de las tarjetas pasa al nuevo color sin recargar
 
 #### Scenario: Sin tema claro
 - **WHEN** el sistema operativo usa tema claro

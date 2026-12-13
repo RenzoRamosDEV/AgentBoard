@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
 import { agentStyle } from "../lib/agents";
 import type { Delta } from "../lib/delta";
 
@@ -118,6 +118,37 @@ export function Dialog({ open, title, onClose, children }: { open: boolean; titl
         <h2 className="dialog-title">{title}</h2>
         {children}
       </div>
+    </div>
+  );
+}
+
+/** Menú desplegable anclado a su botón; se cierra con Escape o al pulsar fuera. */
+export function Menu({ label, className, buttonClassName = "", perf, children }: { label: ReactNode; className: string; buttonClassName?: string; perf?: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (!root.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+  return (
+    <div
+      className={`menu ${className}`}
+      ref={root}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setOpen(false);
+      }}
+    >
+      <button type="button" className={`btn btn-secondary ${buttonClassName}`} aria-expanded={open} data-perf={perf} onClick={() => setOpen((o) => !o)}>
+        {label}
+        <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+      {open && <div className="popover menu-pop">{children}</div>}
     </div>
   );
 }

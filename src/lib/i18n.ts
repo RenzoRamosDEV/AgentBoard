@@ -37,6 +37,7 @@ const en: Dict = {
   Agentes: "Agents",
   Proyectos: "Projects",
   "Buscar proyecto": "Search project",
+  Columnas: "Columns",
   Ajustes: "Settings",
   // Ajustes · Datos
   "Presupuesto mensual": "Monthly budget",
@@ -470,6 +471,7 @@ const pt: Dict = {
   Agentes: "Agentes",
   Proyectos: "Projetos",
   "Buscar proyecto": "Buscar projeto",
+  Columnas: "Colunas",
   Ajustes: "Configurações",
   // Ajustes · Datos
   "Presupuesto mensual": "Orçamento mensal",
@@ -896,6 +898,7 @@ const fr: Dict = {
   Agentes: "Agents",
   Proyectos: "Projets",
   "Buscar proyecto": "Rechercher un projet",
+  Columnas: "Colonnes",
   Ajustes: "Réglages",
   // Ajustes · Datos
   "Presupuesto mensual": "Budget mensuel",

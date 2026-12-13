@@ -1,4 +1,4 @@
-import { memo, useEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useEffect, useReducer, useState, useSyncExternalStore } from "react";
 import { agoParts, scheduleAgo } from "../lib/ago";
 import { agentStyle } from "../lib/agents";
 import type { AgentRow, ProjectRow } from "../lib/api";
@@ -6,6 +6,7 @@ import { filterStore, useFilterState, useLists } from "../lib/filterStore";
 import { msg, t } from "../lib/i18n";
 import { customRange, PERIODS, type Period } from "../lib/period";
 import { queryStore } from "../lib/query";
+import { Menu } from "../components/controls";
 import { Icon } from "./Sidebar";
 
 const SHORT: Record<string, string> = { today: msg("Hoy"), "7d": msg("7 d"), "30d": msg("30 d"), "60d": msg("60 d"), "90d": msg("90 d"), all: msg("Todo") };
@@ -24,35 +25,6 @@ const Updated = memo(function Updated({ ts }: { ts: number }) {
   const { unit, n } = agoParts(Date.now() - ts);
   return <>{t("Actualizado {ago}", { ago: AGO_TEXT[unit](n) })}</>;
 });
-
-/** Menú desplegable anclado a su botón; se cierra con Escape o al pulsar fuera. */
-function Menu({ label, className, perf, children }: { label: ReactNode; className: string; perf?: string; children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [open]);
-  return (
-    <div
-      className={`menu ${className}`}
-      ref={root}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") setOpen(false);
-      }}
-    >
-      <button type="button" className="btn btn-secondary topbar-btn" aria-expanded={open} data-perf={perf} onClick={() => setOpen((o) => !o)}>
-        {label}
-        <Icon d="M6 9l6 6 6-6" size={14} />
-      </button>
-      {open && <div className="popover menu-pop">{children}</div>}
-    </div>
-  );
-}
 
 function CheckList<K extends string | number>({ items, hidden, onToggle, onAll, perf }: { items: { key: K; label: string; color?: string }[]; hidden: ReadonlySet<K>; onToggle: (k: K) => void; onAll: () => void; perf?: string }) {
   return (
@@ -150,6 +122,7 @@ export function TopbarView(p: {
       </div>
       <Menu
         className="filter-agents"
+        buttonClassName="topbar-btn"
         perf="agents"
         label={
           <>
@@ -164,7 +137,7 @@ export function TopbarView(p: {
       >
         <CheckList items={p.agents.map((a) => ({ key: a.id, label: a.name, color: agentStyle(a.id).color }))} hidden={p.hiddenAgents} onToggle={p.onToggleAgent} onAll={p.onAllAgents} perf="agent" />
       </Menu>
-      <Menu className="filter-projects" label={summary(hiddenP, p.projects.length, msg("Todos los proyectos"), msg("{n} proyectos"))}>
+      <Menu className="filter-projects" buttonClassName="topbar-btn" label={summary(hiddenP, p.projects.length, msg("Todos los proyectos"), msg("{n} proyectos"))}>
         <input type="search" className="input menu-search" aria-label={t("Buscar proyecto")} placeholder={t("Buscar proyecto")} value={query} onChange={(e) => setQuery(e.target.value)} />
         <CheckList items={shownProjects.map((x) => ({ key: x.id, label: x.name }))} hidden={p.hiddenProjects} onToggle={p.onToggleProject} onAll={p.onAllProjects} />
       </Menu>

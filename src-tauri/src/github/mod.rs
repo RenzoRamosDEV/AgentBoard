@@ -464,6 +464,41 @@ mod profile_tests {
         }
     }
 
+    /// Red real contra el usuario público `octocat`, sin token. Manual:
+    /// `cargo test --lib perfil_real_de_octocat -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "usa la red real"]
+    fn perfil_real_de_octocat() {
+        let now = chrono::Utc::now().timestamp_millis();
+        let http = http::ReqwestGithubHttp::new();
+        let real = profile(
+            &http,
+            &MemoryCache::default(),
+            Some("octocat"),
+            None,
+            true,
+            now,
+        )
+        .expect("perfil de octocat")
+        .expect("con usuario hay perfil");
+        let avatar = real.avatar_data_url.as_deref().unwrap_or("");
+        println!(
+            "login={} repos={} seguidores={} dias={} total={} rachas=({}, {}) aprox={} avatar={}…",
+            real.login,
+            real.public_repos,
+            real.followers,
+            real.days.len(),
+            real.total_last_year,
+            real.current_streak,
+            real.longest_streak,
+            real.approximate,
+            &avatar[..avatar.len().min(40)],
+        );
+        assert_eq!(real.login, "octocat");
+        assert!(real.days.len() >= 365, "{}", real.days.len());
+        assert!(avatar.starts_with("data:image/"), "{avatar:.40}");
+    }
+
     mod avatar_download {
         use super::*;
 

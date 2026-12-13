@@ -11,9 +11,9 @@ Reglas para todo el cambio (no son tareas):
 
 ## 1. Dependencias y CI
 
-- [ ] 1.1 Añadir `keyring` 3 con features `apple-native`, `windows-native`, `sync-secret-service`, `crypto-rust` y `default-features = false`, y `tauri-plugin-opener = "2"` a `src-tauri/Cargo.toml`; verificar `cargo build --workspace` desde `src-tauri/` y que el diff de `Cargo.toml` son solo esas líneas
-- [ ] 1.2 Añadir `libdbus-1-dev` a los `apt-get install` de `.github/workflows/ci.yml` y `release.yml`; verificar con `git diff` que solo cambia esa lista
-- [ ] 1.3 Commit `build(deps): añadir keyring y tauri-plugin-opener`
+- [x] 1.1 Añadir `keyring` 3 con features `apple-native`, `windows-native`, `sync-secret-service`, `crypto-rust` y `default-features = false`, y `tauri-plugin-opener = "2"` a `src-tauri/Cargo.toml`; verificar `cargo build --workspace` desde `src-tauri/` y que el diff de `Cargo.toml` son solo esas líneas
+- [x] 1.2 Añadir `libdbus-1-dev` a los `apt-get install` de `.github/workflows/ci.yml` y `release.yml`; verificar con `git diff` que solo cambia esa lista
+- [x] 1.3 Commit `build(deps): añadir keyring y tauri-plugin-opener`
 
 ## 2. Puerto de secretos
 

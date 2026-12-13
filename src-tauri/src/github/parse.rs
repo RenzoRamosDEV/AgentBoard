@@ -37,6 +37,8 @@ pub struct User {
     pub bio: Option<String>,
     pub public_repos: i64,
     pub followers: i64,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 fn invalid<E>(_: E) -> Failure {
@@ -331,6 +333,7 @@ mod tests {
                     bio: Some("Ejemplo".into()),
                     public_repos: 8,
                     followers: 3,
+                    avatar_url: Some("https://avatars.githubusercontent.com/u/1?v=4".into()),
                 }
             );
         }
@@ -340,7 +343,7 @@ mod tests {
             let body =
                 r#"{"login":"octocat","name":null,"bio":null,"public_repos":0,"followers":0}"#;
             let user = parse_user(body).unwrap();
-            assert_eq!((user.name, user.bio), (None, None));
+            assert_eq!((user.name, user.bio, user.avatar_url), (None, None, None));
         }
 
         #[test]

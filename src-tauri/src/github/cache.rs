@@ -109,6 +109,7 @@ mod tests {
                 approximate: true,
                 fetched_at,
                 stale: false,
+                avatar_data_url: Some("data:image/png;base64,Zm9v".into()),
             },
         }
     }

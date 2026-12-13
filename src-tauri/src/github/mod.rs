@@ -1,5 +1,6 @@
 //! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
 
+mod avatar;
 pub(crate) mod cache;
 mod calendar;
 pub(crate) mod http;
@@ -35,6 +36,8 @@ pub struct GithubProfile {
     pub fetched_at: i64,
     /// Datos de la caché porque la última petición falló.
     pub stale: bool,
+    /// `data:image/…;base64,…`; `None` si no se pudo descargar.
+    pub avatar_data_url: Option<String>,
 }
 
 /// Error del perfil tal y como lo recibe la interfaz (`to_string()`).
@@ -137,6 +140,10 @@ fn download(
     let rest = parse::parse_user(&checked(
         http.get(&user_url, &headers_for(&user_url, token)),
     )?)?;
+    let avatar_data_url = rest
+        .avatar_url
+        .as_deref()
+        .and_then(|url| download_avatar(http, url));
     let calendar = match token {
         Some(_) => parse::Calendar {
             days: parse::parse_graphql(&checked(http.post_json(
@@ -166,7 +173,19 @@ fn download(
         approximate: calendar.approximate,
         fetched_at: now,
         stale: false,
+        avatar_data_url,
     })
+}
+
+/// Sin token aunque lo haya: el host de avatares no es la API.
+fn download_avatar(http: &dyn GithubHttp, avatar_url: &str) -> Option<String> {
+    let url = avatar::avatar_request_url(avatar_url)?;
+    let response = http.get_bytes(&url, &headers_for(&url, None)).ok()?;
+    avatar::to_data_url(
+        response.status,
+        response.content_type.as_deref(),
+        &response.body,
+    )
 }
 
 #[cfg(test)]
@@ -191,6 +210,7 @@ mod tests {
             approximate: false,
             fetched_at: 99,
             stale: true,
+            avatar_data_url: Some("data:image/png;base64,Zm9v".into()),
         })
         .unwrap();
         assert_eq!(
@@ -199,7 +219,8 @@ mod tests {
                 "login": "octocat", "name": null, "bio": "hola", "publicRepos": 8, "followers": 3,
                 "days": [{"date": "2026-12-12", "count": 4}], "totalLastYear": 4,
                 "currentStreak": 1, "longestStreak": 2, "approximate": false,
-                "fetchedAt": 99, "stale": true
+                "fetchedAt": 99, "stale": true,
+                "avatarDataUrl": "data:image/png;base64,Zm9v"
             })
         );
     }
@@ -216,6 +237,7 @@ mod profile_tests {
     const USER_URL: &str = "https://api.github.com/users/octocat";
     const HTML_URL: &str = "https://github.com/users/octocat/contributions";
     const GRAPHQL_URL: &str = "https://api.github.com/graphql";
+    const AVATAR_URL: &str = "https://avatars.githubusercontent.com/u/1?v=4&s=96";
     const USER_JSON: &str = include_str!("fixtures/user.json");
     const HTML: &str = include_str!("fixtures/contributions-exact.html");
     const GRAPHQL: &str = include_str!("fixtures/graphql-calendar.json");
@@ -242,18 +264,21 @@ mod profile_tests {
             approximate: false,
             fetched_at,
             stale: false,
+            avatar_data_url: Some("data:image/png;base64,Zm9v".into()),
         }
     }
 
     fn without_token() -> FakeGithubHttp {
         FakeGithubHttp::default()
             .on_get(USER_URL, 200, USER_JSON)
+            .on_get_bytes(AVATAR_URL, 200, Some("image/png"), b"foo")
             .on_get(HTML_URL, 200, HTML)
     }
 
     fn with_token() -> FakeGithubHttp {
         FakeGithubHttp::default()
             .on_get(USER_URL, 200, USER_JSON)
+            .on_get_bytes(AVATAR_URL, 200, Some("image/png"), b"foo")
             .on_post(GRAPHQL_URL, 200, GRAPHQL)
     }
 
@@ -316,14 +341,16 @@ mod profile_tests {
             assert_eq!(result, Ok(Some(expected_without_token(NOW))));
             assert_eq!(
                 urls(&http),
-                [("GET", USER_URL.to_string()), ("GET", HTML_URL.to_string())]
+                [
+                    ("GET", USER_URL.to_string()),
+                    ("GET", AVATAR_URL.to_string()),
+                    ("GET", HTML_URL.to_string())
+                ]
             );
             assert!(!http.requests().iter().any(has_authorization));
-            let html_request = &http.requests()[1];
-            assert_eq!(
-                html_request.headers,
-                [("User-Agent", "AgentBoard".to_string())]
-            );
+            for request in &http.requests()[1..] {
+                assert_eq!(request.headers, [("User-Agent", "AgentBoard".to_string())]);
+            }
             assert_eq!(
                 cache.load(),
                 Some(CachedProfile {
@@ -370,12 +397,18 @@ mod profile_tests {
                 urls(&http),
                 [
                     ("GET", USER_URL.to_string()),
+                    ("GET", AVATAR_URL.to_string()),
                     ("POST", GRAPHQL_URL.to_string())
                 ]
             );
-            assert!(requests.iter().all(has_authorization));
+            let with_authorization: Vec<bool> = requests.iter().map(has_authorization).collect();
+            assert_eq!(with_authorization, [true, false, true]);
             assert_eq!(
-                requests[1].body.as_deref(),
+                result.avatar_data_url.as_deref(),
+                Some("data:image/png;base64,Zm9v")
+            );
+            assert_eq!(
+                requests[2].body.as_deref(),
                 Some(parse::graphql_body("octocat").as_str())
             );
         }
@@ -431,6 +464,94 @@ mod profile_tests {
         }
     }
 
+    mod avatar_download {
+        use super::*;
+
+        fn avatar_of(http: &FakeGithubHttp) -> GithubProfile {
+            profile(
+                http,
+                &MemoryCache::default(),
+                Some("octocat"),
+                None,
+                true,
+                NOW,
+            )
+            .unwrap()
+            .unwrap()
+        }
+
+        fn with_avatar(status: u16, content_type: Option<&str>, bytes: &[u8]) -> FakeGithubHttp {
+            FakeGithubHttp::default()
+                .on_get(USER_URL, 200, USER_JSON)
+                .on_get_bytes(AVATAR_URL, status, content_type, bytes)
+                .on_get(HTML_URL, 200, HTML)
+        }
+
+        #[test]
+        fn un_avatar_que_falla_deja_el_perfil_sin_avatar() {
+            let failures = [
+                with_avatar(404, Some("image/png"), b"foo"),
+                with_avatar(200, Some("text/html"), b"<html>"),
+                with_avatar(200, Some("image/png"), &vec![0; 262_145]),
+                FakeGithubHttp::default()
+                    .on_get(USER_URL, 200, USER_JSON)
+                    .on_get(HTML_URL, 200, HTML),
+            ];
+            for http in failures {
+                let result = avatar_of(&http);
+                assert_eq!(
+                    result,
+                    GithubProfile {
+                        avatar_data_url: None,
+                        ..expected_without_token(NOW)
+                    }
+                );
+            }
+        }
+
+        #[test]
+        fn un_avatar_de_otro_host_no_se_pide() {
+            let user = USER_JSON.replace(
+                "https://avatars.githubusercontent.com/u/1?v=4",
+                "https://evil.test/a.png",
+            );
+            let http = FakeGithubHttp::default()
+                .on_get(USER_URL, 200, &user)
+                .on_get(HTML_URL, 200, HTML);
+            assert_eq!(avatar_of(&http).avatar_data_url, None);
+            assert_eq!(
+                urls(&http),
+                [("GET", USER_URL.to_string()), ("GET", HTML_URL.to_string())]
+            );
+        }
+
+        #[test]
+        fn sin_avatar_url_no_se_pide_avatar() {
+            let user =
+                r#"{"login":"octocat","name":null,"bio":null,"public_repos":0,"followers":0}"#;
+            let http = FakeGithubHttp::default()
+                .on_get(USER_URL, 200, user)
+                .on_get(HTML_URL, 200, HTML);
+            assert_eq!(avatar_of(&http).avatar_data_url, None);
+            assert_eq!(http.requests().len(), 2);
+        }
+
+        #[test]
+        fn el_avatar_se_guarda_en_la_cache_y_vuelve_sin_red() {
+            let cache = MemoryCache::default();
+            profile(&without_token(), &cache, Some("octocat"), None, false, NOW).unwrap();
+            let offline = FakeGithubHttp::default();
+            let cached = profile(&offline, &cache, Some("octocat"), None, false, NOW + 1)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                cached.avatar_data_url.as_deref(),
+                Some("data:image/png;base64,Zm9v")
+            );
+            assert!(offline.requests().is_empty());
+        }
+    }
+
     mod cache_policy {
         use super::*;
 
@@ -471,7 +592,7 @@ mod profile_tests {
                 run(&http, &cache, true),
                 Ok(Some(expected_without_token(NOW)))
             );
-            assert_eq!(http.requests().len(), 2);
+            assert_eq!(http.requests().len(), 3);
         }
 
         #[test]

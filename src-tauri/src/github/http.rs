@@ -8,6 +8,13 @@ pub struct HttpResponse {
     pub body: String,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct BinaryResponse {
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub body: Vec<u8>,
+}
+
 /// Conexión, DNS, timeout o cuerpo ilegible. Sin mensaje para no filtrar URL ni cabeceras.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NetError;
@@ -16,6 +23,7 @@ pub trait GithubHttp: Send + Sync {
     fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError>;
     fn post_json(&self, url: &str, headers: &Headers, body: &str)
         -> Result<HttpResponse, NetError>;
+    fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError>;
 }
 
 /// Prefijo exacto con barra: `api.github.com.evil.test` o `http://` no reciben el token.
@@ -53,12 +61,20 @@ impl ReqwestGithubHttp {
         &self,
         request: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder,
         headers: &Headers,
-    ) -> Result<HttpResponse, NetError> {
+    ) -> Result<reqwest::blocking::Response, NetError> {
         let client = self.client.as_ref().ok_or(NetError)?;
         let request = headers
             .iter()
             .fold(request(client), |r, (name, value)| r.header(*name, value));
-        let response = request.send().map_err(|_| NetError)?;
+        request.send().map_err(|_| NetError)
+    }
+
+    fn send_text(
+        &self,
+        request: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder,
+        headers: &Headers,
+    ) -> Result<HttpResponse, NetError> {
+        let response = self.send(request, headers)?;
         let status = response.status().as_u16();
         let body = response.text().map_err(|_| NetError)?;
         Ok(HttpResponse { status, body })
@@ -67,7 +83,23 @@ impl ReqwestGithubHttp {
 
 impl GithubHttp for ReqwestGithubHttp {
     fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
-        self.send(|c| c.get(url), headers)
+        self.send_text(|c| c.get(url), headers)
+    }
+
+    fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
+        let response = self.send(|c| c.get(url), headers)?;
+        let status = response.status().as_u16();
+        let content_type = response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let body = response.bytes().map_err(|_| NetError)?.to_vec();
+        Ok(BinaryResponse {
+            status,
+            content_type,
+            body,
+        })
     }
 
     fn post_json(
@@ -76,7 +108,7 @@ impl GithubHttp for ReqwestGithubHttp {
         headers: &Headers,
         body: &str,
     ) -> Result<HttpResponse, NetError> {
-        self.send(
+        self.send_text(
             |c| {
                 c.post(url)
                     .header("Content-Type", "application/json")
@@ -100,6 +132,7 @@ pub struct Recorded {
 #[derive(Default)]
 pub struct FakeGithubHttp {
     responses: std::collections::HashMap<(&'static str, String), HttpResponse>,
+    binaries: std::collections::HashMap<String, BinaryResponse>,
     requests: std::sync::Mutex<Vec<Recorded>>,
 }
 
@@ -122,8 +155,33 @@ impl FakeGithubHttp {
         self.on("POST", url, status, body)
     }
 
+    pub fn on_get_bytes(
+        mut self,
+        url: &str,
+        status: u16,
+        content_type: Option<&str>,
+        body: &[u8],
+    ) -> Self {
+        let response = BinaryResponse {
+            status,
+            content_type: content_type.map(str::to_string),
+            body: body.to_vec(),
+        };
+        self.binaries.insert(url.to_string(), response);
+        self
+    }
+
     pub fn requests(&self) -> Vec<Recorded> {
         self.requests.lock().unwrap().clone()
+    }
+
+    fn record(&self, method: &'static str, url: &str, headers: &Headers, body: Option<&str>) {
+        self.requests.lock().unwrap().push(Recorded {
+            method,
+            url: url.to_string(),
+            headers: headers.to_vec(),
+            body: body.map(str::to_string),
+        });
     }
 
     fn respond(
@@ -133,12 +191,7 @@ impl FakeGithubHttp {
         headers: &Headers,
         body: Option<&str>,
     ) -> Result<HttpResponse, NetError> {
-        self.requests.lock().unwrap().push(Recorded {
-            method,
-            url: url.to_string(),
-            headers: headers.to_vec(),
-            body: body.map(str::to_string),
-        });
+        self.record(method, url, headers, body);
         self.responses
             .get(&(method, url.to_string()))
             .cloned()
@@ -159,6 +212,11 @@ impl GithubHttp for FakeGithubHttp {
         body: &str,
     ) -> Result<HttpResponse, NetError> {
         self.respond("POST", url, headers, Some(body))
+    }
+
+    fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
+        self.record("GET", url, headers, None);
+        self.binaries.get(url).cloned().ok_or(NetError)
     }
 }
 
@@ -252,6 +310,27 @@ mod tests {
         let fake = FakeGithubHttp::default().on_get("https://a.test/x", 200, "get");
         assert_eq!(fake.post_json("https://a.test/x", &[], "{}"), Err(NetError));
         assert_eq!(fake.get("https://a.test/y", &[]), Err(NetError));
+    }
+
+    #[test]
+    fn el_fake_responde_bytes_con_su_tipo() {
+        let fake = FakeGithubHttp::default().on_get_bytes(
+            "https://a.test/i",
+            200,
+            Some("image/png"),
+            b"foo",
+        );
+        assert_eq!(
+            fake.get_bytes("https://a.test/i", &[]),
+            Ok(BinaryResponse {
+                status: 200,
+                content_type: Some("image/png".into()),
+                body: b"foo".to_vec(),
+            })
+        );
+        assert_eq!(fake.get_bytes("https://a.test/otra", &[]), Err(NetError));
+        assert_eq!(fake.requests()[0].method, "GET");
+        assert_eq!(fake.requests()[0].url, "https://a.test/i");
     }
 
     #[test]
@@ -387,6 +466,48 @@ mod tests {
                 "{request}"
             );
             assert!(request.ends_with("\r\n\r\n{\"a\":1}"), "{request}");
+        }
+
+        #[test]
+        fn get_bytes_devuelve_estado_tipo_y_bytes() {
+            let (url, rx) = serve_once(
+                "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 3\r\nConnection: close\r\n\r\nfoo",
+            );
+            let response = ReqwestGithubHttp::new()
+                .get_bytes(&url, &[("User-Agent", "AgentBoard".into())])
+                .unwrap();
+            assert_eq!(
+                response,
+                BinaryResponse {
+                    status: 200,
+                    content_type: Some("image/png".into()),
+                    body: b"foo".to_vec(),
+                }
+            );
+            assert!(rx
+                .recv()
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("user-agent: agentboard\r\n"));
+        }
+
+        #[test]
+        fn get_bytes_sin_tipo_y_sin_servidor() {
+            let (url, _) = serve_once(
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+            let response = ReqwestGithubHttp::new().get_bytes(&url, &[]).unwrap();
+            assert_eq!((response.status, response.content_type), (404, None));
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let refused = format!("http://127.0.0.1:{port}/x");
+            assert_eq!(
+                ReqwestGithubHttp::new().get_bytes(&refused, &[]),
+                Err(NetError)
+            );
         }
 
         #[test]

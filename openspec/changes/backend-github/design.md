@@ -15,7 +15,7 @@
 - El token nunca sale de `api.github.com` ni llega a logs, caché o errores.
 
 **Non-Goals:**
-- Descarga o servicio del avatar; cambios de CSP.
+- Cambios de CSP (sigue en `null`; los data URL de imagen no necesitan host externo).
 - Coordinar llamadas concurrentes (dos llamadas simultáneas pueden descargar dos veces; es inocuo).
 - Limpiar `github-cache.json` al cambiar o borrar el usuario (una caché de otro login se ignora y se sobrescribe).
 
@@ -62,7 +62,7 @@ Función pura `headers_for(url, token) -> Vec<(&str, String)>` en `http.rs`: sie
 `ReqwestGithubHttp` construye un `reqwest::blocking::Client` con `timeout(8 s)`, `redirect(Policy::none())` y `install_crypto_provider()` (pasa a `pub(crate)` en `pricing/http.rs`). Cualquier error de envío o de lectura del cuerpo → `NetError` sin mensaje. Sin redirecciones el token no puede viajar a otro host y un 3xx sale como «GitHub respondió 3xx». Tests con `TcpListener` local de una respuesta (patrón de `pricing/http.rs`): cabeceras recibidas, cuerpo POST, 3xx no seguido, conexión rechazada → `NetError`.
 
 ### D5. Clasificación de respuestas
-Función pura `classify(status, body) -> Result<(), Failure>` común a las tres peticiones:
+Función pura `classify(status, body) -> Result<(), Failure>` común a las tres peticiones del perfil y del calendario (el avatar no la usa: cualquier fallo suyo es `null`):
 
 | Estado | Resultado |
 | --- | --- |
@@ -79,7 +79,7 @@ Función pura `classify(status, body) -> Result<(), Failure>` común a las tres 
 ### D6. Orden de peticiones y política de caché
 1. Validar login (`settings::is_github_login`, pasa a `pub(crate)`) → si no, `Message("usuario de GitHub no válido")` sin red.
 2. `cache.load()` filtrado por `login.eq_ignore_ascii_case(user)`. Si `!force` y `now - fetched_at < 3_600_000` → devolver con `stale = false`.
-3. Perfil REST; si falla, no se pide el calendario. Después calendario: GraphQL con token; HTML sin token.
+3. Perfil REST; si falla, no se pide nada más. Después avatar (D9, nunca falla el perfil) y calendario: GraphQL con token; HTML sin token.
 4. Éxito → `GithubProfile` con `fetched_at = now`, `stale = false`; `cache.save` (un fallo al escribir se registra a `warn` sin ruta ni datos y no rompe la respuesta).
 5. Fallo `Transient`/`NetError`/`RateLimited` + caché del mismo login → caché con `stale = true`. Sin caché → `Offline` o `RateLimited`. `NotFound`, `Unauthorized` y `Message` se devuelven tal cual.
 
@@ -101,8 +101,17 @@ GraphQL: cuerpo construido con `serde_json::json!` (escapa el login aunque ya es
 ### D8. Calendario y rachas
 `calendar::normalize(days) -> Vec<ContributionDay>`: ordenar por fecha, deduplicar (gana la última aparición), recortar a fechas `> última − 371 días`. `total_last_year`: suma de fechas `> última − 365 días`. Rachas sobre `NaiveDate`: un hueco de fechas corta la racha; la actual empieza en el último día o, si su recuento es 0, en el anterior. Funciones puras, tabla de casos de los specs.
 
-### D9. Avatar y CSP
-No se descarga avatar: el contrato no tiene campo de avatar, la interfaz ya dibuja un identicon local y el alcance excluye cambiar el contrato. Alternativas descartadas: (a) ampliar la CSP a `avatars.githubusercontent.com` — innecesario (la CSP es `null`) y añadiría un tercer host contactado por el webview con la IP del usuario; (b) descargar el avatar en el backend y servirlo como data URL — cambio de contrato, más tráfico y más caché, sin valor para el requisito. La CSP no se toca.
+### D9. Avatar descargado en el backend como data URL
+El panel debe mostrar la imagen de GitHub del usuario. `GithubProfile` gana `avatar_data_url: Option<String>` (`avatarDataUrl: string | null` en `src/lib/api.ts`; `src/dev/mock.ts` con un data URL pequeño de ejemplo).
+- Origen: `avatar_url` de la respuesta REST del usuario. Solo se acepta si empieza exactamente por `https://avatars.githubusercontent.com/`; si no, no se pide nada y `avatarDataUrl = null`.
+- Petición: `GET` con el mismo puerto `GithubHttp`, añadiendo `s=96` (`?s=96` o `&s=96` si la URL ya tiene `?`). Cabeceras de `headers_for` (solo `User-Agent`: el host no es `api.github.com`, así que nunca lleva `Authorization`). Para leer bytes y tipo, el puerto gana `get_bytes(url, headers) -> Result<BinaryResponse { status, content_type, body: Vec<u8> }, NetError>`; el fake lo configura por URL igual que `get`.
+- Aceptación: estado 200, `Content-Type` (sin parámetros, sin distinguir mayúsculas) en `image/png`, `image/jpeg`, `image/gif`, `image/webp`, y cuerpo de 1 a 262 144 bytes. Resultado `data:<mime>;base64,<datos>`.
+- Base64: no hay crate `base64` como dependencia directa (solo transitiva) y no se añaden dependencias; `github/avatar.rs` incluye un codificador estándar mínimo (alfabeto RFC 4648 con relleno `=`) con tests de los vectores de la RFC.
+- Orden: después del perfil REST y antes del calendario. Cualquier fallo del avatar (red, estado, tipo, tamaño, URL no permitida) deja `avatarDataUrl = null` sin afectar al perfil ni a la política de caché.
+- Caché: el data URL forma parte de `GithubProfile` y se guarda con él (funciona sin red).
+- UI: `GithubPanel.tsx` muestra `<img src={avatarDataUrl} alt={login}>` redonda de 64 px (diseño: «avatar 64»), y el identicon actual cuando es `null`.
+- CSP: `tauri.conf.json` tiene `"csp": null`, así que no se toca; si algún día deja de ser `null`, bastará con `img-src 'self' data:`.
+- Alternativa descartada: `<img src="https://avatars.githubusercontent.com/...">` directo en el webview: el webview contactaría un tercer host en cada render, no funcionaría sin red y no se aplicaría el límite de tamaño y tipo.
 
 ### D10. Logs
 El módulo `github` no emite eventos con URL, cabeceras, cuerpo ni ajustes; como mucho el estado HTTP y el tipo de error a `debug`/`warn`. El comando conserva `#[tracing::instrument(skip_all)]`. Un test instala un suscriptor `tracing_subscriber::fmt` con nivel `TRACE` y escritor en memoria (`with_default`) alrededor de `profile` con token y fake (éxito y fallo) y comprueba que la salida no contiene el token.
@@ -120,3 +129,16 @@ El módulo `github` no emite eventos con URL, cabeceras, cuerpo ni ajustes; como
 
 - Sin migración de datos: `github-cache.json` es nuevo y desechable. Rollback = revertir los commits; el archivo sobrante se ignora.
 - La UI no cambia: el stub devolvía `null` («Conecta GitHub»); ahora llega perfil o error con los códigos que la UI ya maneja.
+
+## Implementation Decisions
+
+- El avatar se pide con `get_bytes` del puerto HTTP en lugar de ampliar `HttpResponse`: las tres peticiones de texto no necesitan bytes ni tipo, y el límite de 256 KB se comprueba sobre los bytes reales.
+- Las cabeceras viajan como `&[(&'static str, String)]` (lo que devuelve `headers_for`) en lugar de `&[(&str, &str)]`, para no convertir en cada petición.
+- `http` y `cache` son `pub(crate)` (los usa `commands.rs`); `parse`, `calendar` y `avatar` son privados del módulo. Hasta conectar el comando, los submódulos llevaron `#[allow(dead_code)]`, retirado en el commit del comando.
+- GraphQL con `data.user = null` y sin `errors` se trata como `not_found`.
+- El avatar se pide con `headers_for(url, None)`: nunca recibe el token, aunque el host ya lo excluiría.
+- El envoltorio del comando (`github_profile_for` en `commands.rs`) normaliza los ajustes (usuario en blanco = sin cuenta) y elige `MemoryCache::global()` con «Solo memoria» o sin carpeta de datos. `forget_github_disk_cache` borra `github-cache.json` cuando `cache_mode_change` devuelve `Memoria`.
+- Interfaz: `<img class="gh-avatar">` de 64 px y `border-radius: 50%` (diseño: «avatar 64»); el identicon de respaldo conserva su tamaño. `src/dev/mock.ts` usa un GIF de 1×1 en el color de acento.
+- Verificación con red real: test `#[ignore]` `perfil_real_de_octocat` (usuario público `octocat`, sin token) que confirma el parseo del HTML real de contribuciones (sin aproximación) y la descarga del avatar PNG. El HTML real coincide en forma con los fixtures; no hizo falta ajustar el parser.
+- Mutation testing: `cargo-mutants` no está instalado; muestreo manual por grupo con copia de seguridad, restauración garantizada y lotes de menos de 3 minutos.
+

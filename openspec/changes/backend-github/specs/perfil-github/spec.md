@@ -40,6 +40,40 @@ El perfil SHALL obtenerse de `GET https://api.github.com/users/{usuario}`: `logi
 - **WHEN** se pide el perfil
 - **THEN** la petición falla con «GitHub respondió 302» y no se sigue la redirección
 
+### Requirement: Avatar del perfil
+El perfil SHALL incluir `avatarDataUrl`: la imagen de `avatar_url` de la respuesta REST, pedida con `s=96`, como `data:<tipo>;base64,<datos>`. La URL MUST empezar por `https://avatars.githubusercontent.com/` y la petición MUST NOT llevar `Authorization`.
+
+#### Scenario: Avatar descargado
+- **GIVEN** token `ghp_x`, `avatar_url = "https://avatars.githubusercontent.com/u/583231?v=4"` y esa URL con `&s=96` responde 200 `image/png` con los bytes `foo`
+- **WHEN** se pide el perfil
+- **THEN** `avatarDataUrl = "data:image/png;base64,Zm9v"` y la petición del avatar no lleva `Authorization`
+
+#### Scenario: Avatar de otro host
+- **GIVEN** `avatar_url = "https://evil.test/a.png"`
+- **WHEN** se pide el perfil
+- **THEN** no se pide esa URL y el perfil se devuelve con `avatarDataUrl = null`
+
+### Requirement: Avatar opcional y limitado
+Solo SHALL aceptarse una respuesta 200 de tipo `image/png`, `image/jpeg`, `image/gif` o `image/webp` de como máximo 262 144 bytes; cualquier otro caso SHALL dejar `avatarDataUrl = null` sin que falle el perfil. El avatar SHALL guardarse en la caché con el resto del perfil.
+
+#### Scenario: Avatar demasiado grande o de tipo no admitido
+- **GIVEN** el avatar responde 200 con 262 145 bytes, o con `text/html`, o la descarga falla
+- **WHEN** se pide el perfil
+- **THEN** el perfil se devuelve con `avatarDataUrl = null`
+
+### Requirement: Avatar en la interfaz
+El panel SHALL mostrar la imagen redonda con el login como texto alternativo y, si `avatarDataUrl` es `null`, el identicon local.
+
+#### Scenario: Avatar en la interfaz
+- **GIVEN** un perfil con `avatarDataUrl` de tipo `data:image/png`
+- **WHEN** se muestra el panel
+- **THEN** se dibuja una imagen con ese origen y el login como texto alternativo
+
+#### Scenario: Sin avatar en la interfaz
+- **GIVEN** un perfil con `avatarDataUrl = null`
+- **WHEN** se muestra el panel
+- **THEN** se dibuja el identicon del login en lugar de la imagen
+
 ### Requirement: Calendario con token
 Con token configurado, el calendario SHALL obtenerse con `POST https://api.github.com/graphql`, consultando `contributionsCollection.contributionCalendar.weeks.contributionDays { date contributionCount }` del usuario (variable `login`); los días SHALL ser todos los `contributionDays` y `approximate = false`. Con token no SHALL pedirse la página pública de contribuciones.
 
@@ -173,7 +207,7 @@ Con «Solo memoria» activa, la caché del perfil SHALL vivir solo en la memoria
 - **THEN** el archivo se borra y las siguientes descargas se cachean solo en memoria
 
 ### Requirement: Token solo hacia la API de GitHub
-Todas las peticiones SHALL llevar `User-Agent: AgentBoard`; las de `api.github.com` además `Accept: application/vnd.github+json` y `X-GitHub-Api-Version: 2022-11-28`. `Authorization: Bearer {token}` MUST enviarse solo si hay token y solo a `https://api.github.com/`. Las redirecciones MUST NOT seguirse. Solo SHALL contactarse `api.github.com` y `github.com`.
+Todas las peticiones SHALL llevar `User-Agent: AgentBoard`; las de `api.github.com` además `Accept: application/vnd.github+json` y `X-GitHub-Api-Version: 2022-11-28`. `Authorization: Bearer {token}` MUST enviarse solo si hay token y solo a `https://api.github.com/`. Las redirecciones MUST NOT seguirse. Solo SHALL contactarse `api.github.com`, `github.com` y `avatars.githubusercontent.com`.
 
 #### Scenario: Token solo a la API
 - **GIVEN** token `ghp_x` y usuario `octocat`
@@ -183,7 +217,7 @@ Todas las peticiones SHALL llevar `User-Agent: AgentBoard`; las de `api.github.c
 #### Scenario: Sin token
 - **GIVEN** usuario `octocat` sin token
 - **WHEN** se descarga el perfil
-- **THEN** ninguna petición lleva `Authorization` y la de `https://github.com/users/octocat/contributions` lleva solo `User-Agent: AgentBoard`
+- **THEN** ninguna petición lleva `Authorization` y las de `https://github.com/users/octocat/contributions` y del avatar llevan solo `User-Agent: AgentBoard`
 
 ### Requirement: Token fuera de logs, caché y errores
 El token MUST NOT aparecer en los registros de la app (ni en ningún nivel), en `github-cache.json`, en la caché en memoria ni en los mensajes de error devueltos a la interfaz. Los registros MUST NOT incluir cabeceras ni ajustes.

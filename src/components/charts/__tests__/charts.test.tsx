@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, StackedBars, type StackedBar } from "../index";
+import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, Sparkline, StackedBars, type StackedBar } from "../index";
 import { setLang } from "../../../lib/i18n";
 
 setLang("es");
@@ -119,6 +119,29 @@ describe("HBars y ProgressBar", () => {
     const bar = screen.getByRole("progressbar", { name: "Presupuesto" });
     expect(bar.getAttribute("aria-valuenow")).toBe("100");
     expect(bar.className).toContain("progress-error");
+  });
+});
+
+describe("Sparkline", () => {
+  it("decorativo sin etiqueta: área translúcida del mismo color", () => {
+    const { container } = render(<Sparkline className="s" values={[0, 1]} color="red" width={100} height={20} />);
+    const svg = container.querySelector("svg")!;
+    expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(svg.getAttribute("role")).toBeNull();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 100 20");
+    const [area, line] = [...svg.querySelectorAll("path")];
+    expect(area.getAttribute("fill")).toBe("red");
+    expect(area.getAttribute("fill-opacity")).toBe("0.15");
+    expect(line.getAttribute("d")).toBe("M0.0,18.0L100.0,4.0");
+  });
+
+  it("con etiqueta es una imagen y el área puede tener su propio relleno", () => {
+    render(<Sparkline className="s" values={[1]} color="red" areaFill="blue" width={100} height={20} label="Gasto" />);
+    const svg = screen.getByRole("img", { name: "Gasto" });
+    expect(svg.getAttribute("aria-hidden")).toBeNull();
+    const area = svg.querySelector("path")!;
+    expect(area.getAttribute("fill")).toBe("blue");
+    expect(area.getAttribute("fill-opacity")).toBeNull();
   });
 });
 

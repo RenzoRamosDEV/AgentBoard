@@ -134,6 +134,21 @@ describe("Resumen", () => {
     expect(nav.openSession).toHaveBeenCalledWith("live-1");
   });
 
+  it("Hoy en vivo: minigráfico del gasto por hora de hoy", async () => {
+    const hour = new Date();
+    hour.setMinutes(0, 0, 0);
+    const calls = backend({ get_timeseries: (a) => (a.bucket === "hour" ? [{ ts: hour.getTime(), costUsd: 2, calls: 1, sessions: 1, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }] : []) });
+    renderScreen(Overview);
+    const spark = await screen.findByRole("img", { name: "Gasto por hora hoy" });
+    const [area, line] = [...spark.querySelectorAll("path")];
+    expect(line.getAttribute("d")).toMatch(/,4\.0$/);
+    expect(line.getAttribute("stroke")).toBe("var(--accent)");
+    expect(area.getAttribute("d")).toMatch(/^M0,56L.*Z$/);
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    expect(calls.some((c) => c.cmd === "get_timeseries" && c.args.bucket === "hour" && (c.args.filter as { from?: number }).from === today.getTime())).toBe(true);
+  });
+
   it("con la ventana oculta, «Hoy en vivo» no pide datos", async () => {
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     const calls = backend();

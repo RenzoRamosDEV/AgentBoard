@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { barGap, niceMax, ticks } from "../../lib/chart";
+import { barGap, niceMax, sparkPaths, ticks } from "../../lib/chart";
 import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, topRoundedPath, useWidth } from "./frame";
 
 const fmtDefault = (v: number) => v.toFixed(2);
@@ -135,5 +135,17 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
         </div>
       )}
     </div>
+  );
+}
+
+/** Minigráfico sin ejes: área y línea de `color`; con `label` es una imagen accesible y si no, decorativo. */
+export function Sparkline(p: { values: number[]; color: string; width: number; height: number; className: string; areaFill?: string; label?: string }) {
+  const { line, area } = sparkPaths(p.values, p.width, p.height);
+  const a11y = p.label ? { role: "img", "aria-label": p.label } : { "aria-hidden": true };
+  return (
+    <svg className={p.className} viewBox={`0 0 ${p.width} ${p.height}`} preserveAspectRatio="none" {...a11y}>
+      <path d={area} fill={p.areaFill ?? p.color} fillOpacity={p.areaFill ? undefined : 0.15} />
+      <path d={line} fill="none" stroke={p.color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+    </svg>
   );
 }

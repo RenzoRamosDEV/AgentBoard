@@ -15,7 +15,7 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { HBars, ProgressBar, StackedBars } from "../../components/charts";
+import { HBars, ProgressBar, Sparkline, StackedBars } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
 import { ModelsShare, Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
@@ -88,6 +88,7 @@ interface Live {
   at: number;
   today: number;
   yesterday: number;
+  hourly: number[];
   last: { session: SessionRow; active: boolean } | null;
 }
 
@@ -116,12 +117,15 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
     if (!visible) return null;
     const at = Date.now();
     const r = todayRanges(at);
-    const [today, yesterday, sessions] = await Promise.all([
+    const [today, yesterday, sessions, hourly] = await Promise.all([
       api.summary({ ...scope, from: r.today }),
       api.summary({ ...scope, from: r.yesterday, to: r.sameTimeYesterday }),
       api.sessions({ ...scope, from: r.today }, { limit: 200 }),
+      api.timeseries({ ...scope, from: r.today }, "hour"),
     ]);
-    return { at, today: today.costUsd, yesterday: yesterday.costUsd, last: lastUsedSession(sessions.rows, at) };
+    const byHour = new Map(hourly.map((p) => [p.ts, p.costUsd]));
+    const hours = buckets({ from: r.today }, "hour", [], at).map((ts) => byHour.get(ts) ?? 0);
+    return { at, today: today.costUsd, yesterday: yesterday.costUsd, hourly: hours, last: lastUsedSession(sessions.rows, at) };
   });
   const shown = useRef<Live | null>(null);
   if (q.data) shown.current = q.data;
@@ -146,9 +150,12 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
         <Skeleton height={90} />
       ) : (
         <div className="live">
-          <div className="kpi-row">
-            <span className="live-value">{fmt.usd(live.today)}</span>
-            {delta && <span className={`delta delta-${delta.tone}`}>{t("{d} vs ayer a esta hora", { d: delta.text })}</span>}
+          <div className="live-figure">
+            <div className="kpi-row">
+              <span className="live-value">{fmt.usd(live.today)}</span>
+              {delta && <span className={`delta delta-${delta.tone}`}>{t("{d} vs ayer a esta hora", { d: delta.text })}</span>}
+            </div>
+            <Sparkline className="live-spark" values={live.hourly} color="var(--accent)" areaFill="var(--accent-area)" width={220} height={56} label={t("Gasto por hora hoy")} />
           </div>
           {s ? (
             <div className="live-session">

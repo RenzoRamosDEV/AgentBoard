@@ -2,18 +2,15 @@ import { api, type AgentRow, type BreakdownRow, type Filter, type SeriesPoint } 
 import { agentStyle } from "../../lib/agents";
 import { filterStore, useFilterState } from "../../lib/filterStore";
 import { fmt, modelName } from "../../lib/format";
-import { sparkPaths } from "../../lib/chart";
 import { buckets, stackSeries } from "../../lib/series";
 import { t } from "../../lib/i18n";
 import { filterKey, useQuery } from "../../lib/query";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
+import { Sparkline } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
-
-const SPARK_W = 220;
-const SPARK_H = 40;
 
 const rate = (r: BreakdownRow) => (r.calls ? r.errors / r.calls : 0);
 const share = (cost: number, total: number) => (total > 0 ? cost / total : 0);
@@ -42,16 +39,6 @@ function dailyCostByAgent(points: SeriesPoint[], range: { from?: number; to?: nu
   return out;
 }
 
-function Spark({ values, color }: { values: number[]; color: string }) {
-  const { line, area } = sparkPaths(values, SPARK_W, SPARK_H);
-  return (
-    <svg className="agent-spark" viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" aria-hidden="true">
-      <path d={area} fill={color} fillOpacity={0.15} />
-      <path d={line} fill="none" stroke={color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
-    </svg>
-  );
-}
-
 function AgentCard({ agent, row, total, hidden, daily }: { agent: AgentRow; row: BreakdownRow | undefined; total: number; hidden: boolean; daily: number[] }) {
   return (
     <section className={hidden ? "card agent-card agent-card-off" : "card agent-card"}>
@@ -77,7 +64,7 @@ function AgentCard({ agent, row, total, hidden, daily }: { agent: AgentRow; row:
             <span className="agent-card-cost">{fmt.usd(row?.costUsd ?? 0)}</span>
             <span className="muted">{t("{pct} del total", { pct: fmt.pct(share(row?.costUsd ?? 0, total)) })}</span>
           </div>
-          <Spark values={daily} color={agentStyle(agent.id).color} />
+          <Sparkline className="agent-spark" values={daily} color={agentStyle(agent.id).color} width={220} height={40} />
           <dl className="facts agent-facts">
             <div>
               <dt>{t("Llamadas")}</dt>

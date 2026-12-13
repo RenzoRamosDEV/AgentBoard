@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { heatLevel } from "../../lib/chart";
+import { barWidth, heatLevel } from "../../lib/chart";
 
 export interface DonutItem {
   key: string;
@@ -60,7 +60,7 @@ export function HBars(p: { items: { key: string; label: ReactNode; value: number
             {x.label}
           </span>
           <span className="hbar-track">
-            <span className="hbar-fill" style={{ width: `${max > 0 ? Math.round((x.value / max) * 1000) / 10 : 0}%`, background: x.color ?? "var(--accent)" }} />
+            <span className="hbar-fill" style={{ width: barWidth(x.value, max), background: x.color ?? "var(--accent)" }} />
           </span>
           <span className="hbar-text">{x.text}</span>
         </div>
@@ -76,6 +76,15 @@ export function ProgressBar({ value, max, label, tone = "accent" }: { value: num
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className={`progress progress-${tone}`}>
       <span className="progress-fill" style={{ width: `${pct}%` }} />
     </div>
+  );
+}
+
+/** Barra decorativa de `value` sobre `max` junto a una cifra que ya la explica. */
+export function Meter({ value, max, tone = "accent", height }: { value: number; max: number; tone?: "accent" | "neutral"; height?: number }) {
+  return (
+    <span className={`meter meter-${tone}`} aria-hidden="true" style={height ? { height } : undefined}>
+      <span style={{ width: barWidth(value, max) }} />
+    </span>
   );
 }
 

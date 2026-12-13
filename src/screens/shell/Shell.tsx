@@ -5,13 +5,24 @@ import { t } from "../../lib/i18n";
 import { normalize } from "../../lib/palette";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { DataTable, type Column } from "../../components/table";
+import { Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { errorRate, RateCell } from "../tools/Tools";
 
-const columns = (): Column<BreakdownRow>[] => [
+const columns = (maxCalls: number): Column<BreakdownRow>[] => [
   { key: "command", label: t("Comando"), sortValue: (r) => r.label, render: (r) => <span className="mono">{`$ ${r.label}`}</span> },
-  { key: "calls", label: t("Llamadas"), align: "right", sortValue: (r) => r.calls, render: (r) => fmt.int(r.calls) },
+  {
+    key: "calls",
+    label: t("Llamadas"),
+    sortValue: (r) => r.calls,
+    render: (r) => (
+      <span className="meter-cell">
+        <span>{fmt.int(r.calls)}</span>
+        <Meter value={r.calls} max={maxCalls} tone="neutral" />
+      </span>
+    ),
+  },
   { key: "errors", label: t("Errores"), align: "right", sortValue: (r) => r.errors, render: (r) => fmt.int(r.errors) },
   { key: "rate", label: t("Tasa de error"), align: "right", sortValue: errorRate, render: (r) => <RateCell r={r} /> },
   { key: "cost", label: t("Coste asociado"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
@@ -40,7 +51,7 @@ export function Shell(_: ScreenProps) {
           {rows.length === 0 && query ? (
             <EmptyState title={t("Ningún comando coincide con «{q}».", { q: query })} text={t("Prueba con otro nombre de comando.")} />
           ) : (
-            <DataTable rows={rows} columns={columns()} rowKey={(r) => r.key} defaultSort={{ key: "calls", desc: true }} minWidth={720} />
+            <DataTable rows={rows} columns={columns(Math.max(0, ...rows.map((r) => r.calls)))} rowKey={(r) => r.key} defaultSort={{ key: "calls", desc: true }} minWidth={720} />
           )}
         </Card>
       )}

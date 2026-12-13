@@ -52,3 +52,6 @@ export function sparkPaths(values: number[], w: number, h: number): { line: stri
   const pts = values.map((v, i) => `${(n === 1 ? w / 2 : (i / (n - 1)) * w).toFixed(1)},${(h - 2 - (v / max) * (h - 6)).toFixed(1)}`);
   return { line: `M${pts.join("L")}`, area: `M0,${h}L${pts.join("L")}L${w},${h}Z` };
 }
+
+/** Ancho CSS de `part` sobre `whole` con un decimal; 0% si no hay total. */
+export const barWidth = (part: number, whole: number) => `${whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0}%`;

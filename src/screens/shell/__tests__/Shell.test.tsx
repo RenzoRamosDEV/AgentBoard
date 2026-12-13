@@ -14,6 +14,11 @@ describe("Comandos de shell", () => {
     const git = (await screen.findByRole("rowheader", { name: "$ git" })).closest("tr")!;
     expect(git.textContent).toContain("$2.50");
     expect(git.textContent).toContain("1.0%");
+    const cargo = (await screen.findByRole("rowheader", { name: "$ cargo" })).closest("tr")!;
+    const fill = (tr: Element) => tr.querySelector<HTMLElement>(".meter > span")!.style.width;
+    expect([fill(git), fill(cargo)]).toEqual(["100%", "25%"]);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Buscar comando" }), { target: { value: "carg" } });
+    expect(fill(screen.getByRole("rowheader", { name: "$ cargo" }).closest("tr")!)).toBe("100%");
     expect(screen.getByText(/repartido entre los comandos de ese turno/)).toBeTruthy();
     fireEvent.change(screen.getByRole("searchbox", { name: "Buscar comando" }), { target: { value: "kubectl" } });
     expect(screen.getByText("Ningún comando coincide con «kubectl».")).toBeTruthy();

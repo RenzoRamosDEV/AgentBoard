@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barGap, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, ticks, topAndRest } from "../chart";
+import { barGap, barWidth, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, ticks, topAndRest } from "../chart";
 
 describe("niceMax", () => {
   it.each([
@@ -99,4 +99,15 @@ describe("sparkPaths", () => {
   it("valores normales: el máximo arriba, el cero abajo y proporcional en medio", () =>
     expect(sparkPaths([0, 2, 1], 220, 40)).toEqual({ line: "M0.0,38.0L110.0,4.0L220.0,21.0", area: "M0,40L0.0,38.0L110.0,4.0L220.0,21.0L220,40Z" }));
   it("respeta el ancho y el alto pedidos", () => expect(sparkPaths([1, 1], 100, 20).line).toBe("M0.0,4.0L100.0,4.0"));
+});
+
+describe("barWidth", () => {
+  it.each([
+    [0, 0, "0%"],
+    [5, 0, "0%"],
+    [0, 4, "0%"],
+    [1, 4, "25%"],
+    [1, 3, "33.3%"],
+    [4, 4, "100%"],
+  ])("%s de %s → %s", (part, whole, out) => expect(barWidth(part, whole)).toBe(out));
 });

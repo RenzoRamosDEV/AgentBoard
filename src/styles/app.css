@@ -342,6 +342,12 @@
 .pager-btn { all: unset; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-nav); border: 1px solid var(--border); cursor: pointer; color: var(--text-secondary); }
 .pager-btn:disabled { opacity: 0.4; cursor: default; }
 .pager-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.meter { display: block; flex: 1; min-width: 40px; height: 6px; border-radius: 9px; background: var(--surface-2); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: inherit; }
+.meter-accent > span { background: var(--accent); }
+.meter-neutral > span { background: var(--text-faint); }
+.meter-cell { display: flex; align-items: center; gap: 10px; min-width: 140px; }
+.meter-cell > :first-child { flex: none; min-width: 46px; font-variant-numeric: tabular-nums; }
 .rate-bar { display: inline-flex; width: 120px; height: 6px; border-radius: var(--radius-pill); overflow: hidden; background: var(--surface-2); vertical-align: middle; }
 .rate-ok { background: var(--success); }
 .rate-err { background: var(--error); }

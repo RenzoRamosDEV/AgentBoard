@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, ProgressBar, StackedBars, type StackedBar } from "../index";
+import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, StackedBars, type StackedBar } from "../index";
 import { setLang } from "../../../lib/i18n";
 
 setLang("es");
@@ -119,6 +119,23 @@ describe("HBars y ProgressBar", () => {
     const bar = screen.getByRole("progressbar", { name: "Presupuesto" });
     expect(bar.getAttribute("aria-valuenow")).toBe("100");
     expect(bar.className).toContain("progress-error");
+  });
+});
+
+describe("Meter", () => {
+  it("relleno proporcional, decorativo y del acento por defecto", () => {
+    const { container } = render(<Meter value={1} max={4} />);
+    const meter = container.firstElementChild as HTMLElement;
+    expect(meter.getAttribute("aria-hidden")).toBe("true");
+    expect(meter.className).toBe("meter meter-accent");
+    expect((meter.firstElementChild as HTMLElement).style.width).toBe("25%");
+  });
+
+  it("tono neutro y alto a medida", () => {
+    const { container } = render(<Meter value={2} max={2} tone="neutral" height={3} />);
+    const meter = container.firstElementChild as HTMLElement;
+    expect(meter.className).toBe("meter meter-neutral");
+    expect(meter.style.height).toBe("3px");
   });
 });
 

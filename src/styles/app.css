@@ -427,6 +427,10 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
   padding: 14px 10px 12px;
   background: var(--surface-1);
   border-right: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow-y: auto;
 }
 .sidebar-collapsed { width: 64px; }
 .logo { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 6px; margin-bottom: 18px; }
@@ -475,6 +479,10 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
   min-height: 56px;
   padding: 10px 24px;
   border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--bg);
 }
 .topbar-btn { height: 32px; padding: 0 10px; gap: 8px; border-radius: var(--radius-control); font-size: 12.5px; font-weight: 400; }
 .search-btn { width: 150px; justify-content: flex-start; color: var(--text-label); }

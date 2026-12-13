@@ -66,9 +66,9 @@ Reglas para todo el cambio (no son tareas):
 
 ## 9. Comandos Tauri
 
-- [ ] 9.1 Rojo: tests de las funciones `*_for` de los comandos con fakes — `github_login_start` guarda la sesión y cancela la anterior (la espera anterior termina en `cancelled`); `github_login_wait` sin sesión → `unexpected`; `github_login_cancel` sin sesión no falla; la respuesta de `start` no contiene `d1`; `github_open` solo acepta `device` y `revoke` y resuelve las URLs fijas
-- [ ] 9.2 Verde: `LoginSession` en `AppState`, comandos `github_login_start`, `github_login_wait` (`spawn_blocking`), `github_login_cancel`, `github_account`, `github_logout`, `github_open` (con `tauri-plugin-opener` desde Rust; sin cambiar la capability `default`), registro en `generate_handler!` y del plugin en `lib.rs`; verificar `cargo test commands` y `cargo build`
-- [ ] 9.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): comandos de inicio de sesión con GitHub`
+- [x] 9.1 Rojo: tests de las funciones `*_for` de los comandos con fakes — `github_login_start` guarda la sesión y cancela la anterior (la espera anterior termina en `cancelled`); `github_login_wait` sin sesión → `unexpected`; `github_login_cancel` sin sesión no falla; la respuesta de `start` no contiene `d1`; `github_open` solo acepta `device` y `revoke` y resuelve las URLs fijas
+- [x] 9.2 Verde: `LoginSession` en `AppState`, comandos `github_login_start`, `github_login_wait` (`spawn_blocking`), `github_login_cancel`, `github_account`, `github_logout`, `github_open` (con `tauri-plugin-opener` desde Rust; sin cambiar la capability `default`), registro en `generate_handler!` y del plugin en `lib.rs`; verificar `cargo test commands` y `cargo build`
+- [x] 9.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): comandos de inicio de sesión con GitHub`
 
 ## 10. Git con commits propios
 

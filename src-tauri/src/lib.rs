@@ -40,6 +40,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             db::remove_legacy_db();
             if let Some(path) = settings::default_path() {
@@ -139,6 +140,7 @@ pub fn run() {
                 generation,
                 results: Arc::new(result_cache::ResultCache::default()),
                 alerts,
+                login: Arc::default(),
             });
 
             // Catálogo de precios: caché o descarga en segundo plano y comprobación cada 24 h.
@@ -185,6 +187,12 @@ pub fn run() {
             commands::get_insights,
             commands::get_git_overview,
             commands::get_github_profile,
+            commands::github_login_start,
+            commands::github_login_wait,
+            commands::github_login_cancel,
+            commands::github_account,
+            commands::github_logout,
+            commands::github_open,
             commands::list_agents,
             commands::list_projects,
             commands::get_data_info,

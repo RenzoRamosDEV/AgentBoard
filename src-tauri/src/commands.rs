@@ -25,6 +25,8 @@ pub struct AppState {
     pub generation: Arc<DataGeneration>,
     pub results: Arc<ResultCache>,
     pub alerts: std::sync::Arc<crate::alerts::Alerts>,
+    /// Inicio de sesión con GitHub en curso; solo hay uno.
+    pub login: Arc<LoginSlot>,
 }
 
 /// El conjunto de lectores vigente.
@@ -279,6 +281,176 @@ fn github_profile_for(
     crate::github::profile(http, cache, account.as_ref(), force, now).map_err(|e| e.to_string())
 }
 
+/// Código de dispositivo y su cancelación; el `device_code` no sale del backend.
+pub struct LoginSession {
+    code: crate::github::device::DeviceCode,
+    cancel: Arc<crate::github::clock::Cancel>,
+}
+
+pub type LoginSlot = std::sync::Mutex<Option<Arc<LoginSession>>>;
+
+/// Lo que la interfaz recibe al empezar a conectar la cuenta.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCodeView {
+    user_code: String,
+    verification_uri: String,
+    expires_at: i64,
+}
+
+fn lock(slot: &LoginSlot) -> std::sync::MutexGuard<'_, Option<Arc<LoginSession>>> {
+    slot.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Cancela el inicio anterior (si lo hay) y pide un código nuevo.
+fn login_start_for(
+    slot: &LoginSlot,
+    http: &dyn crate::github::http::GithubHttp,
+    now: i64,
+) -> CmdResult<DeviceCodeView> {
+    login_cancel_for(slot);
+    let code = crate::github::device::request_code(http, now).map_err(|e| e.to_string())?;
+    let view = DeviceCodeView {
+        user_code: code.user_code.clone(),
+        verification_uri: code.verification_uri.clone(),
+        expires_at: code.expires_at,
+    };
+    *lock(slot) = Some(Arc::new(LoginSession {
+        code,
+        cancel: Arc::default(),
+    }));
+    Ok(view)
+}
+
+/// Sondea hasta que el usuario autoriza y conecta la cuenta; la sesión se libera al terminar.
+fn login_wait_for(
+    slot: &LoginSlot,
+    http: &dyn crate::github::http::GithubHttp,
+    clock: &dyn crate::github::clock::LoginClock,
+    store: &dyn crate::github::secrets::SecretStore,
+    settings_path: &std::path::Path,
+) -> CmdResult<crate::github::account::GithubAccount> {
+    use crate::github::{account, device};
+    let session = lock(slot)
+        .clone()
+        .ok_or(device::LoginError::Unexpected.to_string())?;
+    let result = device::poll(http, clock, &session.code, &session.cancel)
+        .and_then(|token| account::complete_login(http, store, settings_path, &token));
+    let mut current = lock(slot);
+    if current.as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)) {
+        *current = None;
+    }
+    result.map_err(|e| e.to_string())
+}
+
+fn login_cancel_for(slot: &LoginSlot) {
+    if let Some(session) = lock(slot).take() {
+        session.cancel.cancel();
+    }
+}
+
+/// Las únicas URLs que la app abre en el navegador del sistema.
+fn github_url(target: &str) -> CmdResult<String> {
+    use crate::github::device;
+    match target {
+        "device" => Ok(device::VERIFICATION_URI.to_string()),
+        "revoke" => Ok(device::revoke_url()),
+        _ => Err(device::LoginError::Unexpected.to_string()),
+    }
+}
+
+fn settings_path() -> anyhow::Result<std::path::PathBuf> {
+    settings::default_path()
+        .ok_or_else(|| anyhow::anyhow!("no se encontró la carpeta de configuración"))
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.github_login_start", level = "info", skip_all)]
+pub async fn github_login_start(state: tauri::State<'_, AppState>) -> CmdResult<DeviceCodeView> {
+    use crate::pricing::source::Clock;
+    let slot = state.login.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        login_start_for(
+            &slot,
+            &crate::github::http::ReqwestGithubHttp::new(),
+            crate::pricing::http::SystemClock.now_ms(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.github_login_wait", level = "info", skip_all)]
+pub async fn github_login_wait(
+    state: tauri::State<'_, AppState>,
+) -> CmdResult<crate::github::account::GithubAccount> {
+    let slot = state.login.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = settings_path().map_err(|_| "unexpected".to_string())?;
+        login_wait_for(
+            &slot,
+            &crate::github::http::ReqwestGithubHttp::new(),
+            &crate::github::clock::SystemLoginClock,
+            &crate::github::secrets::KeyringStore::default(),
+            &path,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.github_login_cancel", level = "info", skip_all)]
+pub fn github_login_cancel(state: tauri::State<'_, AppState>) {
+    login_cancel_for(&state.login);
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.github_account", level = "info", skip_all)]
+pub async fn github_account() -> CmdResult<Option<crate::github::account::GithubAccount>> {
+    run_blocking(|| {
+        Ok(crate::github::account::account_status(
+            &crate::github::http::ReqwestGithubHttp::new(),
+            &crate::github::secrets::KeyringStore::default(),
+            &settings_path()?,
+        ))
+    })
+    .await
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogoutView {
+    revoke_url: String,
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.github_logout", level = "info", skip_all)]
+pub async fn github_logout() -> CmdResult<LogoutView> {
+    run_blocking(|| {
+        let revoke_url = crate::github::account::logout(
+            &crate::github::secrets::KeyringStore::default(),
+            &settings_path()?,
+            crate::db::data_dir().as_deref(),
+            crate::github::cache::MemoryCache::global(),
+        )
+        .map_err(anyhow::Error::msg)?;
+        Ok(LogoutView { revoke_url })
+    })
+    .await
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.github_open", level = "info", skip_all)]
+pub fn github_open(app: tauri::AppHandle, target: String) -> CmdResult<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = github_url(&target)?;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|_| "unexpected".to_string())
+}
+
 /// Con «Solo memoria» no debe quedar en disco el perfil de GitHub cacheado.
 fn forget_github_disk_cache(mode: &crate::db::CacheMode, data_dir: Option<&std::path::Path>) {
     if let (crate::db::CacheMode::Memoria, Some(dir)) = (mode, data_dir) {
@@ -452,8 +624,7 @@ pub async fn set_settings(
     settings: Settings,
 ) -> CmdResult<Settings> {
     let (previous, saved) = run_blocking(move || {
-        let path = settings::default_path()
-            .ok_or_else(|| anyhow::anyhow!("no se encontró la carpeta de configuración"))?;
+        let path = settings_path()?;
         let previous = settings::load_from(&path);
         Ok((previous, save_from_interface(&path, settings)?))
     })
@@ -638,6 +809,160 @@ mod tests {
             forget_github_disk_cache(&crate::db::CacheMode::Memoria, Some(dir.path()));
             assert!(!file.exists());
             forget_github_disk_cache(&crate::db::CacheMode::Memoria, None);
+        }
+    }
+
+    mod github_login {
+        use super::*;
+        use crate::github::clock::FakeLoginClock;
+        use crate::github::http::FakeGithubHttp;
+        use crate::github::secrets::{MemorySecretStore, SecretStore};
+
+        const CODE_URL: &str = "https://github.com/login/device/code";
+        const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+        const T: i64 = 1_000;
+
+        fn http() -> FakeGithubHttp {
+            FakeGithubHttp::default()
+                .on_post(
+                    CODE_URL,
+                    200,
+                    include_str!("github/fixtures/device-code.json"),
+                )
+                .on_post(
+                    TOKEN_URL,
+                    200,
+                    include_str!("github/fixtures/token-ok.json"),
+                )
+                .on_get(
+                    "https://api.github.com/user",
+                    200,
+                    include_str!("github/fixtures/user.json"),
+                )
+                .on_get(
+                    "https://api.github.com/user/emails",
+                    200,
+                    include_str!("github/fixtures/user-emails.json"),
+                )
+        }
+
+        #[test]
+        fn empezar_devuelve_el_codigo_sin_el_device_code() {
+            let slot = LoginSlot::default();
+            let view = login_start_for(&slot, &http(), T).unwrap();
+            assert_eq!(
+                serde_json::to_value(&view).unwrap(),
+                serde_json::json!({
+                    "userCode": "WDJB-MJHT",
+                    "verificationUri": "https://github.com/login/device",
+                    "expiresAt": T + 900_000,
+                })
+            );
+            assert!(!serde_json::to_string(&view).unwrap().contains("d1"));
+        }
+
+        #[test]
+        fn empezar_otra_vez_cancela_la_espera_anterior() {
+            let slot = LoginSlot::default();
+            login_start_for(&slot, &http(), T).unwrap();
+            let first = slot.lock().unwrap().clone().unwrap();
+            login_start_for(&slot, &http(), T).unwrap();
+            assert!(first.cancel.is_cancelled());
+            let second = slot.lock().unwrap().clone().unwrap();
+            assert!(!Arc::ptr_eq(&first, &second));
+            assert!(!second.cancel.is_cancelled());
+            assert_eq!(
+                crate::github::device::poll(
+                    &http(),
+                    &FakeLoginClock::new(T),
+                    &first.code,
+                    &first.cancel
+                ),
+                Err(crate::github::device::LoginError::Cancelled)
+            );
+        }
+
+        #[test]
+        fn un_fallo_al_empezar_deja_sin_sesion() {
+            let slot = LoginSlot::default();
+            login_start_for(&slot, &http(), T).unwrap();
+            let first = slot.lock().unwrap().clone().unwrap();
+            assert_eq!(
+                login_start_for(&slot, &FakeGithubHttp::default(), T).unwrap_err(),
+                "offline"
+            );
+            assert!(first.cancel.is_cancelled());
+            assert!(slot.lock().unwrap().is_none());
+        }
+
+        #[test]
+        fn esperar_sin_sesion_es_inesperado() {
+            let dir = tempfile::tempdir().unwrap();
+            let result = login_wait_for(
+                &LoginSlot::default(),
+                &http(),
+                &FakeLoginClock::new(T),
+                &MemorySecretStore::default(),
+                &dir.path().join("settings.json"),
+            );
+            assert_eq!(result, Err("unexpected".to_string()));
+        }
+
+        #[test]
+        fn esperar_completa_la_conexion_y_libera_la_sesion() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let slot = LoginSlot::default();
+            let store = MemorySecretStore::default();
+            login_start_for(&slot, &http(), T).unwrap();
+            let account =
+                login_wait_for(&slot, &http(), &FakeLoginClock::new(T), &store, &path).unwrap();
+            assert_eq!(account.login, "octocat");
+            assert_eq!(store.get(), Ok(Some("gho_x".to_string())));
+            assert!(slot.lock().unwrap().is_none());
+        }
+
+        #[test]
+        fn una_espera_cancelada_termina_en_cancelled() {
+            let dir = tempfile::tempdir().unwrap();
+            let slot = LoginSlot::default();
+            login_start_for(&slot, &http(), T).unwrap();
+            let session = slot.lock().unwrap().clone().unwrap();
+            login_cancel_for(&slot);
+            assert!(session.cancel.is_cancelled());
+            assert!(slot.lock().unwrap().is_none());
+            *slot.lock().unwrap() = Some(session);
+            let result = login_wait_for(
+                &slot,
+                &http(),
+                &FakeLoginClock::new(T),
+                &MemorySecretStore::default(),
+                &dir.path().join("settings.json"),
+            );
+            assert_eq!(result, Err("cancelled".to_string()));
+        }
+
+        #[test]
+        fn cancelar_sin_sesion_no_falla() {
+            login_cancel_for(&LoginSlot::default());
+        }
+
+        #[test]
+        fn solo_se_abren_las_dos_urls_fijas() {
+            assert_eq!(
+                github_url("device"),
+                Ok("https://github.com/login/device".to_string())
+            );
+            assert_eq!(
+                github_url("revoke"),
+                Ok(
+                    "https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm"
+                        .to_string()
+                )
+            );
+            for other in ["https://evil.test", "", "DEVICE"] {
+                assert_eq!(github_url(other), Err("unexpected".to_string()), "{other}");
+            }
         }
     }
 

@@ -5,13 +5,13 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
-import { HBars } from "../../components/charts";
+import { HBars, Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ModelsShare, Partial, ScreenHeader, useDashboard, usePrices } from "../common";
 
 type Quality = { editTurns: number; oneShot: number | null };
 
-function CostCell({ row, source }: { row: BreakdownRow; source: PriceRow["source"] | undefined }) {
+function CostCell({ row, source, max }: { row: BreakdownRow; source: PriceRow["source"] | undefined; max: number }) {
   if (source === "local") return <Chip tone="success">{t("Local · gratis")}</Chip>;
   if (!row.hasPrice || source === "missing")
     return (
@@ -19,10 +19,15 @@ function CostCell({ row, source }: { row: BreakdownRow; source: PriceRow["source
         <Chip tone="warning">{t("Sin precio")}</Chip>
       </span>
     );
-  return <span className="cost">{fmt.usd(row.costUsd)}</span>;
+  return (
+    <span className="meter-cell">
+      <span className="cost">{fmt.usd(row.costUsd)}</span>
+      <Meter value={row.costUsd} max={max} />
+    </span>
+  );
 }
 
-function ranking(quality: Map<string, Quality>, sources: Map<string, PriceRow["source"]>): Column<BreakdownRow>[] {
+function ranking(quality: Map<string, Quality>, sources: Map<string, PriceRow["source"]>, maxCost: number): Column<BreakdownRow>[] {
   const q = (r: BreakdownRow) => quality.get(r.key);
   return [
     { key: "model", label: t("Modelo"), sortValue: (r) => r.label, render: (r) => (
@@ -32,7 +37,7 @@ function ranking(quality: Map<string, Quality>, sources: Map<string, PriceRow["s
         </span>
       ),
     },
-    { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <CostCell row={r} source={sources.get(r.key)} /> },
+    { key: "cost", label: t("Coste"), sortValue: (r) => r.costUsd, render: (r) => <CostCell row={r} source={sources.get(r.key)} max={maxCost} /> },
     { key: "calls", label: t("Llamadas"), align: "right", sortValue: (r) => r.calls, render: (r) => fmt.int(r.calls) },
     { key: "sessions", label: t("Sesiones"), align: "right", sortValue: (r) => r.sessions, render: (r) => fmt.int(r.sessions) },
     { key: "perCall", label: t("$/llamada"), align: "right", sortValue: (r) => (r.calls ? r.costUsd / r.calls : 0), render: (r) => fmt.usd(r.calls ? r.costUsd / r.calls : 0) },
@@ -69,7 +74,7 @@ function Content({ d, prices }: { d: DashboardData; prices: PriceRow[] | undefin
         </Card>
       </div>
       <Card title={t("Ranking de modelos")}>
-        <DataTable rows={d.models} columns={ranking(quality, sources)} rowKey={(r) => r.key} defaultSort={{ key: "cost", desc: true }} minWidth={960} />
+        <DataTable rows={d.models} columns={ranking(quality, sources, Math.max(0, ...d.models.map((m) => m.costUsd)))} rowKey={(r) => r.key} defaultSort={{ key: "cost", desc: true }} minWidth={960} />
       </Card>
     </>
   );

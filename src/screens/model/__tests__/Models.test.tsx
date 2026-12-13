@@ -52,5 +52,7 @@ describe("Por modelo", () => {
     const luna = within(card).getByRole("rowheader", { name: /gpt-6-luna/ }).closest("tr")!;
     expect(luna.textContent).toContain("Sin precio");
     expect(luna.querySelector("[title='No suma al total']")).toBeTruthy();
+    const bar = (name: RegExp) => within(card).getByRole("rowheader", { name }).closest("tr")!.querySelector<HTMLElement>(".meter > span")?.style.width;
+    expect([bar(/claude-opus-5-5/), bar(/claude-sonnet-5/), bar(/llama3.1:8b/), bar(/gpt-6-luna/)]).toEqual(["100%", "25%", undefined, undefined]);
   });
 });

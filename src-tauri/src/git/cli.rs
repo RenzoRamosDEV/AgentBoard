@@ -27,10 +27,12 @@ mod fake {
 
     type Invocation = (String, Vec<String>);
 
-    /// Respuestas fijas por `(repo, args)` y registro de las invocaciones.
+    /// Respuestas fijas por `(repo, args)` o, si no hay, por prefijo de `args`; y registro de
+    /// las invocaciones.
     #[derive(Default)]
     pub(crate) struct FakeGit {
         answers: HashMap<Invocation, Result<String, GitError>>,
+        prefixes: Vec<(Invocation, Result<String, GitError>)>,
         calls: Mutex<Vec<Invocation>>,
     }
 
@@ -53,6 +55,17 @@ mod fake {
             self
         }
 
+        pub(crate) fn with_prefix(
+            mut self,
+            repo: &str,
+            prefix: &[&str],
+            answer: Result<String, GitError>,
+        ) -> Self {
+            self.prefixes
+                .push((invocation(Path::new(repo), prefix), answer));
+            self
+        }
+
         pub(crate) fn calls(&self) -> Vec<Invocation> {
             self.calls.lock().unwrap().clone()
         }
@@ -62,8 +75,15 @@ mod fake {
         fn run(&self, repo: &Path, args: &[&str]) -> Result<String, GitError> {
             let key = invocation(repo, args);
             self.calls.lock().unwrap().push(key.clone());
+            let by_prefix = || {
+                self.prefixes
+                    .iter()
+                    .find(|((r, p), _)| *r == key.0 && key.1.starts_with(p))
+                    .map(|(_, answer)| answer)
+            };
             self.answers
                 .get(&key)
+                .or_else(by_prefix)
                 .cloned()
                 .unwrap_or_else(|| Err(GitError::Failed("no configurado".into())))
         }
@@ -114,6 +134,29 @@ mod tests {
                     vec!["config".to_string(), "user.email".to_string()]
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn el_fake_responde_por_prefijo_si_no_hay_respuesta_exacta() {
+        let git = FakeGit::default()
+            .with_prefix("/r", &["name-rev"], Ok("prefijo".into()))
+            .with("/r", &["name-rev", "a"], Ok("exacta".into()));
+        assert_eq!(
+            git.run(Path::new("/r"), &["name-rev", "a"]),
+            Ok("exacta".into())
+        );
+        assert_eq!(
+            git.run(Path::new("/r"), &["name-rev", "b", "c"]),
+            Ok("prefijo".into())
+        );
+        assert_eq!(
+            git.run(Path::new("/r"), &["log"]),
+            Err(GitError::Failed("no configurado".into()))
+        );
+        assert_eq!(
+            git.run(Path::new("/otro"), &["name-rev", "b"]),
+            Err(GitError::Failed("no configurado".into()))
         );
     }
 }

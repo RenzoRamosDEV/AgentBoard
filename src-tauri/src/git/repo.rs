@@ -1,11 +1,14 @@
-//! Lectura de un repo con `GitCli`: rama por defecto, ramas locales y commits del periodo.
+//! Lectura de un repo con `GitCli`: rama por defecto, ramas locales y su estado, y commits del
+//! periodo con su rama.
 
 use super::cli::{GitCli, GitError};
 use crate::queries::Filter;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 const SEP: char = '\x1f';
+/// Hashes por invocación: acota la línea de órdenes (límite de Windows) y el número de procesos.
+pub(super) const BATCH: usize = 200;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree"];
 pub(super) const EMAIL: &[&str] = &["config", "user.email"];
 pub(super) const ORIGIN_HEAD: &[&str] = &[
@@ -20,6 +23,7 @@ pub(super) const REFS: &[&str] = &[
     "refs/heads",
 ];
 pub(super) const CURRENT: &[&str] = &["rev-parse", "--abbrev-ref", "HEAD"];
+pub(super) const NAME_REV: &[&str] = &["name-rev", "--refs=refs/heads/*"];
 const LOG: &[&str] = &[
     "log",
     "--branches",
@@ -49,6 +53,8 @@ pub(super) struct Commit {
 pub(super) struct Repo {
     pub default_branch: Option<String>,
     pub branches: Vec<LocalBranch>,
+    /// Ramas locales que son ancestro de la rama por defecto (incluida ella).
+    pub merged: HashSet<String>,
     /// Commits del usuario en el periodo, sin duplicados.
     pub commits: Vec<Commit>,
 }
@@ -71,19 +77,68 @@ pub(super) fn read(
         let current = git.run(root, CURRENT)?;
         Ok(Some(current.trim().to_string()).filter(|c| c != "HEAD"))
     })?;
-    let log = git.run(
-        root,
-        &log_args(filter)
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>(),
-    )?;
-    let commits = own_commits(parse_log(&log), email.as_deref(), filter);
+    let log = git.run(root, &strs(&log_args(filter)))?;
+    let mut commits = own_commits(parse_log(&log), email.as_deref(), filter);
+    attribute(git, root, &mut commits)?;
+    let merged = match &default_branch {
+        Some(default) => git
+            .run(root, &strs(&merged_args(default)))?
+            .lines()
+            .map(str::to_string)
+            .collect(),
+        None => HashSet::new(),
+    };
     Ok(Some(Repo {
         default_branch,
         branches,
+        merged,
         commits,
     }))
+}
+
+pub(super) fn strs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+pub(super) fn merged_args(default: &str) -> Vec<String> {
+    [
+        "for-each-ref",
+        "--merged",
+        default,
+        "--format=%(refname:short)",
+        "refs/heads",
+    ]
+    .map(String::from)
+    .to_vec()
+}
+
+/// Rama de cada commit según `name-rev` sobre las ramas locales, por lotes.
+fn attribute(git: &dyn GitCli, root: &Path, commits: &mut [Commit]) -> Result<(), GitError> {
+    for chunk in commits.chunks_mut(BATCH) {
+        let mut args = NAME_REV.to_vec();
+        args.extend(chunk.iter().map(|c| c.hash.as_str()));
+        let names = parse_name_rev(&git.run(root, &args)?);
+        for commit in chunk {
+            commit.branch = names.get(&commit.hash).cloned().flatten();
+        }
+    }
+    Ok(())
+}
+
+/// Líneas `hash nombre` de `name-rev` (el formato con hash evita desalinear la salida si git
+/// salta algún objeto).
+fn parse_name_rev(out: &str) -> HashMap<String, Option<String>> {
+    out.lines()
+        .filter_map(|line| line.split_once(' '))
+        .map(|(hash, name)| (hash.to_string(), branch_of(name)))
+        .collect()
+}
+
+/// `feat/a~1^2` → `feat/a`; `undefined` → sin rama.
+fn branch_of(name: &str) -> Option<String> {
+    let name = name.trim();
+    let base = name.split(['~', '^']).next().unwrap_or_default();
+    (!base.is_empty() && name != "undefined").then(|| base.to_string())
 }
 
 /// Salida de un paso cuyo fallo sin mensaje significa «no hay valor» (git sale con 1 y stderr
@@ -182,17 +237,18 @@ pub(super) mod fake {
     use super::*;
     use crate::git::cli::FakeGit;
 
-    pub(in crate::git) fn strs(args: &[String]) -> Vec<&str> {
-        args.iter().map(String::as_str).collect()
-    }
+    pub(in crate::git) use super::strs;
 
-    /// Repo legible sin `user.email`, sin `origin`, sin ramas, en HEAD separado y sin commits.
+    /// Repo legible sin `user.email`, sin `origin`, sin ramas, en HEAD separado, sin commits y
+    /// sin nombres de `name-rev` ni ramas fusionadas.
     pub(in crate::git) fn readable(git: FakeGit, root: &str) -> FakeGit {
         git.with(root, IS_REPO, Ok("true\n".into()))
             .with(root, EMAIL, Err(GitError::Failed(String::new())))
             .with(root, ORIGIN_HEAD, Err(GitError::Failed(String::new())))
             .with(root, REFS, Ok(String::new()))
             .with(root, CURRENT, Ok("HEAD\n".into()))
+            .with_prefix(root, NAME_REV, Ok(String::new()))
+            .with_prefix(root, &["for-each-ref", "--merged"], Ok(String::new()))
             .with(
                 root,
                 &strs(&log_args(&Filter::default())),
@@ -411,5 +467,124 @@ mod tests {
             read(&git, Path::new(R), &Filter::default()),
             Err(GitError::Failed("fatal: bad config".into()))
         );
+    }
+
+    fn hashes(n: usize) -> Vec<String> {
+        (0..n).map(|i| format!("{i:040x}")).collect()
+    }
+
+    /// Repo con `n` commits del periodo y `name-rev` configurado por lotes de `BATCH`.
+    fn with_commits(n: usize) -> FakeGit {
+        let all = hashes(n);
+        let log: String = all
+            .iter()
+            .map(|h| log_line(h, 10, "", "a@x", "s"))
+            .collect();
+        let mut git = with_log(readable(FakeGit::default(), R), &log);
+        for chunk in all.chunks(BATCH) {
+            let mut args = strs_owned(NAME_REV);
+            args.extend(chunk.iter().cloned());
+            let out: String = chunk.iter().map(|h| format!("{h} feat/a\n")).collect();
+            git = git.with(R, &strs(&args), Ok(out));
+        }
+        git
+    }
+
+    fn name_rev_calls(git: &FakeGit) -> usize {
+        git.calls()
+            .iter()
+            .filter(|(_, a)| a[0] == "name-rev")
+            .count()
+    }
+
+    #[test]
+    fn branch_of_quita_los_sufijos_de_ancestro() {
+        for (name, branch) in [
+            ("feat/a~1", Some("feat/a")),
+            ("feat/a^2", Some("feat/a")),
+            ("feat/a~3^2~1", Some("feat/a")),
+            ("feat/a", Some("feat/a")),
+            ("undefined", None),
+            ("", None),
+        ] {
+            assert_eq!(branch_of(name).as_deref(), branch, "{name}");
+        }
+    }
+
+    #[test]
+    fn cada_commit_toma_la_rama_que_le_asigna_name_rev() {
+        let log = [
+            log_line("c1", 10, "", "a@x", "s"),
+            log_line("c2", 20, "c1", "a@x", "s"),
+            log_line("c3", 30, "", "a@x", "s"),
+        ]
+        .concat();
+        let mut args = strs_owned(NAME_REV);
+        args.extend(["c1", "c2", "c3"].map(String::from));
+        let git = with_log(readable(FakeGit::default(), R), &log).with(
+            R,
+            &strs(&args),
+            Ok("c1 feat/a~1\nc2 feat/a\nc3 undefined\n".into()),
+        );
+        let branches: Vec<Option<String>> = read_ok(&git, &Filter::default())
+            .commits
+            .into_iter()
+            .map(|c| c.branch)
+            .collect();
+        assert_eq!(
+            branches,
+            [Some("feat/a".to_string()), Some("feat/a".to_string()), None]
+        );
+    }
+
+    #[test]
+    fn name_rev_se_invoca_en_lotes_de_200() {
+        for (n, calls) in [(0, 0), (199, 1), (200, 1), (201, 2)] {
+            let git = with_commits(n);
+            let repo = read_ok(&git, &Filter::default());
+            assert_eq!(name_rev_calls(&git), calls, "{n}");
+            assert!(repo
+                .commits
+                .iter()
+                .all(|c| c.branch.as_deref() == Some("feat/a")));
+        }
+    }
+
+    #[test]
+    fn las_ramas_fusionadas_salen_de_una_sola_invocacion_sobre_la_rama_por_defecto() {
+        let git = with_refs(
+            readable(FakeGit::default(), R),
+            &["main", "fix/auth", "spike/old"],
+        )
+        .with(
+            R,
+            &merged_args("main")
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            Ok("main\nfix/auth\n".into()),
+        );
+        let repo = read_ok(&git, &Filter::default());
+        assert_eq!(
+            repo.merged,
+            ["main", "fix/auth"].map(String::from).into_iter().collect()
+        );
+        let merged_calls = git
+            .calls()
+            .iter()
+            .filter(|(_, a)| a.contains(&"--merged".to_string()))
+            .count();
+        assert_eq!(merged_calls, 1);
+    }
+
+    #[test]
+    fn sin_rama_por_defecto_no_se_piden_ramas_fusionadas() {
+        let git = with_refs(readable(FakeGit::default(), R), &["dev"]);
+        let repo = read_ok(&git, &Filter::default());
+        assert!(repo.merged.is_empty());
+        assert!(!git
+            .calls()
+            .iter()
+            .any(|(_, a)| a.contains(&"--merged".to_string())));
     }
 }

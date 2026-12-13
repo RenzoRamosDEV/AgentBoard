@@ -151,14 +151,6 @@ function mockGithubProfile() {
   };
 }
 
-/** Avisos de ejemplo, uno de cada severidad. */
-const mockInsights = [
-  { kind: "tool_errors", severity: "critical", params: { tool: "Bash", errors: 96, calls: 1204, rate: 0.08 }, message: "Bash falla en el 8 % de sus llamadas" },
-  { kind: "compactions", severity: "warn", params: { projects: 2, sessions: 5 }, message: "2 proyectos compactan el contexto a menudo" },
-  { kind: "unpriced_models", severity: "info", params: { n: 1, models: "modelo-local", calls: 12 }, message: "1 modelo sin precio" },
-  { kind: "cache_drop", severity: "good", params: { hit: 0.94 }, message: "La caché acierta el 94 %" },
-];
-
 /** Respuestas de ejemplo de cada comando (también para los tests de pantallas). */
 export function createMockHandler() {
   // `?history=<días>`: con «Todo» (sin `from`), series de ese número de días (medición con historial largo).
@@ -413,8 +405,6 @@ export function createMockHandler() {
         return mockGitOverview();
       case "get_github_profile":
         return mockGithubProfile();
-      case "get_insights":
-        return mockInsights;
       case "get_settings":
         return mockSettings();
       case "set_settings":

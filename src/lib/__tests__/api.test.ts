@@ -33,10 +33,4 @@ describe("contratos nuevos de api", () => {
       { cmd: "get_github_profile", args: { force: true } },
     ]);
   });
-
-  it("insights pide get_insights con el filtro y la zona", async () => {
-    const calls = fakeIpc(() => []);
-    expect(await api.insights(filter)).toEqual([]);
-    expect(calls).toEqual([{ cmd: "get_insights", args: { filter, tz: tzName() } }]);
-  });
 });

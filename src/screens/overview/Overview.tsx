@@ -1,13 +1,11 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type AgentRow, type BreakdownRow, type Filter, type Finding, type ProjectSummary, type SessionRow, type SeriesPoint, type Severity, type Summary } from "../../lib/api";
+import { api, type AgentRow, type BreakdownRow, type Filter, type SessionRow, type SeriesPoint, type Summary } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
 import { budgetStatus } from "../../lib/budget";
 import { signedDelta } from "../../lib/delta";
-import { filterStore, useFilter } from "../../lib/filterStore";
+import { filterStore } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
 import { msg, t } from "../../lib/i18n";
-import { insightAction, insightText, severityLabel } from "../../lib/insights";
-import { screenInfo } from "../../lib/nav";
 import { PERIODS, type Period } from "../../lib/period";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets, stackSeries, type Bucket } from "../../lib/series";
@@ -15,16 +13,14 @@ import { lastUsedSession, todayRanges } from "../../lib/today";
 import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
-import { DataTable, type Column } from "../../components/table";
 import { HBars, ProgressBar, Sparkline, StackedBars } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
-import { ModelsShare, Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
 
 const LIVE_TICK_MS = 30_000;
 /** Consulta de «Hoy en vivo»; se renombra al cambiar la forma del dato, para no leer el anterior de la caché. */
 const LIVE_QUERY = "today_live_minute";
-const TOP_PROJECTS = 5;
 
 /** `t(key)` con cada `{var}` sustituido por un nodo (p. ej. un importe con su color). */
 function tNodes(key: string, nodes: Record<string, ReactNode>): ReactNode[] {
@@ -252,61 +248,6 @@ function Budget({ data, limit, nav }: { data: DashboardData; limit: number | nul
   );
 }
 
-function TopProjects({ nav }: { nav: Nav }) {
-  const { filter } = useFilter();
-  const key = filterKey(filter);
-  const snap = useQuery<ProjectSummary[]>("list_project_summaries", key, () => api.projectSummaries(filter));
-  const columns: Column<ProjectSummary & { share: number }>[] = [
-    {
-      key: "name",
-      label: t("Proyecto"),
-      render: (r) => (
-        <span className="cell-two">
-          <span>{r.key ? r.name : t("(sin proyecto)")}</span>
-          {r.branches[0] && <small>{r.branches[0]}</small>}
-        </span>
-      ),
-    },
-    {
-      key: "agents",
-      label: t("Agentes"),
-      render: (r) => (
-        <span className="monos">
-          {r.agents.map((a) => (
-            <Monogram key={a.id} agentId={a.id} name={a.name} />
-          ))}
-        </span>
-      ),
-    },
-    { key: "share", label: t("Proporción"), render: (r) => <ProgressBar value={r.share} max={1} label={r.name} /> },
-    { key: "sessions", label: t("Sesiones"), align: "right", render: (r) => fmt.int(r.sessions) },
-    { key: "cost", label: t("Coste"), align: "right", render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
-  ];
-  return (
-    <Card
-      title={t("Top proyectos")}
-      snap={snap}
-      retry={() => retryQuery("list_project_summaries", key)}
-      isEmpty={(d) => d.length === 0}
-      empty={{ title: t("Sin proyectos en este periodo"), text: t("Cuando uses un agente en un proyecto aparecerá aquí.") }}
-      actions={
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => nav.go("projects")}>
-          {t("Ver todos los proyectos")}
-        </button>
-      }
-    >
-      {(d) => {
-        const total = d.reduce((a, p) => a + p.costUsd, 0);
-        const rows = [...d]
-          .sort((a, b) => b.costUsd - a.costUsd)
-          .slice(0, TOP_PROJECTS)
-          .map((p) => ({ ...p, share: total > 0 ? p.costUsd / total : 0 }));
-        return <DataTable rows={rows} columns={columns} rowKey={(r) => r.key} paginate={false} onRowClick={(r) => nav.openProject(r.key, r.name)} minWidth={560} />;
-      }}
-    </Card>
-  );
-}
-
 function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
   return (
     <HBars
@@ -315,60 +256,6 @@ function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
         .sort((a, b) => b.costUsd - a.costUsd)
         .map((r) => ({ key: r.key, label: r.label, value: r.costUsd, text: fmt.usd(r.costUsd), color: agentStyle(r.key).color, lead: <Monogram agentId={r.key} name={r.label} /> }))}
     />
-  );
-}
-
-const SEVERITY_ORDER: Severity[] = ["critical", "warn", "info", "good"];
-const SEVERITY_ICON: Record<Severity, string> = {
-  critical: "M12 3 2 21h20zM12 10v5M12 18h.01",
-  warn: "M12 8v5M12 16h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
-  info: "M12 11v6M12 7h.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z",
-  good: "M5 12l5 5L20 7",
-};
-
-function Insights({ nav }: { nav: Nav }) {
-  const { filter } = useFilter();
-  const key = filterKey(filter);
-  const snap = useQuery<Finding[]>("get_insights", key, () => api.insights(filter));
-  return (
-    <Card
-      title={t("Insights")}
-      subtitle={t("Recomendaciones a partir de tu uso")}
-      snap={snap}
-      retry={() => retryQuery("get_insights", key)}
-      isEmpty={(d) => d.length === 0}
-      empty={{ title: t("Sin recomendaciones en este periodo"), text: t("Cuando algo merezca tu atención aparecerá aquí.") }}
-    >
-      {(d) => (
-        <div className="insights">
-          {[...d]
-            .sort((a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity))
-            .map((f, i) => {
-              const { title, text } = insightText(f);
-              const action = insightAction(f.kind);
-              return (
-                <article key={i} className={`insight insight-${f.severity}`}>
-                  <span className="insight-icon" aria-hidden>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
-                      <path d={SEVERITY_ICON[f.severity]} />
-                    </svg>
-                  </span>
-                  <div className="insight-body">
-                    <span className="insight-severity">{severityLabel(f.severity)}</span>
-                    <h3 className="insight-title">{title}</h3>
-                    {text && <p className="insight-text">{text}</p>}
-                    {action && (
-                      <button type="button" className="btn btn-sm" onClick={() => nav.go(action)}>
-                        {t("Ver {pantalla}", { pantalla: t(screenInfo(action).title) })}
-                      </button>
-                    )}
-                  </div>
-                </article>
-              );
-            })}
-        </div>
-      )}
-    </Card>
   );
 }
 
@@ -410,18 +297,11 @@ export function Overview({ nav, settings }: ScreenProps) {
           <TodayLive filter={filter} nav={nav} />
           {d ? <Budget data={d} limit={settings?.monthlyBudget ?? null} nav={nav} /> : <Skeleton height={150} />}
         </div>
-        <TopProjects nav={nav} />
         {d && (
-          <div className="row">
-            <Card title={t("Reparto por agente")}>
-              <AgentsShare rows={d.agents} />
-            </Card>
-            <Card title={t("Reparto por modelo")} subtitle={t("Top 4 y resto")}>
-              <ModelsShare rows={d.models} />
-            </Card>
-          </div>
+          <Card title={t("Reparto por agente")}>
+            <AgentsShare rows={d.agents} />
+          </Card>
         )}
-        <Insights nav={nav} />
       </div>
     </div>
   );

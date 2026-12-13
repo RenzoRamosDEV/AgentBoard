@@ -342,16 +342,6 @@ export interface GithubProfile {
 
 export type GithubErrorCode = "offline" | "not_found" | "unauthorized" | "rate_limited";
 
-export type Severity = "critical" | "warn" | "info" | "good";
-
-export interface Finding {
-  kind: string;
-  severity: Severity;
-  params: Record<string, unknown>;
-  /** Texto en español del backend, para los tipos sin traducción propia. */
-  message: string;
-}
-
 /** Origen de un precio: su entrada en el catálogo, coste del agente o sin precio. */
 export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "local" | "reported" | "missing";
 
@@ -407,7 +397,6 @@ export const api = {
   saveSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
   /** Vacía la caché y relee todos los logs; al terminar llega `ingest://done`. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
-  insights: (filter: Filter) => invoke<Finding[]>("get_insights", { filter, tz: tzName() }),
   gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),
   /** `null` = sin cuenta de GitHub. */
   githubProfile: (force = false) => invoke<GithubProfile | null>("get_github_profile", { force }),

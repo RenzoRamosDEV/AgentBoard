@@ -548,17 +548,6 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .share { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
 .legend-col { flex-direction: column; flex: 1; min-width: 180px; }
 .legend-col .legend-item { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; }
-.insights { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
-.insight { display: flex; gap: 12px; padding: 14px 16px; border-radius: var(--radius-card); background: var(--bg); border: 1px solid var(--border); }
-.insight-icon { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--radius-control); flex: none; }
-.insight-critical .insight-icon { color: var(--error); background: color-mix(in srgb, var(--error) 14%, transparent); }
-.insight-warn .insight-icon { color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); }
-.insight-info .insight-icon { color: var(--info); background: color-mix(in srgb, var(--info) 14%, transparent); }
-.insight-good .insight-icon { color: var(--success); background: color-mix(in srgb, var(--success) 14%, transparent); }
-.insight-body { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
-.insight-severity { font-size: var(--fs-label); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-label); }
-.insight-title { margin: 0; font-size: 13.5px; font-weight: 600; }
-.insight-text { margin: 0 0 6px; font-size: 12.5px; color: var(--text-secondary); }
 .filter-note { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-label); color: var(--accent); }
 .agent-split { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
 .agent-split-head { display: flex; justify-content: space-between; font-size: var(--fs-label); color: var(--text-label); font-variant-numeric: tabular-nums; }

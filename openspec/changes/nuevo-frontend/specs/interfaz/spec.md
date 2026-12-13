@@ -178,11 +178,11 @@ El Resumen SHALL mostrar seis KPIs en una rejilla fija de 3 × 2, cada uno con u
 - **THEN** los KPIs siguen en 3 columnas y 2 filas
 
 ### Requirement: Contenido del Resumen
-Bajo los KPIs, el Resumen SHALL mostrar: «Gasto en el tiempo» apilado por agente (por hora con Hoy, por día en otro caso); «Hoy en vivo» y el presupuesto del mes; «Top proyectos» (los 5 de más gasto, con agentes, proporción, sesiones y coste, y enlace a Proyectos); el reparto por agente; el reparto por modelo (4 principales y resto); e Insights.
+Bajo los KPIs, el Resumen SHALL mostrar: «Gasto en el tiempo» apilado por agente (por hora con Hoy, por día en otro caso); «Hoy en vivo» y el presupuesto del mes; y el reparto por agente a todo el ancho. El Resumen SHALL NOT mostrar «Reparto por modelo», «Top proyectos» ni «Insights», ni pedir sus datos.
 
-#### Scenario: Top proyectos
-- **WHEN** se pulsa una fila de Top proyectos
-- **THEN** se abre el detalle de ese proyecto
+#### Scenario: Sin reparto por modelo, top proyectos ni insights
+- **WHEN** se muestra el Resumen con datos
+- **THEN** no aparecen las tarjetas «Reparto por modelo», «Top proyectos» ni «Insights» y no se piden `get_insights` ni `list_project_summaries`
 
 ### Requirement: Hoy en vivo
 El Resumen SHALL mostrar «Hoy en vivo», independiente del periodo pero con los filtros de agentes y proyectos: gasto de hoy desde las 00:00 locales con el gasto del último minuto y el de los últimos 60 minutos («+{$} en el último minuto · {$}/h ahora») y, si alguna sesión tuvo llamadas en los últimos 15 minutos, una sección «Sesión activa» con esa sesión (agente, proyecto, rama, modelo, coste y duración) y «Ver sesión»; sin sesión activa esa sección no se muestra. SHALL refrescarse solo mientras la ventana está visible.
@@ -201,13 +201,6 @@ Con presupuesto mensual, el Resumen SHALL mostrar el gasto del mes frente al lí
 #### Scenario: Presupuesto superado
 - **WHEN** el presupuesto es $250 y el gasto del mes $262.40
 - **THEN** la tarjeta está en color de error y dice «Has superado el presupuesto en $12.40»
-
-### Requirement: Insights en el Resumen
-El Resumen SHALL mostrar como tarjetas los avisos del filtro activo, del más grave al menos, con su severidad («Alerta», «Aviso», «Info», «Bien»), título y texto traducidos, y una acción que abre la pantalla relacionada cuando existe. Sin avisos SHALL indicar «Sin recomendaciones en este periodo».
-
-#### Scenario: Herramienta que falla
-- **WHEN** hay un aviso de herramienta con muchos errores
-- **THEN** su tarjeta es de severidad «Alerta» y su acción abre Herramientas
 
 ### Requirement: Textos completos en cuatro idiomas
 Todos los textos visibles SHALL estar disponibles en español, inglés, portugués y francés, y las fechas SHALL formatearse con el idioma activo. Los textos largos SHALL cortarse con elipsis mostrando el texto completo en su tooltip.

@@ -30,11 +30,6 @@ describe("datos de ejemplo de los contratos nuevos", () => {
     expect(p?.login).toBeTruthy();
   });
 
-  it("insights de las cuatro severidades", async () => {
-    const xs = await api.insights({});
-    expect(new Set(xs.map((x) => x.severity))).toEqual(new Set(["critical", "warn", "info", "good"]));
-  });
-
   it("ajustes con acento y cuenta de GitHub", async () => {
     const s = await api.settings();
     expect(s.accent).toMatch(/^#[0-9a-f]{6}$/i);

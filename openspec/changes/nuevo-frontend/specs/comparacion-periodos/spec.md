@@ -26,5 +26,5 @@ Siempre que el periodo tenga periodo anterior, el KPI Gasto total del Resumen SH
 **Migration**: La variación del gasto total se ve en su KPI.
 
 ### Requirement: Variación por proyecto
-**Reason**: Top proyectos del nuevo Resumen muestra proporción en lugar de variación.
+**Reason**: El nuevo Resumen no muestra gasto por proyecto; está en Proyectos.
 **Migration**: Ninguna.

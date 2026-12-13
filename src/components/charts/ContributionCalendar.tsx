@@ -4,6 +4,7 @@ import { dayLabels, monthLabels, weeks as buildWeeks } from "../../lib/calendar"
 import { contribLevel } from "../../lib/chart";
 import { fmt } from "../../lib/format";
 import { t, type Lang } from "../../lib/i18n";
+import { HeatLegend } from "./HeatLegend";
 
 const MOVES: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 7, ArrowLeft: -7 };
 
@@ -84,13 +85,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
         <span aria-live="polite" className="cal-announce">
           {announce}
         </span>
-        <span className="cal-legend">
-          {t("Menos")}
-          {[0, 1, 2, 3, 4].map((l) => (
-            <span key={l} className="cal-cell" style={{ background: `var(--heat-${l})` }} />
-          ))}
-          {t("Más")}
-        </span>
+        <HeatLegend />
       </div>
     </div>
   );

@@ -409,10 +409,15 @@
 .hbar-fill { display: block; height: 100%; border-radius: inherit; }
 .hbar-text { color: var(--text-primary); font-weight: 500; }
 
-.heatmap { display: flex; flex-direction: column; gap: 3px; overflow-x: auto; }
+.heatmap-wrap { display: flex; flex-direction: column; gap: 8px; }
+.heatmap-scroll { overflow-x: auto; }
+.heatmap { display: flex; flex-direction: column; gap: 3px; width: max-content; }
+.heat-ticks { display: grid; gap: 3px; height: 14px; font-size: 11px; line-height: 14px; color: var(--text-muted); }
+.heat-ticks span { white-space: nowrap; }
 .heat-row { display: grid; gap: 3px; align-items: center; }
 .heat-label { font-size: var(--fs-label); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.heat-cell { height: 16px; border-radius: var(--radius-xs); }
+.heat-cell { width: 12px; height: 12px; border-radius: var(--radius-xs); }
+.heat-foot { display: flex; justify-content: flex-end; font-size: var(--fs-label); color: var(--text-label); }
 
 .calendar { display: flex; flex-direction: column; gap: 4px; width: max-content; }
 .cal-months { display: grid; gap: 2px; margin-left: 16px; height: 12px; font-size: 11px; color: var(--text-muted); }

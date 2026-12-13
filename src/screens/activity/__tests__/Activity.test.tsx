@@ -65,6 +65,15 @@ describe("Por actividad", () => {
     const heat = await screen.findByRole("img", { name: "Actividad por día" });
     const levels = [...within(heat).getAllByTitle(/.+/)].map((c) => c.getAttribute("data-level"));
     expect(levels).toEqual(["4", "3", "0", "0", "0", "3"]);
+    expect([...heat.querySelectorAll(".heat-ticks span")].map((s) => s.textContent)).toEqual(["dic"]);
+  });
+
+  it("por día marca los lunes con su número", async () => {
+    filterStore.setPeriod({ kind: "custom", from: D(1), to: D(10) });
+    backend({ get_dashboard_snapshot: snapshot });
+    renderScreen(Activity);
+    const heat = await screen.findByRole("img", { name: "Actividad por día" });
+    expect([...heat.querySelectorAll(".heat-ticks span")].map((s) => s.textContent)).toEqual(["dic", "7"]);
   });
 
   it("por semana con Todo", async () => {
@@ -73,5 +82,6 @@ describe("Por actividad", () => {
     renderScreen(Activity);
     const heat = await screen.findByRole("img", { name: "Actividad por semana" });
     expect(heat.querySelectorAll(".heat-row")[0].querySelectorAll(".heat-cell")).toHaveLength(2);
+    expect([...heat.querySelectorAll(".heat-ticks span")].map((s) => s.textContent)).toEqual(["dic"]);
   });
 });

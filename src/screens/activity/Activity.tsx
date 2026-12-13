@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import type { ActivityDay, ActivityRow } from "../../lib/api";
 import { activityLabel, fmt } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { getLang, t } from "../../lib/i18n";
+import { heatTicks } from "../../lib/calendar";
 import { buckets } from "../../lib/series";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { DataTable, type Column } from "../../components/table";
@@ -58,13 +59,14 @@ function HeatCard({ days, range, weekly }: { days: ActivityDay[]; range: { from?
     const rows = [...totals.keys()].sort((a, b) => totals.get(b)! - totals.get(a)!);
     return { cols, rows, values };
   }, [days, range, weekly]);
+  const ticks = new Map(heatTicks(grid.cols, weekly, getLang()).map((x) => [x.col, x.label]));
   const name = weekly ? t("Actividad por semana") : t("Actividad por día");
   return (
     <Card title={name}>
       <Heatmap
         ariaLabel={name}
         rows={grid.rows.map((k) => ({ key: k, label: label(k) }))}
-        cols={grid.cols.map((ts) => ({ key: String(ts), label: weekly ? t("semana del {dia}", { dia: fmt.day(ts) }) : fmt.day(ts) }))}
+        cols={grid.cols.map((ts, i) => ({ key: String(ts), label: weekly ? t("semana del {dia}", { dia: fmt.day(ts) }) : fmt.day(ts), tick: ticks.get(i) }))}
         value={(r, c) => grid.values.get(`${r}|${c}`) ?? 0}
         format={fmt.usd}
       />

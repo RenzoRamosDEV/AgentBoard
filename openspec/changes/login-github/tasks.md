@@ -51,12 +51,12 @@ Reglas para todo el cambio (no son tareas):
 
 ## 7. Casos de uso de la cuenta
 
-- [ ] 7.1 Rojo: `account::complete_login` — identidad correcta → token en almacén, `githubUser`/`githubEmails` guardados, `settings.json` sin `gho_x`; almacén que falla → `keychain`, ajustes sin cambios; identidad `unauthorized`/`offline` → mismo error, nada guardado
-- [ ] 7.2 Rojo: `account::account_status` — sin token → desconectada aunque haya `githubUser`; token + emails → conectada sin red; token sin emails → completa identidad y guarda; fallo al completar → conectada con emails vacíos; almacén que falla en `get` → desconectada
-- [ ] 7.3 Rojo: `account::logout` — borra token, vacía `githubUser`/`githubEmails`, borra `github-cache.json` y `MemoryCache`, devuelve `https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm`; `delete` que falla → `keychain` y ajustes intactos
-- [ ] 7.4 Rojo: test de secretos — con `tracing` capturado al nivel `trace`, un login completo, uno fallido y un logout no dejan `gho_x` ni `d1` en registros, archivos de la carpeta de datos ni errores
-- [ ] 7.5 Verde: `github/account.rs`; verificar `cargo test github::account`
-- [ ] 7.6 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): conectar, consultar y desconectar la cuenta`
+- [x] 7.1 Rojo: `account::complete_login` — identidad correcta → token en almacén, `githubUser`/`githubEmails` guardados, `settings.json` sin `gho_x`; almacén que falla → `keychain`, ajustes sin cambios; identidad `unauthorized`/`offline` → mismo error, nada guardado
+- [x] 7.2 Rojo: `account::account_status` — sin token → desconectada aunque haya `githubUser`; token + emails → conectada sin red; token sin emails → completa identidad y guarda; fallo al completar → conectada con emails vacíos; almacén que falla en `get` → desconectada
+- [x] 7.3 Rojo: `account::logout` — borra token, vacía `githubUser`/`githubEmails`, borra `github-cache.json` y `MemoryCache`, devuelve `https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm`; `delete` que falla → `keychain` y ajustes intactos
+- [x] 7.4 Rojo: test de secretos — con `tracing` capturado al nivel `trace`, un login completo, uno fallido y un logout no dejan `gho_x` ni `d1` en registros, archivos de la carpeta de datos ni errores
+- [x] 7.5 Verde: `github/account.rs`; verificar `cargo test github::account`
+- [x] 7.6 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): conectar, consultar y desconectar la cuenta`
 
 ## 8. Perfil autenticado
 

@@ -58,6 +58,10 @@ impl MemoryCache {
         GLOBAL.get_or_init(MemoryCache::default)
     }
 
+    pub fn clear(&self) {
+        *self.slot() = None;
+    }
+
     fn slot(&self) -> std::sync::MutexGuard<'_, Option<CachedProfile>> {
         self.slot
             .lock()
@@ -188,6 +192,14 @@ mod tests {
             assert_eq!(cache.load(), None);
             cache.save(&cached("octocat", 5)).unwrap();
             assert_eq!(cache.load(), Some(cached("octocat", 5)));
+        }
+
+        #[test]
+        fn vaciar_la_memoria_borra_el_perfil() {
+            let cache = MemoryCache::default();
+            cache.save(&cached("octocat", 5)).unwrap();
+            cache.clear();
+            assert_eq!(cache.load(), None);
         }
 
         #[test]

@@ -18,7 +18,7 @@ use crate::queries::Filter;
 use report::{Call, ReadRepo};
 use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -219,6 +219,7 @@ fn lookup(
     git: &dyn GitCli,
     root: &Path,
     filter: &Filter,
+    own: &HashSet<String>,
     known: &HashMap<String, usize>,
 ) -> Result<Lookup, GitError> {
     let Some(toplevel) = repo::toplevel(git, root)? else {
@@ -227,17 +228,23 @@ fn lookup(
     if let Some(&i) = known.get(&toplevel) {
         return Ok(Lookup::Known(i));
     }
-    Ok(Lookup::Read(toplevel, repo::read(git, root, filter)?))
+    Ok(Lookup::Read(toplevel, repo::read(git, root, filter, own)?))
 }
 
-/// Resumen de Git del filtro: CLI y reloj inyectados.
+/// Resumen de Git del filtro con los commits de `own_emails` (los de la cuenta de GitHub): CLI y
+/// reloj inyectados. Sin emails no se lanza git.
 pub fn overview(
     conn: &Connection,
     git: &dyn GitCli,
     filter: &Filter,
+    own_emails: &[String],
     tz: &str,
     now: i64,
 ) -> anyhow::Result<GitOverview> {
+    if own_emails.is_empty() {
+        return Ok(GitOverview::empty());
+    }
+    let own: HashSet<String> = own_emails.iter().map(|e| e.to_lowercase()).collect();
     let mut repos: Vec<ReadRepo> = Vec::new();
     let mut by_toplevel = HashMap::new();
     let mut skipped = Vec::new();
@@ -246,7 +253,7 @@ pub fn overview(
         if !root.is_dir() {
             continue;
         }
-        let reason = match lookup(git, root, filter, &by_toplevel) {
+        let reason = match lookup(git, root, filter, &own, &by_toplevel) {
             Ok(Lookup::Read(toplevel, repo)) => {
                 by_toplevel.insert(toplevel, repos.len());
                 repos.push(ReadRepo {

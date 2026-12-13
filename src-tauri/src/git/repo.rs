@@ -15,7 +15,6 @@ const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
 /// Filas de `commitsLatest`.
 pub(super) const LATEST: usize = 50;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
-pub(super) const EMAIL: &[&str] = &["config", "user.email"];
 pub(super) const ORIGIN_HEAD: &[&str] = &[
     "symbolic-ref",
     "--quiet",
@@ -83,9 +82,14 @@ pub(super) fn toplevel(git: &dyn GitCli, root: &Path) -> Result<Option<String>, 
     }
 }
 
-/// Datos de git del repo de `root`, que debe ser un árbol de trabajo.
-pub(super) fn read(git: &dyn GitCli, root: &Path, filter: &Filter) -> Result<Repo, GitError> {
-    let email = optional(git.run(root, EMAIL))?.map(|e| e.to_lowercase());
+/// Datos de git del repo de `root`, que debe ser un árbol de trabajo; los commits propios son
+/// los de `own` (emails en minúsculas).
+pub(super) fn read(
+    git: &dyn GitCli,
+    root: &Path,
+    filter: &Filter,
+    own: &HashSet<String>,
+) -> Result<Repo, GitError> {
     let origin_head = optional(git.run(root, ORIGIN_HEAD))?;
     let branches = parse_refs(&git.run(root, REFS)?);
     let default_branch = default_branch(origin_head.as_deref(), &branches, || {
@@ -96,7 +100,7 @@ pub(super) fn read(git: &dyn GitCli, root: &Path, filter: &Filter) -> Result<Rep
     let listed = parse_log(&log);
     let mut commit_ts: HashMap<String, i64> =
         listed.iter().map(|c| (c.hash.clone(), c.ts)).collect();
-    let mut commits = own_commits(listed, email.as_deref(), filter);
+    let mut commits = own_commits(listed, own, filter);
     attribute(git, root, &mut commits)?;
     read_parent_dates(git, root, &commits, &mut commit_ts)?;
     let merged = match &default_branch {
@@ -256,12 +260,12 @@ pub(super) fn log_args(filter: &Filter) -> Vec<String> {
     args
 }
 
-/// Commits del periodo exacto del autor `email` (todos si no hay email), sin duplicados.
-fn own_commits(commits: Vec<Commit>, email: Option<&str>, filter: &Filter) -> Vec<Commit> {
+/// Commits del periodo exacto de los autores `own`, sin duplicados.
+fn own_commits(commits: Vec<Commit>, own: &HashSet<String>, filter: &Filter) -> Vec<Commit> {
     let mut seen = HashSet::new();
     commits
         .into_iter()
-        .filter(|c| email.is_none_or(|e| c.email.to_lowercase() == e))
+        .filter(|c| own.contains(&c.email.to_lowercase()))
         .filter(|c| filter.from.is_none_or(|from| c.ts >= from))
         .filter(|c| filter.to.is_none_or(|to| c.ts < to))
         .filter(|c| seen.insert(c.hash.clone()))
@@ -313,11 +317,10 @@ pub(super) mod fake {
 
     pub(in crate::git) use super::strs;
 
-    /// Repo legible sin `user.email`, sin `origin`, sin ramas, en HEAD separado, sin commits y
-    /// sin nombres de `name-rev` ni ramas fusionadas.
+    /// Repo legible sin `origin`, sin ramas, en HEAD separado, sin commits y sin nombres de
+    /// `name-rev` ni ramas fusionadas.
     pub(in crate::git) fn readable(git: FakeGit, root: &str) -> FakeGit {
         git.with(root, IS_REPO, Ok(format!("true\n{root}\n")))
-            .with(root, EMAIL, Err(GitError::Failed(String::new())))
             .with(root, ORIGIN_HEAD, Err(GitError::Failed(String::new())))
             .with(root, REFS, Ok(String::new()))
             .with(root, CURRENT, Ok("HEAD\n".into()))
@@ -339,8 +342,13 @@ mod tests {
 
     const R: &str = "/r";
 
+    /// Emails propios con los que se leen los repos de prueba.
+    fn own(emails: &[&str]) -> HashSet<String> {
+        emails.iter().map(|e| e.to_string()).collect()
+    }
+
     fn read_ok(git: &FakeGit, filter: &Filter) -> Repo {
-        read(git, Path::new(R), filter).unwrap()
+        read(git, Path::new(R), filter, &own(&["a@x", "yo@x.com"])).unwrap()
     }
 
     fn log_line(hash: &str, secs: i64, parents: &str, email: &str, subject: &str) -> String {
@@ -504,22 +512,45 @@ mod tests {
     }
 
     #[test]
-    fn solo_cuentan_los_commits_del_email_configurado_sin_distinguir_mayusculas() {
+    fn solo_cuentan_los_commits_de_los_emails_propios_sin_distinguir_mayusculas() {
         let out = [
             log_line("mio", 10, "", "Yo@X.com", "s"),
+            log_line(
+                "noreply",
+                15,
+                "",
+                "583231+octocat@users.noreply.github.com",
+                "s",
+            ),
             log_line("ajeno", 20, "", "otro@x.com", "s"),
         ]
         .concat();
-        let git =
-            with_log(readable(FakeGit::default(), R), &out).with(R, EMAIL, Ok("yo@x.com\n".into()));
-        let repo = read_ok(&git, &Filter::default());
-        assert_eq!(repo.commits.len(), 1);
-        assert_eq!(repo.commits[0].hash, "mio");
+        let git = with_log(readable(FakeGit::default(), R), &out);
+        let emails = own(&["yo@x.com", "583231+octocat@users.noreply.github.com"]);
+        let repo = read(&git, Path::new(R), &Filter::default(), &emails).unwrap();
+        let hashes: Vec<&str> = repo.commits.iter().map(|c| c.hash.as_str()).collect();
+        assert_eq!(hashes, ["mio", "noreply"]);
         assert_eq!(repo.commits[0].ts, 10_000);
     }
 
     #[test]
-    fn sin_user_email_cuentan_todos_los_autores_y_sin_duplicados() {
+    fn el_user_email_del_repo_no_se_consulta_ni_decide() {
+        let out = log_line("trabajo", 10, "", "trabajo@empresa.com", "s");
+        let git = with_log(readable(FakeGit::default(), R), &out).with(
+            R,
+            &["config", "user.email"],
+            Ok("trabajo@empresa.com\n".into()),
+        );
+        let repo = read(&git, Path::new(R), &Filter::default(), &own(&["yo@x.com"])).unwrap();
+        assert!(repo.commits.is_empty());
+        assert!(git
+            .calls()
+            .iter()
+            .all(|(_, args)| args[..] != ["config", "user.email"]));
+    }
+
+    #[test]
+    fn los_commits_repetidos_cuentan_una_vez() {
         let out = [
             log_line("a", 10, "", "uno@x.com", "s"),
             log_line("b", 20, "", "dos@x.com", "s"),
@@ -527,18 +558,25 @@ mod tests {
         ]
         .concat();
         let git = with_log(readable(FakeGit::default(), R), &out);
-        assert_eq!(read_ok(&git, &Filter::default()).commits.len(), 2);
+        let repo = read(
+            &git,
+            Path::new(R),
+            &Filter::default(),
+            &own(&["uno@x.com", "dos@x.com"]),
+        )
+        .unwrap();
+        assert_eq!(repo.commits.len(), 2);
     }
 
     #[test]
     fn un_fallo_con_mensaje_en_un_paso_corta_la_lectura() {
         let git = readable(FakeGit::default(), R).with(
             R,
-            EMAIL,
+            REFS,
             Err(GitError::Failed("fatal: bad config".into())),
         );
         assert_eq!(
-            read(&git, Path::new(R), &Filter::default()),
+            read(&git, Path::new(R), &Filter::default(), &own(&["yo@x.com"])),
             Err(GitError::Failed("fatal: bad config".into()))
         );
     }

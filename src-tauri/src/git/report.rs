@@ -25,8 +25,8 @@ pub(super) struct Call {
     pub cost_usd: f64,
 }
 
-/// Filas de las ramas locales no por defecto con commits o llamadas en el periodo, con la fecha
-/// de su punta; por coste desc, última actividad desc y nombre.
+/// Filas de las ramas locales no por defecto con commits propios en el periodo, con la fecha de
+/// su punta; por coste desc, última actividad desc y nombre.
 pub(super) fn branch_rows(
     repos: &[ReadRepo],
     calls: &[Call],
@@ -45,12 +45,12 @@ pub(super) fn branch_rows(
             if r.repo.default_branch.as_deref() == Some(b.name.as_str()) {
                 continue;
             }
+            let Some(commit_ts) = commits.get(b.name.as_str()) else {
+                continue;
+            };
             let branch_calls = by_branch.get(&(r.root.as_str(), b.name.as_str()));
-            let commit_ts = commits.get(b.name.as_str());
             let call_ts = branch_calls.into_iter().flatten().map(|c| c.ts);
-            let all_ts: Vec<i64> = call_ts
-                .chain(commit_ts.into_iter().flatten().copied())
-                .collect();
+            let all_ts: Vec<i64> = call_ts.chain(commit_ts.iter().copied()).collect();
             let (Some(&first_ts), Some(&last_ts)) = (all_ts.iter().min(), all_ts.iter().max())
             else {
                 continue;
@@ -66,7 +66,7 @@ pub(super) fn branch_rows(
                     project_key: r.root.clone(),
                     project: r.project.clone(),
                     branch: b.name.clone(),
-                    commits: commit_ts.map_or(0, Vec::len) as i64,
+                    commits: commit_ts.len() as i64,
                     cost_usd: total_cost(calls.iter().copied()),
                     sessions: sessions.len() as i64,
                     first_ts,

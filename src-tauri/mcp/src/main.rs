@@ -173,13 +173,13 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
             ingest::now_ms(),
             &tz_name(),
         )?)?),
-        "get_git_overview" => Ok(serde_json::to_value(git::overview(
+        "get_git_overview" => git_overview_tool(
             conn,
             &git::ProcessGit::default(),
             &f()?,
-            &tz_name(),
+            agentboard_lib::settings::default_path().as_deref(),
             ingest::now_ms(),
-        )?)?),
+        ),
         "get_projects" => Ok(serde_json::to_value(sessions::list_projects(conn, &f()?)?)?),
         "get_project_detail" => {
             let key = args["key"]
@@ -320,7 +320,7 @@ fn tools_list() -> Vec<Value> {
         f("get_daily", "Serie diaria: coste, llamadas, sesiones y tokens por día."),
         f("get_hourly", "Serie por horas (hora local): coste, llamadas, sesiones y tokens por hora; pensada para periodos cortos como today o 7d."),
         f("get_insights", "Avisos automáticos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos."),
-        f("get_git_overview", "Coste en IA por rama y por commit de los repos git locales de los proyectos (lee git en modo solo lectura): KPIs, serie diaria, ramas con su estado y últimos commits con su coste."),
+        f("get_git_overview", "Coste en IA por rama y por commit de los repos git locales de los proyectos (lee git en modo solo lectura): KPIs, serie diaria, ramas con su estado y últimos commits con su coste. Solo cuenta los commits de los emails de la cuenta de GitHub conectada en AgentBoard; sin cuenta conectada responde con un error que pide conectarla."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
         f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, free (gratuito del proveedor), reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
@@ -339,6 +339,32 @@ fn tools_list() -> Vec<Value> {
         },
         json!({ "name": "get_session_detail", "description": "Detalle de una sesión: coste acumulado, compactaciones, turnos con su actividad y coste, modelos y latencia (p50/p95) por herramienta.", "inputSchema": { "type": "object", "properties": { "id": { "type": "string", "description": "Id de la sesión (de get_sessions)." } }, "required": ["id"] } }),
     ]
+}
+
+/// Resumen de Git con los commits de los `githubEmails` de `settings.json`; el token y el almacén
+/// de credenciales quedan fuera del servidor MCP.
+fn git_overview_tool(
+    conn: &Connection,
+    git: &dyn git::GitCli,
+    filter: &queries::Filter,
+    settings_path: Option<&std::path::Path>,
+    now: i64,
+) -> Result<Value> {
+    let emails = settings_path
+        .map(agentboard_lib::settings::load_from)
+        .unwrap_or_default()
+        .github_emails;
+    if emails.is_empty() {
+        bail!("Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git");
+    }
+    Ok(serde_json::to_value(git::overview(
+        conn,
+        git,
+        filter,
+        &emails,
+        &tz_name(),
+        now,
+    )?)?)
 }
 
 // --- utilidades JSON-RPC ---
@@ -653,10 +679,136 @@ mod tests {
         assert_eq!(resp["result"]["isError"], true);
     }
 
+    /// `GitCli` que anota cada invocación y no responde nada.
+    #[derive(Default)]
+    struct SpyGit(std::sync::Mutex<Vec<Vec<String>>>);
+
+    impl git::GitCli for SpyGit {
+        fn run(&self, _: &std::path::Path, args: &[&str]) -> Result<String, git::GitError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push(args.iter().map(|a| a.to_string()).collect());
+            Err(git::GitError::Failed(String::new()))
+        }
+    }
+
+    fn settings_file(content: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, content).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn sin_emails_de_la_cuenta_el_resumen_de_git_pide_conectar_sin_lanzar_git() {
+        let conn = base_sembrada();
+        for content in ["{}", r#"{"githubUser":"octocat","githubEmails":[]}"#] {
+            let (_dir, path) = settings_file(content);
+            let spy = SpyGit::default();
+            let err = git_overview_tool(&conn, &spy, &queries::Filter::default(), Some(&path), 0)
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git"
+            );
+            assert!(spy.0.lock().unwrap().is_empty());
+        }
+    }
+
+    /// Repo git real con un commit propio y uno ajeno; cuenta solo el de los `githubEmails`.
+    #[test]
+    fn el_resumen_de_git_cuenta_solo_los_commits_de_los_emails_de_los_ajustes() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().to_string_lossy().into_owned();
+        let git_cmd = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .output()
+                .expect("git instalado");
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        git_cmd(&["init", "-q", "-b", "main"]);
+        for (email, file) in [("yo@x.com", "a"), ("otro@x.com", "b")] {
+            std::fs::write(repo.path().join(file), file).unwrap();
+            git_cmd(&["add", file]);
+            git_cmd(&[
+                "-c",
+                &format!("user.email={email}"),
+                "-c",
+                "user.name=x",
+                "commit",
+                "-q",
+                "-m",
+                file,
+            ]);
+        }
+        let conn = db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO agents VALUES ('a','A','/',0)", [])
+            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'p',?1,?1)",
+            [&root],
+        )
+        .unwrap();
+        let now = ingest::now_ms();
+        conn.execute(
+            "INSERT INTO sessions (id,agent_id,project_id,started_at,ended_at) VALUES ('s','a',1,0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO calls (message_id,session_id,ts,model,cost_usd) VALUES ('m','s',?1,'x',1)",
+            [now - 1000],
+        )
+        .unwrap();
+        let (_dir, path) = settings_file(r#"{"githubEmails":["yo@x.com"]}"#);
+        let overview = git_overview_tool(
+            &conn,
+            &git::ProcessGit::default(),
+            &queries::Filter::default(),
+            Some(&path),
+            now,
+        )
+        .unwrap();
+        assert_eq!(overview["repos"], 1);
+        assert_eq!(overview["commits"], 1);
+        assert_eq!(overview["commitsLatest"][0]["subject"], "a");
+    }
+
+    #[test]
+    fn el_servidor_mcp_no_accede_al_almacen_de_credenciales() {
+        let source = include_str!("main.rs");
+        for forbidden in ["secrets::", "KeyringStore", "SecretStore", "keyring"] {
+            let needle = format!("use agentboard_lib::github::{forbidden}");
+            assert!(!source.contains(&needle), "{needle}");
+        }
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        for forbidden in [
+            "secrets",
+            "Keyring",
+            "keyring",
+            "githubToken",
+            "github_token",
+        ] {
+            assert!(!code.contains(forbidden), "{forbidden}");
+        }
+    }
+
     #[test]
     fn el_resumen_de_git_responde_con_el_contrato() {
         let conn = base_sembrada();
-        let v = run_tool(&conn, "get_git_overview", &json!({})).unwrap();
+        let (_dir, path) = settings_file(r#"{"githubEmails":["yo@x.com"]}"#);
+        let v = git_overview_tool(
+            &conn,
+            &git::ProcessGit::default(),
+            &queries::Filter::default(),
+            Some(&path),
+            ingest::now_ms(),
+        )
+        .unwrap();
         assert_eq!(v["gitAvailable"], true);
         assert_eq!(v["repos"], 0);
         assert!(v["commitsLatest"].is_array());

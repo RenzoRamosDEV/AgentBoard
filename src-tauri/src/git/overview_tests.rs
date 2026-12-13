@@ -2,7 +2,7 @@
 
 use super::cli::FakeGit;
 use super::repo::fake::{readable, strs};
-use super::repo::{log_args, merged_args, EMAIL, IS_REPO, NAME_REV, PARENTS, REFS};
+use super::repo::{log_args, merged_args, IS_REPO, NAME_REV, PARENTS, REFS};
 use super::*;
 use crate::queries::Filter;
 use crate::tz;
@@ -10,6 +10,8 @@ use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
 const NOW: i64 = 1_797_076_800_000; // 12 dic 2026 12:00 UTC
+/// Email propio de la cuenta de GitHub en las pruebas.
+const OWN: &str = "yo@x.com";
 
 struct World {
     conn: Connection,
@@ -73,7 +75,12 @@ impl World {
     }
 
     fn overview(&self, git: &FakeGit, filter: &Filter) -> GitOverview {
-        overview(&self.conn, git, filter, "UTC", NOW).unwrap()
+        self.overview_of(git, filter, &[OWN])
+    }
+
+    fn overview_of(&self, git: &FakeGit, filter: &Filter, emails: &[&str]) -> GitOverview {
+        let emails: Vec<String> = emails.iter().map(|e| e.to_string()).collect();
+        overview(&self.conn, git, filter, &emails, "UTC", NOW).unwrap()
     }
 }
 
@@ -271,7 +278,7 @@ fn un_fallo_de_git_con_mensaje_omite_el_repo_con_ese_mensaje() {
     w.active_project(1, "roto", &root);
     let git = git_repo(FakeGit::default(), &root).with(
         &root,
-        EMAIL,
+        REFS,
         Err(GitError::Failed("fatal: bad config line 1".into())),
     );
     let o = w.overview(&git, &Filter::default());
@@ -292,7 +299,6 @@ const DAY: i64 = 86_400_000;
 /// Repo simulado: ramas locales con su punta, ramas fusionadas en `main` y commits con su rama.
 struct RepoGit<'a> {
     root: &'a str,
-    email: Option<&'a str>,
     branches: Vec<(&'a str, i64)>,
     merged: Vec<&'a str>,
     commits: Vec<FakeCommit<'a>>,
@@ -310,7 +316,6 @@ impl<'a> RepoGit<'a> {
     fn new(root: &'a str) -> Self {
         Self {
             root,
-            email: None,
             branches: vec![("main", NOW)],
             merged: vec!["main"],
             commits: Vec::new(),
@@ -327,12 +332,22 @@ impl<'a> RepoGit<'a> {
         self
     }
 
-    fn commit(mut self, hash: &'a str, ts: i64, branch: Option<&'a str>) -> Self {
+    fn commit(self, hash: &'a str, ts: i64, branch: Option<&'a str>) -> Self {
+        self.commit_by(hash, ts, branch, OWN)
+    }
+
+    fn commit_by(
+        mut self,
+        hash: &'a str,
+        ts: i64,
+        branch: Option<&'a str>,
+        email: &'a str,
+    ) -> Self {
         self.commits.push(FakeCommit {
             hash,
             ts,
             parent: None,
-            email: "yo@x.com",
+            email,
             branch,
         });
         self
@@ -364,7 +379,7 @@ impl<'a> RepoGit<'a> {
             .iter()
             .map(|c| format!("{} {}\n", c.hash, c.branch.unwrap_or("undefined")))
             .collect();
-        let mut git = readable(git, root)
+        readable(git, root)
             .with(root, REFS, Ok(refs))
             .with(root, &strs(&log_args(&Filter::default())), Ok(log.clone()))
             .with_prefix(root, &["log", "--branches"], Ok(log))
@@ -373,11 +388,7 @@ impl<'a> RepoGit<'a> {
                 root,
                 &strs(&merged_args("main")),
                 Ok(self.merged.join("\n")),
-            );
-        if let Some(email) = self.email {
-            git = git.with(root, EMAIL, Ok(email.into()));
-        }
-        git
+            )
     }
 }
 
@@ -464,11 +475,12 @@ fn los_subagentes_suman_coste_pero_no_cuentan_como_sesion() {
     w.call("msub", "sub", NOW - HOUR, 0.5);
     let git = RepoGit::new(&root)
         .branch("feat/a", NOW)
+        .commit("c1", NOW - 3 * HOUR, Some("feat/a"))
         .fake(FakeGit::default());
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.branches.len(), 1);
     let row = &o.branches[0];
-    assert_eq!((row.sessions, row.cost_usd, row.commits), (1, 1.5, 0));
+    assert_eq!((row.sessions, row.cost_usd, row.commits), (1, 1.5, 1));
     assert_eq!(
         (row.project_key.as_str(), row.project.as_str()),
         (root.as_str(), "atlas")
@@ -491,6 +503,7 @@ fn las_sesiones_sin_llamadas_en_el_periodo_no_cuentan() {
     w.session_call("nueva", "claude-code", 1, Some("feat/a"), NOW - HOUR, 1.0);
     let git = RepoGit::new(&root)
         .branch("feat/a", NOW)
+        .commit("c1", NOW - 2 * HOUR, Some("feat/a"))
         .fake(FakeGit::default());
     let filter = Filter {
         from: Some(NOW - DAY),
@@ -564,8 +577,14 @@ fn la_tabla_se_ordena_por_coste_despues_por_ultima_actividad_y_despues_por_nombr
     w.session_call("s4", "claude-code", 1, Some("b"), NOW - 2 * HOUR, 0.0);
     w.session_call("s5", "claude-code", 1, Some("a"), NOW - 2 * HOUR, 0.0);
     let mut repo = RepoGit::new(&root);
-    for name in ["a", "b", "antigua", "reciente", "cara"] {
-        repo = repo.branch(name, NOW);
+    let hashes = ["ca", "cb", "cantigua", "creciente", "ccara"];
+    for (name, hash) in ["a", "b", "antigua", "reciente", "cara"]
+        .into_iter()
+        .zip(hashes)
+    {
+        repo = repo
+            .branch(name, NOW)
+            .commit(hash, NOW - 5 * HOUR, Some(name));
     }
     let o = w.overview(&repo.fake(FakeGit::default()), &Filter::default());
     let names: Vec<&str> = o.branches.iter().map(|b| b.branch.as_str()).collect();
@@ -592,15 +611,16 @@ fn kpis_de_commits_estados_y_coste_medio() {
         .merged("fix/auth")
         .commit("b1", NOW - 3 * HOUR, Some("fix/auth"))
         .commit("b2", NOW - 3 * HOUR, Some("main"))
+        .commit("b3", NOW - 3 * HOUR, Some("spike/old"))
         .fake(git);
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.repos, 2);
-    assert_eq!(o.commits, 4);
+    assert_eq!(o.commits, 5);
     assert_eq!(
         (o.active_branches, o.merged_branches, o.abandoned_branches),
         (1, 1, 1)
     );
-    assert_eq!(o.cost_per_commit_usd, Some(6.0 / 4.0));
+    assert_eq!(o.cost_per_commit_usd, Some(6.0 / 5.0));
 }
 
 #[test]
@@ -643,6 +663,8 @@ fn coste_medio_por_rama_fusionada_sin_limite_de_periodo_hasta_la_punta() {
         .branch("fix/ui", NOW - DAY)
         .merged("fix/auth")
         .merged("fix/ui")
+        .commit("a1", tip, Some("fix/auth"))
+        .commit("u1", NOW - DAY, Some("fix/ui"))
         .fake(FakeGit::default());
     let filter = Filter {
         from: Some(NOW - 7 * DAY),
@@ -749,7 +771,15 @@ fn la_serie_usa_los_dias_locales_de_la_zona_y_tolera_el_cambio_de_hora() {
         to: Some(d26 + DAY),
         ..Filter::default()
     };
-    let o = overview(&w.conn, &git, &filter, "Europe/Madrid", NOW).unwrap();
+    let o = overview(
+        &w.conn,
+        &git,
+        &filter,
+        &[OWN.to_string()],
+        "Europe/Madrid",
+        NOW,
+    )
+    .unwrap();
     let days: Vec<(i64, i64)> = o.daily.iter().map(|d| (d.ts, d.commits)).collect();
     assert_eq!(days, vec![(d24, 0), (d25, 1), (d26, 1)]);
 }
@@ -850,12 +880,11 @@ fn coste_de_los_commits_de_atlas_api() {
     w.session_call("s", "claude-code", 1, Some("feat/a"), at(10, 5), 0.40);
     w.session_call("s", "claude-code", 1, Some("feat/a"), at(10, 30), 0.60);
     w.session_call("s", "claude-code", 1, Some("feat/a"), at(11, 10), 1.00);
-    let mut repo = RepoGit::new(&root)
+    let repo = RepoGit::new(&root)
         .branch("feat/a", at(11, 30))
         .commit_after("c1", at(10, 20), "p1", Some("feat/a"))
         .commit_after("c2", at(11, 30), "c1", Some("feat/a"))
         .commit_after("c3", at(9, 30), "p3", None);
-    repo.email = Some("yo@x.com");
     let git = with_parents(
         repo.fake(FakeGit::default()),
         &root,
@@ -1030,4 +1059,88 @@ fn una_rama_sin_llamadas_cuesta_cero_positivo() {
     assert_eq!(o.branches.len(), 1);
     let json = serde_json::to_string(&o.branches).unwrap();
     assert!(!json.contains("-0.0"), "{json}");
+}
+
+mod own_emails {
+    use super::*;
+
+    fn world_with_branch(root_name: &str) -> (World, String) {
+        let w = World::new();
+        let root = w.root(root_name);
+        w.project(1, root_name, &root);
+        w.session_call("s", "claude-code", 1, Some("feat/a"), NOW - HOUR, 1.0);
+        (w, root)
+    }
+
+    #[test]
+    fn cuentan_los_commits_de_los_emails_de_la_cuenta_sin_distinguir_mayusculas() {
+        let (w, root) = world_with_branch("atlas");
+        let git = RepoGit::new(&root)
+            .branch("feat/a", NOW)
+            .commit_by("c1", NOW - 2 * HOUR, Some("feat/a"), "Yo@X.com")
+            .commit_by(
+                "c2",
+                NOW - 2 * HOUR,
+                Some("feat/a"),
+                "583231+octocat@users.noreply.github.com",
+            )
+            .commit_by("c3", NOW - 2 * HOUR, Some("feat/a"), "otro@x.com")
+            .fake(FakeGit::default());
+        let o = w.overview_of(
+            &git,
+            &Filter::default(),
+            &["583231+octocat@users.noreply.github.com", "YO@x.com"],
+        );
+        assert_eq!(o.commits, 2);
+        assert_eq!(branch_rows(&o), vec![("feat/a".to_string(), 2, 1.0)]);
+    }
+
+    #[test]
+    fn el_user_email_del_repo_no_cuenta_y_no_se_consulta() {
+        let (w, root) = world_with_branch("atlas");
+        let git = RepoGit::new(&root)
+            .branch("feat/a", NOW)
+            .commit_by("c1", NOW - 2 * HOUR, Some("feat/a"), "trabajo@empresa.com")
+            .fake(FakeGit::default())
+            .with(
+                &root,
+                &["config", "user.email"],
+                Ok("trabajo@empresa.com\n".into()),
+            );
+        let o = w.overview(&git, &Filter::default());
+        assert_eq!(o.commits, 0);
+        assert!(git
+            .calls()
+            .iter()
+            .all(|(_, args)| args[..] != ["config", "user.email"]));
+    }
+
+    #[test]
+    fn una_rama_con_sesiones_y_sin_commits_propios_se_oculta() {
+        let (w, root) = world_with_branch("atlas");
+        w.session_call("t", "claude-code", 1, Some("feat/ajena"), NOW - HOUR, 2.0);
+        let git = RepoGit::new(&root)
+            .branch("feat/a", NOW)
+            .branch("feat/ajena", NOW)
+            .commit("c1", NOW - 2 * HOUR, Some("feat/a"))
+            .commit_by("c2", NOW - 2 * HOUR, Some("feat/ajena"), "otro@x.com")
+            .fake(FakeGit::default());
+        let o = w.overview(&git, &Filter::default());
+        assert_eq!(branch_rows(&o), vec![("feat/a".to_string(), 1, 1.0)]);
+        assert_eq!(o.active_branches, 1);
+    }
+
+    #[test]
+    fn sin_emails_el_resumen_es_vacio_sin_lanzar_git() {
+        let (w, root) = world_with_branch("atlas");
+        let git = RepoGit::new(&root)
+            .branch("feat/a", NOW)
+            .commit("c1", NOW - 2 * HOUR, Some("feat/a"))
+            .fake(FakeGit::default());
+        assert_eq!(
+            w.overview_of(&git, &Filter::default(), &[]),
+            GitOverview::empty()
+        );
+        assert!(git.calls().is_empty());
+    }
 }

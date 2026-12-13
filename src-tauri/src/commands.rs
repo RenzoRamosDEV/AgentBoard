@@ -220,7 +220,15 @@ pub async fn get_git_overview(
     // Sin la caché de resultados: se invalida con los datos de la base y el estado de los
     // repos cambia sin que la base cambie.
     with_reader(&state, move |c| {
-        git_overview_at(c, &crate::git::ProcessGit::default(), &filter, &tz, now_ms)
+        let emails = settings::load().github_emails;
+        git_overview_at(
+            c,
+            &crate::git::ProcessGit::default(),
+            &filter,
+            &emails,
+            &tz,
+            now_ms,
+        )
     })
     .await
 }
@@ -229,10 +237,11 @@ fn git_overview_at(
     conn: &Connection,
     git: &dyn crate::git::GitCli,
     filter: &Filter,
+    own_emails: &[String],
     tz: &str,
     clock: impl Fn() -> i64,
 ) -> anyhow::Result<crate::git::GitOverview> {
-    crate::git::overview(conn, git, filter, tz, clock())
+    crate::git::overview(conn, git, filter, own_emails, tz, clock())
 }
 
 /// Perfil de GitHub de la cuenta conectada; `None` = sin cuenta.
@@ -1101,8 +1110,9 @@ mod tests {
         .unwrap();
         let git = crate::git::readable_fake(&root);
         let (f, now) = (Filter::default(), 3 * 86_400_000);
-        let got = git_overview_at(&conn, &git, &f, "UTC", || now).unwrap();
-        let expected = crate::git::overview(&conn, &git, &f, "UTC", now).unwrap();
+        let emails = vec!["yo@x.com".to_string()];
+        let got = git_overview_at(&conn, &git, &f, &emails, "UTC", || now).unwrap();
+        let expected = crate::git::overview(&conn, &git, &f, &emails, "UTC", now).unwrap();
         assert_eq!(got, expected);
         assert_eq!((got.repos, got.daily.len()), (1, 4));
     }

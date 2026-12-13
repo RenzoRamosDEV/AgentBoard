@@ -1,4 +1,4 @@
 export { StackedArea, type OverlayLine, type Segment, type StackedBar } from "./StackedArea";
 export { AreaLine, DualAxis, Sparkline } from "./lines";
-export { Donut, HBars, Heatmap, Meter, ProgressBar, type DonutItem } from "./simple";
+export { HBars, Heatmap, Meter, ProgressBar, ShareBar, type ShareItem } from "./simple";
 export { ContributionCalendar } from "./ContributionCalendar";

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, Sparkline, StackedArea, type StackedBar } from "../index";
+import { AreaLine, ContributionCalendar, DualAxis, Heatmap, HBars, Meter, ProgressBar, ShareBar, Sparkline, StackedArea, type StackedBar } from "../index";
 import { AXIS_BOTTOM, AXIS_LEFT } from "../frame";
 import { setLang } from "../../../lib/i18n";
 
@@ -40,22 +40,47 @@ describe("DualAxis", () => {
   });
 });
 
-describe("Donut", () => {
-  it("un arco por elemento y el centro", () => {
-    const { container } = render(
-      <Donut
-        ariaLabel="Reparto por modelo"
-        items={[
-          { key: "a", label: "a", value: 3, color: "var(--cat-1)" },
-          { key: "b", label: "b", value: 1, color: "var(--cat-2)" },
-        ]}
-        center="$4.00"
-        centerSub="2 modelos"
-      />,
-    );
-    expect(container.querySelectorAll("path.arc")).toHaveLength(2);
-    expect(screen.getByText("$4.00")).toBeTruthy();
-    expect(screen.getByText("2 modelos")).toBeTruthy();
+describe("ShareBar", () => {
+  const items = [
+    { key: "a", label: "alfa", value: 3, color: "var(--cat-1)" },
+    { key: "b", label: "beta", value: 1, color: "var(--cat-2)" },
+  ];
+  const share = (extra: Partial<Parameters<typeof ShareBar>[0]> = {}) =>
+    render(<ShareBar ariaLabel="Reparto por modelo" items={items} format={(v) => `$${v}`} {...extra} />);
+
+  it("una barra apilada con un segmento por elemento, en su orden y del ancho de su parte", () => {
+    const { container } = share();
+    const bar = screen.getByRole("img", { name: "Reparto por modelo" });
+    const segs = [...bar.querySelectorAll<HTMLElement>(".share-seg")];
+    expect(segs.map((s) => [s.style.width, s.style.background])).toEqual([
+      ["75%", "var(--cat-1)"],
+      ["25%", "var(--cat-2)"],
+    ]);
+    expect(segs.map((s) => s.getAttribute("title"))).toEqual(["alfa · $3 · 75%", "beta · $1 · 25%"]);
+    expect(container.querySelector("svg")).toBeNull();
+  });
+
+  it("lista legible con color, nombre, importe y porcentaje en el mismo orden", () => {
+    const { container } = share();
+    const rows = [...container.querySelectorAll(".share-row")];
+    expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
+      ["", "alfa", "$3", "75%"],
+      ["", "beta", "$1", "25%"],
+    ]);
+    expect(rows.map((r) => (r.querySelector(".legend-swatch") as HTMLElement).style.background)).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+  });
+
+  it("pie opcional bajo la lista", () => {
+    const { container, rerender } = share({ footer: "$4 con precio" });
+    expect(container.querySelector(".share-foot")!.textContent).toBe("$4 con precio");
+    rerender(<ShareBar ariaLabel="x" items={items} format={String} />);
+    expect(container.querySelector(".share-foot")).toBeNull();
+  });
+
+  it("sin total no pinta segmentos y los porcentajes son 0 %", () => {
+    const { container } = render(<ShareBar ariaLabel="x" items={[{ key: "a", label: "a", value: 0, color: "red" }]} format={String} />);
+    expect(container.querySelectorAll(".share-seg")).toHaveLength(0);
+    expect(container.querySelector(".share-row")!.lastElementChild!.textContent).toBe("0%");
   });
 });
 

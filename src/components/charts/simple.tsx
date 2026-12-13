@@ -1,50 +1,38 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { barWidth, heatLevel } from "../../lib/chart";
+import { fmt } from "../../lib/format";
 import { HeatLegend } from "./HeatLegend";
 
-export interface DonutItem {
+export interface ShareItem {
   key: string;
   label: string;
   value: number;
   color: string;
 }
 
-const arc = (cx: number, cy: number, r: number, a0: number, a1: number) => {
-  const p = (a: number) => [cx + r * Math.sin(a), cy - r * Math.cos(a)];
-  const [x0, y0] = p(a0);
-  const [x1, y1] = p(a1);
-  return `M${x0},${y0}A${r},${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1},${y1}`;
-};
-
-/** Anillo con un arco por elemento (separados 1 px de superficie) y el total en el centro. */
-export function Donut(p: { items: DonutItem[]; ariaLabel: string; center: ReactNode; centerSub?: ReactNode; size?: number }) {
-  const size = p.size ?? 168;
-  const stroke = 18;
-  const r = (size - stroke) / 2;
-  const total = p.items.reduce((a, x) => a + Math.max(0, x.value), 0);
-  let a = 0;
-  const gap = p.items.length > 1 ? 0.02 : 0;
+/** Barra única apilada al 100 % con un segmento por elemento y, debajo, la lista con importe y porcentaje. */
+export function ShareBar(p: { items: ShareItem[]; ariaLabel: string; format: (v: number) => string; footer?: ReactNode }) {
+  const total = p.items.reduce((a, x) => a + x.value, 0);
+  const rows = p.items.map((x) => ({ ...x, share: total > 0 ? x.value / total : 0 }));
   return (
-    <div className="donut" style={{ width: size, height: size }}>
-      <svg role="img" aria-label={p.ariaLabel} width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--surface-2)" strokeWidth={stroke} />
+    <div className="share">
+      <div role="img" aria-label={p.ariaLabel} className="share-bar">
         {total > 0 &&
-          p.items.map((x) => {
-            const span = (Math.max(0, x.value) / total) * Math.PI * 2;
-            const a0 = a;
-            a += span;
-            const end = span >= Math.PI * 2 - 1e-6 ? a0 + Math.PI * 2 - 1e-4 : a - gap;
-            return (
-              <path key={x.key} className="arc" d={arc(size / 2, size / 2, r, a0, Math.max(a0, end))} fill="none" stroke={x.color} strokeWidth={stroke}>
-                <title>{x.label}</title>
-              </path>
-            );
-          })}
-      </svg>
-      <div className="donut-center">
-        <span className="donut-value">{p.center}</span>
-        {p.centerSub && <span className="donut-sub">{p.centerSub}</span>}
+          rows.map((x) => (
+            <span key={x.key} className="share-seg" style={{ width: `${x.share * 100}%`, background: x.color }} title={`${x.label} · ${p.format(x.value)} · ${fmt.pct(x.share)}`} />
+          ))}
       </div>
+      <div className="share-list">
+        {rows.map((x) => (
+          <div key={x.key} className="share-row">
+            <span className="legend-swatch" style={{ background: x.color }} />
+            <span className="ellipsis">{x.label}</span>
+            <span className="num">{p.format(x.value)}</span>
+            <span className="num">{fmt.pct(x.share)}</span>
+          </div>
+        ))}
+      </div>
+      {p.footer && <div className="share-foot">{p.footer}</div>}
     </div>
   );
 }

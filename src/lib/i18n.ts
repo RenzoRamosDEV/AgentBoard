@@ -94,7 +94,6 @@ const en: Dict = {
   "Día más caro": "Most expensive day",
   "{n} agentes": "{n} agents",
   "{n} proyectos": "{n} projects",
-  "{n} modelos": "{n} models",
   "Modelo principal": "Main model",
   // Daily Activity
   "Proyectos de hoy": "Today's projects",
@@ -520,7 +519,6 @@ const pt: Dict = {
   "Día más caro": "Dia mais caro",
   "{n} agentes": "{n} agentes",
   "{n} proyectos": "{n} projetos",
-  "{n} modelos": "{n} modelos",
   "Modelo principal": "Modelo principal",
   "Proyectos de hoy": "Projetos de hoje",
   "Abrir AgentBoard": "Abrir o AgentBoard",
@@ -944,7 +942,6 @@ const fr: Dict = {
   "Día más caro": "Jour le plus cher",
   "{n} agentes": "{n} agents",
   "{n} proyectos": "{n} projets",
-  "{n} modelos": "{n} modèles",
   "Modelo principal": "Modèle principal",
   "Proyectos de hoy": "Projets du jour",
   "Abrir AgentBoard": "Ouvrir AgentBoard",

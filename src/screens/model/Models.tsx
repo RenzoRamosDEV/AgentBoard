@@ -56,7 +56,7 @@ function Content({ d, prices }: { d: DashboardData; prices: PriceRow[] | undefin
     <>
       <div className="row">
         <Card title={t("Reparto del gasto")}>
-          <ModelsShare rows={d.models.filter((m) => m.costUsd > 0)} center={(total) => t("{total} con precio", { total: fmt.usd(total) })} />
+          <ModelsShare rows={d.models.filter((m) => m.costUsd > 0)} footer={(total) => t("{total} con precio", { total: fmt.usd(total) })} />
         </Card>
         <Card title={t("Edición y acierto a la primera")} subtitle={t("Turnos de edición y proporción que no necesitó corrección")}>
           <div className="quality">

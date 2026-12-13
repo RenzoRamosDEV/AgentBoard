@@ -27,11 +27,33 @@ function setup() {
 }
 
 describe("Por modelo", () => {
-  it("donut con el total con precio y aviso parcial", async () => {
+  it("reparto en barra apilada con lista, total con precio y aviso parcial", async () => {
     setup();
     renderScreen(Models);
-    expect(await screen.findByText("$50.00 con precio")).toBeTruthy();
+    const card = (await screen.findByRole("heading", { name: "Reparto del gasto" })).closest("section")!;
+    const bar = within(card).getByRole("img", { name: "Reparto por modelo" });
+    expect([...bar.querySelectorAll(".share-seg")].map((s) => s.getAttribute("title"))).toEqual(["Opus 5.5 · $40.00 · 80%", "Sonnet 5 · $10.00 · 20%"]);
+    expect([...card.querySelectorAll(".share-row")].map((r) => r.textContent)).toEqual(["Opus 5.5$40.0080%", "Sonnet 5$10.0020%"]);
+    expect(card.querySelector("svg")).toBeNull();
+    expect(within(card).getByText("$50.00 con precio")).toBeTruthy();
     expect(await screen.findByText(/el total no incluye 412 llamadas de gpt-6-luna/)).toBeTruthy();
+  });
+
+  it("con más de 6 modelos con gasto agrupa el resto con su número", async () => {
+    backend({
+      get_dashboard_snapshot: () => ({
+        summary: { costUsd: 36, unpricedModels: [] },
+        models: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => row(`m${n}`, n, 1, 1)),
+        agents: [], daily: [], dailyByAgent: [], dailyByModel: [], month: [], prev: null,
+        activity: { activities: [], models: [] },
+      }),
+      list_prices: () => [],
+    });
+    renderScreen(Models);
+    const card = (await screen.findByRole("heading", { name: "Reparto del gasto" })).closest("section")!;
+    const segs = [...card.querySelectorAll<HTMLElement>(".share-seg")];
+    expect(segs.map((s) => s.style.background)).toEqual([1, 2, 3, 4, 5, 6].map((i) => `var(--cat-${i})`).concat("var(--chart-neutral)"));
+    expect(card.querySelectorAll(".share-row")[6].textContent).toBe("Resto (2)$3.008.3%");
   });
 
   it("edición y acierto a la primera con «sin datos suficientes»", async () => {

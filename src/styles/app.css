@@ -398,10 +398,6 @@
 .legend-line { width: 14px; border-top: 2px dashed var(--text-secondary); }
 .legend-threshold { width: 14px; border-top: 2px dotted var(--error); }
 
-.donut { position: relative; flex: none; }
-.donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
-.donut-value { font-size: 16px; font-weight: 600; }
-.donut-sub { font-size: var(--fs-label); color: var(--text-label); }
 
 .hbars { display: flex; flex-direction: column; gap: 10px; }
 .hbar { display: grid; grid-template-columns: minmax(110px, 160px) 1fr auto; align-items: center; gap: 10px; font-size: var(--fs-small); }
@@ -577,9 +573,14 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .live-session-cost { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; flex: none; font-size: var(--fs-label); }
 .live-session-usd { font-size: 15px; font-weight: 600; }
 .budget { display: flex; flex-direction: column; gap: 10px; }
-.share { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
-.legend-col { flex-direction: column; flex: 1; min-width: 180px; }
-.legend-col .legend-item { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; }
+.share { display: flex; flex-direction: column; gap: 12px; }
+.share-bar { display: flex; gap: 2px; height: 10px; border-radius: var(--radius-pill); overflow: hidden; background: var(--surface-2); }
+.share-seg { flex: 0 1 auto; min-width: 2px; }
+.share-list { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto auto; column-gap: 10px; row-gap: 6px; align-items: center; font-size: var(--fs-small); }
+.share-row { display: contents; }
+.share-row .num { font-variant-numeric: tabular-nums; }
+.share-row > :last-child { min-width: 48px; color: var(--text-label); }
+.share-foot { font-size: var(--fs-label); color: var(--text-label); }
 .filter-note { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-label); color: var(--accent); }
 .agent-split { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
 .agent-split-head { display: flex; justify-content: space-between; font-size: var(--fs-label); color: var(--text-label); font-variant-numeric: tabular-nums; }

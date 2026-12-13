@@ -185,7 +185,7 @@ Bajo los KPIs, el Resumen SHALL mostrar: «Gasto en el tiempo» apilado por agen
 - **THEN** se abre el detalle de ese proyecto
 
 ### Requirement: Hoy en vivo
-El Resumen SHALL mostrar «Hoy en vivo», independiente del periodo pero con los filtros de agentes y proyectos: gasto de hoy desde las 00:00 locales con su variación frente a ayer a la misma hora y, si alguna sesión tuvo llamadas en los últimos 15 minutos, esa sesión (agente, proyecto, rama, modelo, coste y duración) con «Ver sesión». SHALL refrescarse solo mientras la ventana está visible.
+El Resumen SHALL mostrar «Hoy en vivo», independiente del periodo pero con los filtros de agentes y proyectos: gasto de hoy desde las 00:00 locales con el gasto del último minuto y el de los últimos 60 minutos («+{$} en el último minuto · {$}/h ahora») y, si alguna sesión tuvo llamadas en los últimos 15 minutos, una sección «Sesión activa» con esa sesión (agente, proyecto, rama, modelo, coste y duración) y «Ver sesión»; sin sesión activa esa sección no se muestra. SHALL refrescarse solo mientras la ventana está visible.
 
 #### Scenario: Sesión activa
 - **WHEN** una sesión tuvo una llamada hace 5 minutos

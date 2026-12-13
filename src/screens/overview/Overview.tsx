@@ -2,9 +2,9 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { api, type AgentRow, type BreakdownRow, type Filter, type Finding, type ProjectSummary, type SessionRow, type SeriesPoint, type Severity, type Summary } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
 import { budgetStatus } from "../../lib/budget";
-import { relDelta, signedDelta } from "../../lib/delta";
+import { signedDelta } from "../../lib/delta";
 import { filterStore, useFilter } from "../../lib/filterStore";
-import { fmt, modelName } from "../../lib/format";
+import { fmt } from "../../lib/format";
 import { msg, t } from "../../lib/i18n";
 import { insightAction, insightText, severityLabel } from "../../lib/insights";
 import { screenInfo } from "../../lib/nav";
@@ -22,8 +22,8 @@ import { GithubPanel } from "./GithubPanel";
 import { ModelsShare, Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
 
 const LIVE_TICK_MS = 30_000;
-/** Consulta de «Hoy en vivo»; renombrada al añadir el gasto por hora, para no leer el dato anterior de la caché. */
-const LIVE_QUERY = "today_live_hourly";
+/** Consulta de «Hoy en vivo»; se renombra al cambiar la forma del dato, para no leer el anterior de la caché. */
+const LIVE_QUERY = "today_live_minute";
 const TOP_PROJECTS = 5;
 
 /** `t(key)` con cada `{var}` sustituido por un nodo (p. ej. un importe con su color). */
@@ -115,7 +115,8 @@ function SpendOverTime({ data, filter, today, agents }: { data: DashboardData; f
 interface Live {
   at: number;
   today: number;
-  yesterday: number;
+  lastMinute: number;
+  lastHour: number;
   hourly: number[];
   last: { session: SessionRow; active: boolean } | null;
 }
@@ -145,30 +146,29 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
     if (!visible) return null;
     const at = Date.now();
     const r = todayRanges(at);
-    const [today, yesterday, sessions, hourly] = await Promise.all([
+    const [today, lastMinute, lastHour, sessions, hourly] = await Promise.all([
       api.summary({ ...scope, from: r.today }),
-      api.summary({ ...scope, from: r.yesterday, to: r.sameTimeYesterday }),
+      api.summary({ ...scope, from: at - 60_000 }),
+      api.summary({ ...scope, from: at - 3_600_000 }),
       api.sessions({ ...scope, from: r.today }, { limit: 200 }),
       api.timeseries({ ...scope, from: r.today }, "hour"),
     ]);
     const byHour = new Map(hourly.map((p) => [p.ts, p.costUsd]));
     const hours = buckets({ from: r.today }, "hour", [], at).map((ts) => byHour.get(ts) ?? 0);
-    return { at, today: today.costUsd, yesterday: yesterday.costUsd, hourly: hours, last: lastUsedSession(sessions.rows, at) };
+    return { at, today: today.costUsd, lastMinute: lastMinute.costUsd, lastHour: lastHour.costUsd, hourly: hours, last: lastUsedSession(sessions.rows, at) };
   });
   const shown = useRef<Live | null>(null);
   if (q.data) shown.current = q.data;
   const live = shown.current;
-  const delta = live ? relDelta(live.today, live.yesterday, false) : null;
   const s = live?.last?.active ? live.last.session : null;
   return (
     <Card
-      title={
-        <span className="live-title">
-          {t("Hoy en vivo")}
-          <span className="live-badge">
-            <span className="dot dot-accent pulse" />
-            {t("En directo")}
-          </span>
+      title={t("Hoy en vivo")}
+      subtitle={t("Se actualiza mientras trabajas")}
+      actions={
+        <span className="live-badge">
+          <span className="dot dot-accent pulse" />
+          {t("En directo")}
         </span>
       }
     >
@@ -179,26 +179,35 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
       ) : (
         <div className="live">
           <div className="live-figure">
-            <div className="kpi-row">
+            <div className="live-numbers">
               <span className="live-value">{fmt.usd(live.today)}</span>
-              {delta && <span className={`delta delta-${delta.tone}`}>{t("{d} vs ayer a esta hora", { d: delta.text })}</span>}
+              <span className="live-rate">{t("+{m} en el último minuto · {h}/h ahora", { m: fmt.usd(live.lastMinute), h: fmt.usd(live.lastHour) })}</span>
             </div>
             <Sparkline className="live-spark" values={live.hourly} color="var(--accent)" areaFill="var(--accent-area)" width={220} height={56} label={t("Gasto por hora hoy")} />
           </div>
-          {s ? (
+          {s && (
             <div className="live-session">
-              <Monogram agentId={s.agentId} name={s.agentName} />
-              <span className="ellipsis">
-                {[s.project ?? t("(sin proyecto)"), s.branch, s.model && modelName(s.model)].filter(Boolean).join(" · ")}
-              </span>
-              <span className="mono">{fmt.usd(s.costUsd)}</span>
-              <span className="muted">{fmt.duration(s.endedAt - s.startedAt)}</span>
-              <button type="button" className="btn btn-sm" onClick={() => nav.openSession(s.id)}>
-                {t("Ver sesión")}
-              </button>
+              <div className="live-session-head">
+                <span>{t("Sesión activa")}</span>
+                <button type="button" className="link link-quiet" onClick={() => nav.openSession(s.id)}>
+                  {t("Ver sesión")}
+                </button>
+              </div>
+              <div className="live-session-row">
+                <Monogram agentId={s.agentId} name={s.agentName} size={28} />
+                <div className="live-session-text">
+                  <span className="mono ellipsis">
+                    {s.project ?? t("(sin proyecto)")}
+                    {s.branch && <span className="muted"> · {s.branch}</span>}
+                  </span>
+                  <span className="mono muted ellipsis">{[s.agentName, s.model].filter(Boolean).join(" · ")}</span>
+                </div>
+                <div className="live-session-cost">
+                  <span className="live-session-usd">{fmt.usd(s.costUsd)}</span>
+                  <span className="muted">{fmt.duration(s.endedAt - s.startedAt)}</span>
+                </div>
+              </div>
             </div>
-          ) : (
-            <p className="note">{t("Ninguna sesión activa en los últimos 15 minutos")}</p>
           )}
         </div>
       )}

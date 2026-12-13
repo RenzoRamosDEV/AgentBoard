@@ -27,7 +27,7 @@ impl HttpFetcher {
 /// único compilado (aws-lc añadiría otro backend); rustls 0.23.48 lo marca obsoleto por no
 /// traer post-cuántico, igual que hace el updater al instalarlo.
 #[allow(deprecated)]
-fn install_crypto_provider() {
+pub(crate) fn install_crypto_provider() {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }

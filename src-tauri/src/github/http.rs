@@ -33,6 +33,60 @@ pub fn headers_for(url: &str, token: Option<&str>) -> Vec<(&'static str, String)
     headers
 }
 
+/// Cliente real: timeout de 8 s y sin redirecciones, para que el token no viaje a otro host.
+pub struct ReqwestGithubHttp {
+    client: Option<reqwest::blocking::Client>,
+}
+
+impl ReqwestGithubHttp {
+    pub fn new() -> Self {
+        crate::pricing::http::install_crypto_provider();
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .ok();
+        Self { client }
+    }
+
+    fn send(
+        &self,
+        request: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder,
+        headers: &Headers,
+    ) -> Result<HttpResponse, NetError> {
+        let client = self.client.as_ref().ok_or(NetError)?;
+        let request = headers
+            .iter()
+            .fold(request(client), |r, (name, value)| r.header(*name, value));
+        let response = request.send().map_err(|_| NetError)?;
+        let status = response.status().as_u16();
+        let body = response.text().map_err(|_| NetError)?;
+        Ok(HttpResponse { status, body })
+    }
+}
+
+impl GithubHttp for ReqwestGithubHttp {
+    fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
+        self.send(|c| c.get(url), headers)
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &Headers,
+        body: &str,
+    ) -> Result<HttpResponse, NetError> {
+        self.send(
+            |c| {
+                c.post(url)
+                    .header("Content-Type", "application/json")
+                    .body(body.to_string())
+            },
+            headers,
+        )
+    }
+}
+
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recorded {
@@ -222,5 +276,139 @@ mod tests {
                 },
             ]
         );
+    }
+
+    mod reqwest_adapter {
+        use super::super::*;
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+
+        /// Servidor local de una respuesta; devuelve su URL y la petición recibida en crudo.
+        fn serve_once(response: &'static str) -> (String, mpsc::Receiver<String>) {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/ruta", listener.local_addr().unwrap());
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                    .unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = stream.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    request.extend_from_slice(&buf[..n]);
+                    let text = String::from_utf8_lossy(&request);
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length: ")
+                                    .map(|v| v.trim().parse::<usize>().unwrap())
+                            })
+                            .unwrap_or(0);
+                        if request.len() >= end + 4 + length {
+                            break;
+                        }
+                    }
+                }
+                stream.write_all(response.as_bytes()).unwrap();
+                let _ = tx.send(String::from_utf8_lossy(&request).into_owned());
+            });
+            (url, rx)
+        }
+
+        #[test]
+        fn get_devuelve_estado_y_cuerpo_con_200() {
+            let (url, _) =
+                serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
+            let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
+            assert_eq!(
+                response,
+                HttpResponse {
+                    status: 200,
+                    body: "ok".into()
+                }
+            );
+        }
+
+        #[test]
+        fn get_devuelve_un_404_sin_error() {
+            let (url, _) = serve_once(
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno",
+            );
+            let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
+            assert_eq!(
+                response,
+                HttpResponse {
+                    status: 404,
+                    body: "no".into()
+                }
+            );
+        }
+
+        #[test]
+        fn las_cabeceras_llegan_al_servidor() {
+            let (url, rx) =
+                serve_once("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            ReqwestGithubHttp::new()
+                .get(
+                    &url,
+                    &[
+                        ("User-Agent", "AgentBoard".into()),
+                        ("X-Prueba", "uno".into()),
+                    ],
+                )
+                .unwrap();
+            let request = rx.recv().unwrap().to_ascii_lowercase();
+            assert!(request.starts_with("get /ruta "), "{request}");
+            assert!(request.contains("user-agent: agentboard\r\n"), "{request}");
+            assert!(request.contains("x-prueba: uno\r\n"), "{request}");
+        }
+
+        #[test]
+        fn post_envia_el_cuerpo_como_json() {
+            let (url, rx) =
+                serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+            let response = ReqwestGithubHttp::new()
+                .post_json(&url, &[], "{\"a\":1}")
+                .unwrap();
+            assert_eq!(response.body, "{}");
+            let request = rx.recv().unwrap();
+            assert!(request.starts_with("POST /ruta "), "{request}");
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("content-type: application/json\r\n"),
+                "{request}"
+            );
+            assert!(request.ends_with("\r\n\r\n{\"a\":1}"), "{request}");
+        }
+
+        #[test]
+        fn una_redireccion_no_se_sigue() {
+            let (url, _) = serve_once("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:9/otra\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
+            assert_eq!(response.status, 302);
+        }
+
+        #[test]
+        fn sin_servidor_es_fallo_de_red() {
+            let port = TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let url = format!("http://127.0.0.1:{port}/x");
+            assert_eq!(ReqwestGithubHttp::new().get(&url, &[]), Err(NetError));
+            assert_eq!(
+                ReqwestGithubHttp::new().post_json(&url, &[], "{}"),
+                Err(NetError)
+            );
+        }
     }
 }

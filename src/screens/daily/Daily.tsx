@@ -7,8 +7,8 @@ import { fmt, modelName } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { buckets, stackSeries } from "../../lib/series";
 import type { DashboardData } from "../../lib/useData";
-import { Card, ErrorState, Skeleton } from "../../components/Card";
-import { Kpi, Segmented } from "../../components/controls";
+import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
+import { Kpi, Segmented, Switch } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import { StackedArea } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
@@ -23,8 +23,6 @@ interface DayRow {
   point: Point | null;
 }
 
-const weekday = (ts: number) => new Date(ts).toLocaleDateString(undefined, { weekday: "short" });
-
 function useDays(d: DashboardData, filter: { from?: number; to?: number }) {
   return useMemo(() => {
     const starts = buckets(filter, "day", d.daily.map((p) => p.ts), Date.now());
@@ -34,6 +32,7 @@ function useDays(d: DashboardData, filter: { from?: number; to?: number }) {
 }
 
 const cost = (r: DayRow) => r.point?.costUsd ?? 0;
+const isEmptyDay = (r: DayRow) => cost(r) === 0 && (r.point?.calls ?? 0) === 0;
 
 const columns = (): Column<DayRow>[] => [
   {
@@ -41,10 +40,9 @@ const columns = (): Column<DayRow>[] => [
     label: t("Fecha"),
     sortValue: (r) => r.ts,
     render: (r) => (
-      <span className="cell-two">
-        <span>{fmt.day(r.ts)}</span>
-        <small>{weekday(r.ts)}</small>
-      </span>
+      <>
+        {fmt.day(r.ts)} <span className="weekday">· {fmt.weekday(r.ts)}</span>
+      </>
     ),
   },
   { key: "cost", label: t("Coste"), align: "right", sortValue: cost, render: (r) => <span className="cost">{fmt.usd(cost(r))}</span> },
@@ -67,6 +65,7 @@ const columns = (): Column<DayRow>[] => [
 function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filter: { from?: number; to?: number }; dailyBudget: number | null; unpriced: string[] }) {
   const [stackBy, setStackBy] = useState<StackBy>("agent");
   const [day, setDay] = useState<number | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
   const days = useDays(d, filter);
   const costs = days.map(cost);
   const stats = dailyStats(costs, dailyBudget);
@@ -84,7 +83,10 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filte
       ),
     [series, days, stackBy],
   );
-  const rows = useMemo(() => [...days].reverse().filter((r) => day === null || r.ts === day), [days, day]);
+  const rows = useMemo(
+    () => [...days].reverse().filter((r) => (day === null ? showEmpty || !isEmptyDay(r) : r.ts === day)),
+    [days, day, showEmpty],
+  );
   const max = stats.maxIndex >= 0 ? days[stats.maxIndex] : null;
   return (
     <>
@@ -144,17 +146,24 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filte
       <Card
         title={t("Por día")}
         actions={
-          day !== null && (
-            <span className="filter-note">
-              {t("Filtrado por día: {dia}", { dia: fmt.day(day) })}
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDay(null)}>
-                {t("Quitar filtro")}
-              </button>
-            </span>
-          )
+          <>
+            {day !== null && (
+              <span className="filter-note">
+                {t("Filtrado por día: {dia}", { dia: fmt.day(day) })}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDay(null)}>
+                  {t("Quitar filtro")}
+                </button>
+              </span>
+            )}
+            <Switch label={t("Mostrar días sin gasto")} checked={showEmpty} onChange={setShowEmpty} />
+          </>
         }
       >
-        <DataTable rows={rows} columns={columns()} rowKey={(r) => String(r.ts)} minWidth={860} />
+        {rows.length ? (
+          <DataTable rows={rows} columns={columns()} rowKey={(r) => String(r.ts)} minWidth={860} />
+        ) : (
+          <EmptyState title={t("Sin gasto en el periodo")} text={t("Activa «Mostrar días sin gasto» para ver todos los días.")} />
+        )}
       </Card>
     </>
   );

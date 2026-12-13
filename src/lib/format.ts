@@ -61,6 +61,8 @@ export const fmt = {
     return `${d.toLocaleDateString(locale(), { day: "numeric", month: "short" }).replace(".", "")} ${hm}`;
   },
   day: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short" }),
+  /** Día de la semana corto en el idioma de la interfaz, sin el punto de pt y fr: «dom», «Sun», «dim». */
+  weekday: (ts: number) => new Date(ts).toLocaleDateString(locale(), { weekday: "short" }).replace(".", ""),
   bytes: (n: number) => {
     const units = ["B", "KB", "MB", "GB"];
     let i = 0;

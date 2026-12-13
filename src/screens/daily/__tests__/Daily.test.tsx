@@ -26,9 +26,9 @@ const snapshot = (a: Record<string, unknown>) => ({
   ],
 });
 
-const custom = async () => {
+const custom = async (from = D(3)) => {
   const { filterStore } = await import("../../../lib/filterStore");
-  filterStore.setPeriod({ kind: "custom", from: D(3), to: D(6) });
+  filterStore.setPeriod({ kind: "custom", from, to: D(6) });
 };
 
 describe("Gasto diario", () => {
@@ -98,5 +98,58 @@ describe("Gasto diario", () => {
     expect(firstCells()[0]).toContain("4 dic");
     fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" }));
     expect(firstCells().length).toBe(3);
+  });
+
+  it("fila de una línea: «5 dic · sáb» con el día de la semana atenuado y en el idioma de la interfaz", async () => {
+    await custom();
+    backend({ get_dashboard_snapshot: snapshot });
+    renderScreen(Daily);
+    const table = await screen.findByRole("table");
+    const first = within(table).getAllByRole("rowheader")[0];
+    expect(first.textContent).toBe("5 dic · sáb");
+    expect(first.querySelector(".cell-two")).toBeNull();
+    expect(first.querySelector(".weekday")!.textContent).toBe("· sáb");
+  });
+
+  /** 2: sin registro · 3: coste sin llamadas · 4: sin gasto ni llamadas · 5: llamadas sin coste. */
+  const withZeros = (a: Record<string, unknown>) => ({
+    ...snapshot(a),
+    daily: [{ ...pt(D(3), 4), calls: 0 }, { ...pt(D(4), 0), calls: 0 }, pt(D(5), 0)],
+  });
+  const dates = () => within(screen.getByRole("table")).getAllByRole("rowheader").map((c) => c.textContent!.split(" · ")[0]);
+  const zeroSwitch = () => screen.getByRole("switch", { name: "Mostrar días sin gasto" });
+
+  it("oculta por defecto los días sin coste ni llamadas y el interruptor los muestra", async () => {
+    await custom(D(2));
+    backend({ get_dashboard_snapshot: withZeros });
+    renderScreen(Daily);
+    await screen.findByRole("table");
+    expect(dates()).toEqual(["5 dic", "3 dic"]);
+    expect(zeroSwitch().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(zeroSwitch());
+    expect(zeroSwitch().getAttribute("aria-checked")).toBe("true");
+    expect(dates()).toEqual(["5 dic", "4 dic", "3 dic", "2 dic"]);
+    fireEvent.click(zeroSwitch());
+    expect(dates()).toEqual(["5 dic", "3 dic"]);
+  });
+
+  it("un día sin gasto elegido en el gráfico se muestra aunque el interruptor esté apagado", async () => {
+    await custom();
+    backend({ get_dashboard_snapshot: withZeros });
+    const { container } = renderScreen(Daily);
+    await screen.findByRole("table");
+    fireEvent.click(container.querySelector(`[data-bar='${D(4)}'] .hit`)!);
+    expect(dates()).toEqual(["4 dic"]);
+  });
+
+  it("si todos los días están a cero, muestra el estado vacío en lugar de la tabla", async () => {
+    await custom();
+    backend({ get_dashboard_snapshot: (a: Record<string, unknown>) => ({ ...snapshot(a), daily: [], dailyByAgent: [], dailyByModel: [] }) });
+    renderScreen(Daily);
+    expect(await screen.findByText("Sin gasto en el periodo")).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+    fireEvent.click(zeroSwitch());
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.queryByText("Sin gasto en el periodo")).toBeNull();
   });
 });

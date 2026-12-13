@@ -59,3 +59,17 @@ describe("formato del nuevo diseño", () => {
     expect(fmt.commitDate(new Date(2026, 11, 12, 8, 5).getTime(), now)).toBe("today 08:05");
   });
 });
+
+describe("día de la semana corto", () => {
+  it.each([
+    ["es", "dom", "sáb"],
+    ["en", "Sun", "Sat"],
+    ["pt", "dom", "sáb"],
+    ["fr", "dim", "sam"],
+  ] as const)("en %s, sin punto final", (lang, sunday, saturday) => {
+    setLang(lang);
+    expect(fmt.weekday(new Date(2026, 11, 13).getTime())).toBe(sunday);
+    expect(fmt.weekday(new Date(2026, 11, 5, 23, 59).getTime())).toBe(saturday);
+    setLang("es");
+  });
+});

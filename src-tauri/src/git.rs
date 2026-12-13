@@ -361,4 +361,19 @@ mod tests {
             assert_eq!(serde_json::to_value(s).unwrap(), name);
         }
     }
+
+    #[test]
+    fn el_modulo_no_registra_datos_de_git_por_encima_de_debug() {
+        let sources = [
+            include_str!("git.rs"),
+            include_str!("git/cli.rs"),
+            include_str!("git/process.rs"),
+            include_str!("git/repo.rs"),
+            include_str!("git/report.rs"),
+        ];
+        for level in ["info", "warn", "error"] {
+            let call = format!("{level}!(");
+            assert!(sources.iter().all(|s| !s.contains(&call)), "{call}");
+        }
+    }
 }

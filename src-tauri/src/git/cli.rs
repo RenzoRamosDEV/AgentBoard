@@ -28,7 +28,8 @@ mod fake {
     type Invocation = (String, Vec<String>);
 
     /// Respuestas fijas por `(repo, args)` o, si no hay, por prefijo de `args` (gana el último
-    /// configurado); y registro de las invocaciones.
+    /// configurado); y registro de las invocaciones. Una invocación que no es de lectura hace
+    /// fallar la prueba.
     #[derive(Default)]
     pub(crate) struct FakeGit {
         answers: HashMap<Invocation, Result<String, GitError>>,
@@ -73,6 +74,10 @@ mod fake {
 
     impl GitCli for FakeGit {
         fn run(&self, repo: &Path, args: &[&str]) -> Result<String, GitError> {
+            assert!(
+                crate::git::process::is_read_only(args),
+                "invocación de escritura: {args:?}"
+            );
             let key = invocation(repo, args);
             self.calls.lock().unwrap().push(key.clone());
             let by_prefix = || {
@@ -160,5 +165,11 @@ mod tests {
             git.run(Path::new("/otro"), &["name-rev", "b"]),
             Err(GitError::Failed("no configurado".into()))
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "escritura")]
+    fn el_fake_rechaza_cualquier_subcomando_que_no_sea_de_lectura() {
+        let _ = FakeGit::default().run(Path::new("/r"), &["fetch", "origin"]);
     }
 }

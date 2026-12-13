@@ -966,3 +966,49 @@ fn como_mucho_50_commits_por_fecha_y_hash_con_una_sola_lectura_de_padres() {
     assert_eq!(lookups.len(), 1);
     assert_eq!(lookups[0].len(), PARENTS.len() + 50);
 }
+
+#[test]
+fn diez_repos_con_500_commits_caben_en_el_presupuesto_de_tiempo_e_invocaciones() {
+    const REPOS: i64 = 10;
+    const COMMITS: usize = 500;
+    let w = World::new();
+    let roots: Vec<String> = (0..REPOS).map(|r| w.root(&format!("r{r}"))).collect();
+    let hashes: Vec<Vec<String>> = (0..REPOS)
+        .map(|r| (0..COMMITS).map(|i| format!("{r:02}{i:038x}")).collect())
+        .collect();
+    let mut git = FakeGit::default();
+    for (r, root) in roots.iter().enumerate() {
+        let id = r as i64 + 1;
+        w.project(id, &format!("r{r}"), root);
+        w.session_call(
+            &format!("s{r}"),
+            "claude-code",
+            id,
+            Some("feat/a"),
+            NOW - HOUR,
+            1.0,
+        );
+        let mut repo = RepoGit::new(root).branch("feat/a", NOW);
+        let ours = &hashes[r];
+        repo = repo.commit(&ours[0], NOW - DAY, Some("feat/a"));
+        for i in 1..COMMITS {
+            repo = repo.commit_after(
+                &ours[i],
+                NOW - DAY + i as i64 * MIN,
+                &ours[i - 1],
+                Some("feat/a"),
+            );
+        }
+        git = repo.fake(git);
+    }
+    let start = std::time::Instant::now();
+    let o = w.overview(&git, &Filter::default());
+    let elapsed = start.elapsed();
+    assert_eq!((o.repos, o.commits), (REPOS, REPOS * COMMITS as i64));
+    assert!(elapsed.as_millis() < 500, "{elapsed:?}");
+    let limit = 8 + COMMITS.div_ceil(200) * 2;
+    for root in &roots {
+        let calls = git.calls().iter().filter(|(r, _)| r == root).count();
+        assert!(calls <= limit, "{root}: {calls} > {limit}");
+    }
+}

@@ -148,8 +148,11 @@ pub fn overview(
         if !root.is_dir() {
             continue;
         }
-        match repo::read(git, root) {
-            Ok(Some(_)) => result.repos += 1,
+        match repo::read(git, root, filter) {
+            Ok(Some(repo)) => {
+                result.repos += 1;
+                result.commits += repo.commits.len() as i64;
+            }
             Ok(None) => {}
             Err(GitError::NotInstalled) => {
                 return Ok(GitOverview {

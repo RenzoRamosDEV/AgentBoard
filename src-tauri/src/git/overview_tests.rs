@@ -1,6 +1,8 @@
 //! Pruebas de `overview` con `FakeGit`, base en memoria y reloj fijo.
 
 use super::cli::FakeGit;
+use super::repo::fake::{readable, strs};
+use super::repo::{log_args, EMAIL};
 use super::*;
 use crate::queries::Filter;
 use rusqlite::{params, Connection};
@@ -76,11 +78,7 @@ impl World {
 
 /// Repo git legible sin ramas ni commits.
 fn git_repo(git: FakeGit, root: &str) -> FakeGit {
-    git.with(
-        root,
-        &["rev-parse", "--is-inside-work-tree"],
-        Ok("true\n".into()),
-    )
+    readable(git, root)
 }
 
 fn roots_invoked(git: &FakeGit) -> Vec<String> {
@@ -257,4 +255,51 @@ fn el_repo_compartido_se_nombra_por_el_proyecto_de_su_carpeta_raiz() {
     );
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.skipped[0].project, "mono");
+}
+
+#[test]
+fn un_repo_cuyo_log_vence_el_plazo_se_omite_y_el_resto_sale_completo() {
+    let w = World::new();
+    let (ok, slow) = (w.root("atlas-api"), w.root("ml-pipeline"));
+    w.active_project(1, "atlas-api", &ok);
+    w.active_project(2, "ml-pipeline", &slow);
+    let log_args = log_args(&Filter::default());
+    let log = strs(&log_args);
+    let git = git_repo(git_repo(FakeGit::default(), &ok), &slow)
+        .with(
+            &ok,
+            &log,
+            Ok(format!("c1\x1f{}\x1f\x1fyo@x.com\x1fs\n", NOW / 1000 - 60)),
+        )
+        .with(&slow, &log, Err(GitError::Timeout));
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!((o.repos, o.commits), (1, 1));
+    assert_eq!(
+        o.skipped,
+        vec![SkippedRepo {
+            project: "ml-pipeline".into(),
+            reason: "timeout".into()
+        }]
+    );
+}
+
+#[test]
+fn un_fallo_de_git_con_mensaje_omite_el_repo_con_ese_mensaje() {
+    let w = World::new();
+    let root = w.root("roto");
+    w.active_project(1, "roto", &root);
+    let git = git_repo(FakeGit::default(), &root).with(
+        &root,
+        EMAIL,
+        Err(GitError::Failed("fatal: bad config line 1".into())),
+    );
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(o.repos, 0);
+    assert_eq!(
+        o.skipped,
+        vec![SkippedRepo {
+            project: "roto".into(),
+            reason: "fatal: bad config line 1".into()
+        }]
+    );
 }

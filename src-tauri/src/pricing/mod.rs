@@ -7,6 +7,7 @@
 
 pub mod aliases;
 pub mod catalog;
+pub mod free;
 pub mod http;
 pub mod local;
 pub mod source;
@@ -124,15 +125,24 @@ fn entry_price(entry: &catalog::Entry) -> ModelPrice {
 }
 
 const LOCAL_SOURCE: &str = "local";
-const LOCAL_PRICE: ModelPrice = ([0.0; 5], None);
+const FREE_SOURCE: &str = "free";
+const ZERO_PRICE: ModelPrice = ([0.0; 5], None);
 
-/// Precio de un modelo y su origen: el del catálogo si es facturable; si no, el de un modelo
-/// local (gratis) o, en último caso, el del catálogo a cero.
-fn resolve_price(model: &str, catalog: &catalog::Catalog) -> Option<(ModelPrice, &'static str)> {
+/// Precio de un modelo y su origen: el del catálogo si es facturable; si no, gratuito por su
+/// nombre, local, gratuito por el coste reportado (`reported_free`) o, en último caso, el del
+/// catálogo a cero. El nombre va antes que local para que `x:free` no pase por un modelo local,
+/// y el coste reportado después para que un local que reporta 0 siga siendo local.
+fn resolve_price(
+    model: &str,
+    catalog: &catalog::Catalog,
+    reported_free: bool,
+) -> Option<(ModelPrice, &'static str)> {
     let entry = catalog.resolve(model);
     match entry {
         Some(entry) if entry.priced() => Some((entry_price(entry), entry.origin.as_str())),
-        _ if local::looks_like_local_model(model) => Some((LOCAL_PRICE, LOCAL_SOURCE)),
+        _ if free::looks_like_free_model(model) => Some((ZERO_PRICE, FREE_SOURCE)),
+        _ if local::looks_like_local_model(model) => Some((ZERO_PRICE, LOCAL_SOURCE)),
+        _ if reported_free => Some((ZERO_PRICE, FREE_SOURCE)),
         _ => entry.map(|entry| (entry_price(entry), entry.origin.as_str())),
     }
 }
@@ -143,10 +153,11 @@ fn wanted_prices(
     catalog: &catalog::Catalog,
 ) -> Result<BTreeMap<String, ModelPrice>> {
     let mut want = BTreeMap::new();
+    let reported_free = free::reported_free_models(conn)?;
     let mut stmt = conn.prepare("SELECT DISTINCT model FROM calls")?;
     for model in stmt.query_map([], |r| r.get::<_, String>(0))? {
         let model = model?;
-        if let Some((price, _)) = resolve_price(&model, catalog) {
+        if let Some((price, _)) = resolve_price(&model, catalog, reported_free.contains(&model)) {
             want.insert(model, price);
         }
     }
@@ -189,7 +200,7 @@ pub fn materialize_price(
     model: &str,
     catalog: &catalog::Catalog,
 ) -> Result<Option<ModelPrice>> {
-    let Some((price, _)) = resolve_price(model, catalog) else {
+    let Some((price, _)) = resolve_price(model, catalog, false) else {
         return Ok(None);
     };
     write_price(conn, INSERT_PRICE, model, &price)?;
@@ -233,7 +244,7 @@ pub struct PriceRow {
     /// `[entrada, salida, lectura caché, escritura 5 min, escritura 1 h]`; `None` si no hay precio.
     pub prices: Option<[f64; 5]>,
     /// `litellm`, `snapshot`, `manual`, `modelsdev` (origen en el catálogo), `local` (modelo
-    /// local, gratis), `reported` (coste del agente) o `missing`.
+    /// local, gratis), `free` (gratuito del proveedor), `reported` (coste del agente) o `missing`.
     pub source: String,
     /// Llamadas y coste en el filtro (0 si el modelo no se usó).
     pub calls: i64,
@@ -242,11 +253,11 @@ pub struct PriceRow {
     pub opencode: bool,
 }
 
-/// Origen de un precio materializado: el de su entrada en el catálogo (o `local`) o, si ya no
+/// Origen de un precio materializado: el de su entrada en el catálogo (o `local`/`free`) o, si ya no
 /// resuelve (catálogo cambiado y aún sin sincronizar), el del embebido.
-fn catalog_source(model: &str, catalog: &catalog::Catalog) -> &'static str {
-    resolve_price(model, catalog)
-        .or_else(|| resolve_price(model, catalog::Catalog::embedded()))
+fn catalog_source(model: &str, catalog: &catalog::Catalog, reported_free: bool) -> &'static str {
+    resolve_price(model, catalog, reported_free)
+        .or_else(|| resolve_price(model, catalog::Catalog::embedded(), reported_free))
         .map_or("missing", |(_, source)| source)
 }
 
@@ -261,9 +272,13 @@ pub fn list_prices(
         .into_iter()
         .map(|(model, (base, _))| (model, base))
         .collect();
+    let reported_free = free::reported_free_models(conn)?;
     let source = |model: &str, reported: bool| -> String {
+        let free = reported_free.contains(model);
         if table.contains_key(model) {
-            catalog_source(model, catalog).into()
+            catalog_source(model, catalog, free).into()
+        } else if free {
+            FREE_SOURCE.into()
         } else if reported {
             "reported".into()
         } else {
@@ -396,7 +411,7 @@ pub(crate) mod tests {
     #[test]
     fn coste_reportado_cuando_no_hay_precio() {
         let conn = db::open_in_memory().unwrap();
-        insert_call(&conn, "r", "big-pickle", 1000, 10);
+        insert_call(&conn, "r", "modelo-con-coste", 1000, 10);
         conn.execute(
             "UPDATE calls SET cost_reported = 0.0123 WHERE message_id = 'r'",
             [],
@@ -508,7 +523,7 @@ pub(crate) mod tests {
             "m-manual",
             "m-modelsdev",
             "kimi-k2",
-            "big-pickle",
+            "con-coste",
         ]
         .iter()
         .enumerate()
@@ -516,7 +531,7 @@ pub(crate) mod tests {
             insert_call(&conn, &format!("c{i}"), model, 10, 0);
         }
         conn.execute(
-            "UPDATE calls SET cost_reported = 0.01 WHERE model = 'big-pickle'",
+            "UPDATE calls SET cost_reported = 0.01 WHERE model = 'con-coste'",
             [],
         )
         .unwrap();
@@ -529,7 +544,7 @@ pub(crate) mod tests {
             ("m-snap", "snapshot"),
             ("m-manual", "manual"),
             ("m-modelsdev", "modelsdev"),
-            ("big-pickle", "reported"),
+            ("con-coste", "reported"),
             ("kimi-k2", "missing"),
         ] {
             assert_eq!(source(model), expected, "{model}");
@@ -1304,6 +1319,122 @@ pub(crate) mod tests {
             materialize_price(&conn, "modelo-inventado", &catalog).unwrap(),
             None
         );
+    }
+
+    fn report(conn: &Connection, id: &str, cost: f64) {
+        conn.execute(
+            "UPDATE calls SET cost_reported = ?2 WHERE message_id = ?1",
+            params![id, cost],
+        )
+        .unwrap();
+    }
+
+    fn source_of(conn: &Connection, catalog: &catalog::Catalog, model: &str) -> String {
+        list_prices(conn, &Filter::default(), catalog)
+            .unwrap()
+            .into_iter()
+            .find(|r| r.model == model)
+            .unwrap()
+            .source
+    }
+
+    /// Gratuitos por nombre (`big-pickle` aunque reporte coste, `:free`) o por coste reportado
+    /// 0 (`zen-x`), un local que también reporta 0, un modelo con precio en el catálogo que el
+    /// agente reporta a 0 y uno desconocido con coste.
+    fn free_and_paid_calls(conn: &Connection) {
+        insert_call(conn, "bp", "big-pickle", 1_000_000, 1_000);
+        insert_call(conn, "bp2", "big-pickle", 10, 0);
+        insert_call(conn, "or", "deepseek-r1:free", 1_000_000, 0);
+        insert_call(conn, "z", "zen-x", 1_000_000, 1_000);
+        insert_call(conn, "l", "llama3.1:8b", 1_000_000, 0);
+        insert_call(conn, "q", "q", 1_000_000, 0);
+        insert_call(conn, "u", "modelo-inventado", 10, 10);
+        for (id, cost) in [
+            ("bp", 0.0),
+            ("bp2", 0.3),
+            ("z", 0.0),
+            ("l", 0.0),
+            ("q", 0.0),
+            ("u", 0.5),
+        ] {
+            report(conn, id, cost);
+        }
+        sync_prices(conn, &catalog_with_local_candidates()).unwrap();
+    }
+
+    #[test]
+    fn un_modelo_gratuito_cuesta_cero_con_precio() {
+        let conn = db::open_in_memory().unwrap();
+        free_and_paid_calls(&conn);
+        for id in ["bp", "bp2", "or", "z"] {
+            assert_eq!(call_cost(&conn, id), (true, 0.0, 0.0), "{id}");
+        }
+        assert_eq!(call_cost(&conn, "u"), (true, 0.5, 0.0));
+    }
+
+    #[test]
+    fn el_precio_facturable_del_catalogo_gana_al_coste_reportado_cero() {
+        let conn = db::open_in_memory().unwrap();
+        free_and_paid_calls(&conn);
+        assert_eq!(call_cost(&conn, "q"), (true, 1.0, 0.0));
+        assert_eq!(
+            source_of(&conn, &catalog_with_local_candidates(), "q"),
+            "litellm"
+        );
+    }
+
+    #[test]
+    fn listado_con_el_origen_gratuito() {
+        let conn = db::open_in_memory().unwrap();
+        free_and_paid_calls(&conn);
+        let catalog = catalog_with_local_candidates();
+        for (model, expected) in [
+            ("big-pickle", "free"),
+            ("deepseek-r1:free", "free"),
+            ("zen-x", "free"),
+            ("llama3.1:8b", "local"),
+            ("modelo-inventado", "reported"),
+        ] {
+            assert_eq!(source_of(&conn, &catalog, model), expected, "{model}");
+        }
+        let prices: HashMap<String, ModelPrice> = current_prices(&conn).unwrap();
+        assert_eq!(prices.get("zen-x"), Some(&([0.0; 5], None)));
+        assert_eq!(prices.get("big-pickle"), Some(&([0.0; 5], None)));
+    }
+
+    #[test]
+    fn deja_de_ser_gratuito_si_una_llamada_reporta_coste() {
+        let conn = db::open_in_memory().unwrap();
+        free_and_paid_calls(&conn);
+        insert_call(&conn, "z2", "zen-x", 10, 0);
+        report(&conn, "z2", 0.25);
+        let catalog = catalog_with_local_candidates();
+        sync_prices(&conn, &catalog).unwrap();
+        assert_eq!(source_of(&conn, &catalog, "zen-x"), "reported");
+        assert!(!current_prices(&conn).unwrap().contains_key("zen-x"));
+        assert_eq!(call_cost(&conn, "z2"), (true, 0.25, 0.0));
+    }
+
+    #[test]
+    fn gratuito_por_coste_reportado_antes_de_sincronizar() {
+        let conn = db::open_in_memory().unwrap();
+        insert_call(&conn, "z", "zen-x", 10, 10);
+        report(&conn, "z", 0.0);
+        assert_eq!(
+            source_of(&conn, &catalog_with_local_candidates(), "zen-x"),
+            "free"
+        );
+    }
+
+    #[test]
+    fn materializar_en_la_ingesta_un_gratuito_por_nombre() {
+        let conn = db::open_in_memory().unwrap();
+        let catalog = catalog_with_local_candidates();
+        assert_eq!(
+            materialize_price(&conn, "big-pickle", &catalog).unwrap(),
+            Some(([0.0; 5], None))
+        );
+        assert_eq!(materialize_price(&conn, "zen-x", &catalog).unwrap(), None);
     }
 
     #[test]

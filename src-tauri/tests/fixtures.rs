@@ -186,15 +186,11 @@ fn opencode_fixture() {
     assert_eq!(s.sessions, 1, "la sesión hija (subagente) no cuenta");
     assert!(
         s.unpriced_models.is_empty(),
-        "big-pickle trae coste reportado"
+        "big-pickle es gratuito (OpenCode Zen)"
     );
-    // big-pickle: 0.0123 + 0.001 reportados; sonnet: precio del catálogo de pruebas (200×3 + 300×15 + 8400×0.3 + 100×3.75)/1e6
+    // big-pickle: gratuito aunque reporte 0.0123 + 0.001; sonnet: precio del catálogo de pruebas (200×3 + 300×15 + 8400×0.3 + 100×3.75)/1e6
     let sonnet = (200.0 * 3.0 + 300.0 * 15.0 + 8400.0 * 0.3 + 100.0 * 3.75) / 1e6;
-    assert!(
-        (s.cost_usd - (0.0133 + sonnet)).abs() < 1e-9,
-        "{}",
-        s.cost_usd
-    );
+    assert!((s.cost_usd - sonnet).abs() < 1e-9, "{}", s.cost_usd);
 
     let q = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(q("SELECT COUNT(*) FROM agents WHERE id = 'opencode'"), 1);

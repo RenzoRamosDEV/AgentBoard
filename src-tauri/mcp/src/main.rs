@@ -323,7 +323,7 @@ fn tools_list() -> Vec<Value> {
         f("get_git_overview", "Coste en IA por rama y por commit de los repos git locales de los proyectos (lee git en modo solo lectura): KPIs, serie diaria, ramas con su estado y últimos commits con su coste."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
-        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
+        f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, free (gratuito del proveedor), reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
         json!({ "name": "get_data_info", "description": "Rango de fechas y totales del historial cargado.", "inputSchema": { "type": "object", "properties": {} } }),
         {
             let mut schema = filter_schema();

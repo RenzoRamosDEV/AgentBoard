@@ -2185,6 +2185,59 @@ mod tests {
         );
     }
 
+    #[test]
+    fn opencode_en_la_ruta_xdg_con_un_modelo_gratuito_de_zen() {
+        use crate::providers::opencode::OpenCode;
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().join(".local").join("share").join("opencode");
+        fs::create_dir_all(&root).unwrap();
+        let oc = Connection::open(root.join("opencode.db")).unwrap();
+        oc.execute_batch(
+            r#"CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+               CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+                 time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+               CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL,
+                 session_id TEXT NOT NULL, time_created INTEGER NOT NULL,
+                 time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+               INSERT INTO session VALUES ('s', NULL, '/p', 1790000000000, 1790000001000);
+               INSERT INTO message VALUES ('m', 's', 1790000000500, 1790000000900,
+                 '{"role":"assistant","providerID":"opencode","modelID":"big-pickle","cost":0,
+                   "tokens":{"input":1200,"output":80,"reasoning":0,"cache":{"read":0,"write":0}},
+                   "time":{"created":1790000000500}}');"#,
+        )
+        .unwrap();
+        drop(oc);
+        let roots =
+            crate::providers::opencode::default_roots(None, Some(home.path().to_path_buf()), None);
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(OpenCode::with_roots(roots))];
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        let catalog = crate::pricing::tests::old_table();
+        crate::pricing::sync_prices(&conn, &catalog).unwrap();
+        let (model, reported, has_price, cost): (String, f64, bool, f64) = conn
+            .query_row(
+                "SELECT model, cost_reported, has_price, cost_usd FROM call_costs",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (model.as_str(), reported, has_price, cost),
+            ("big-pickle", 0.0, true, 0.0)
+        );
+        let rows = crate::pricing::list_prices(&conn, &Default::default(), &catalog).unwrap();
+        assert_eq!(rows[0].source, "free");
+        let log_root: String = conn
+            .query_row(
+                "SELECT log_root FROM agents WHERE id = 'opencode'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(PathBuf::from(log_root), root);
+    }
+
     fn result_line(tool_id: &str, is_error: bool, ts: &str) -> String {
         format!(
             r#"{{"type":"user","sessionId":"s1","timestamp":"{ts}","cwd":"/h/Proyectos/AgentBoard","message":{{"role":"user","content":[{{"type":"tool_result","tool_use_id":"{tool_id}","is_error":{is_error},"content":"x"}}]}}}}"#

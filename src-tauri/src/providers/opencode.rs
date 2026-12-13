@@ -26,7 +26,7 @@ impl OpenCode {
 
 /// OpenCode sigue XDG en todas las plataformas (también en Windows); `data_dir` queda como
 /// compatibilidad con instalaciones que usaran la carpeta nativa del sistema.
-fn default_roots(
+pub(crate) fn default_roots(
     xdg_data_home: Option<PathBuf>,
     home: Option<PathBuf>,
     data_dir: Option<PathBuf>,

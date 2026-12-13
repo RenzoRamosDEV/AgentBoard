@@ -4,7 +4,7 @@ agente codex: sesiones 2, llamadas 4, herramientas 4, turnos 2, eventos 2, token
 agente copilot: sesiones 1, llamadas 4, herramientas 3, turnos 3, eventos 0, tokens 5500/125/9000/1000/0/10, coste 0.021655000
 agente cursor: sesiones 2, llamadas 5, herramientas 3, turnos 2, eventos 0, tokens 0/43/0/0/0/0, coste 0.000645000
 agente gemini: sesiones 2, llamadas 4, herramientas 4, turnos 2, eventos 0, tokens 4400/320/8000/0/0/40, coste 0.009250000
-agente opencode: sesiones 2, llamadas 3, herramientas 4, turnos 1, eventos 0, tokens 7097/578/10192/100/0/10, coste 0.021295000
+agente opencode: sesiones 2, llamadas 3, herramientas 4, turnos 1, eventos 0, tokens 7097/578/10192/100/0/10, coste 0.007995000
 tabla calls: 28 filas, fnv 8ae06deaae5c575a
 tabla tool_calls: 25 filas, fnv ba8367ae0d2a3aa3
 tabla turns: 12 filas, fnv d7c1150887f691dc

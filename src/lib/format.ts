@@ -20,6 +20,10 @@ export const fmt = {
   pct: (n: number) => pct.format(n),
   date: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }),
   monthYear: (ts: number) => new Date(ts).toLocaleDateString(locale(), { month: "short", year: "numeric" }),
+  monthYearLong: (ts: number) => {
+    const d = new Date(ts);
+    return `${d.toLocaleDateString(locale(), { month: "long" })} ${d.getFullYear()}`;
+  },
   dateTime: (ts: number) =>
     new Date(ts).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
   time: (ts: number) => new Date(ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }),

@@ -83,9 +83,11 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filte
       ),
     [series, days, stackBy],
   );
+  const lastDay = days.at(-1)?.ts ?? Date.now();
+  const monthStart = new Date(lastDay).setDate(1);
   const rows = useMemo(
-    () => [...days].reverse().filter((r) => (day === null ? showEmpty || !isEmptyDay(r) : r.ts === day)),
-    [days, day, showEmpty],
+    () => [...days].reverse().filter((r) => (day === null ? r.ts >= monthStart && (showEmpty || !isEmptyDay(r)) : r.ts === day)),
+    [days, day, showEmpty, monthStart],
   );
   const max = stats.maxIndex >= 0 ? days[stats.maxIndex] : null;
   return (
@@ -144,7 +146,7 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filte
         </div>
       </Card>
       <Card
-        title={t("Por día")}
+        title={t("Por día · {mes}", { mes: fmt.monthYearLong(lastDay) })}
         actions={
           <>
             {day !== null && (

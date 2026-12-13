@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, within } from "@testing-library/react";
 import { Daily } from "../Daily";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
+import { setLang } from "../../../lib/i18n";
 
 beforeEach(() => resetAll());
 
@@ -151,5 +152,106 @@ describe("Gasto diario", () => {
     fireEvent.click(zeroSwitch());
     expect(screen.getByRole("table")).toBeTruthy();
     expect(screen.queryByText("Sin gasto en el periodo")).toBeNull();
+  });
+
+  describe("tabla limitada al mes en que termina el periodo", () => {
+    const M = (m: number, d: number) => new Date(2026, m, d).getTime();
+    /** 29 y 30 nov (último día del mes anterior) · 1 dic (primero del mes) · 13 dic (hoy). */
+    const spanning = (a: Record<string, unknown>) => ({
+      ...snapshot(a),
+      daily: [pt(M(10, 29), 2), pt(M(10, 30), 3), pt(M(11, 1), 5), pt(M(11, 13), 7)],
+      dailyByAgent: [],
+      dailyByModel: [],
+    });
+    const title = () => screen.getByRole("table").closest(".card")!.querySelector(".card-title, h2, h3")!.textContent;
+
+    afterEach(() => {
+      vi.useRealTimers();
+      setLang("es");
+    });
+
+    const preset = async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 13, 10));
+      const { filterStore } = await import("../../../lib/filterStore");
+      filterStore.setPeriod({ kind: "60d" });
+    };
+
+    it("con un periodo predefinido solo lista los días del mes en curso; los KPIs mantienen todo el periodo", async () => {
+      await preset();
+      backend({ get_dashboard_snapshot: spanning });
+      renderScreen(Daily);
+      await screen.findByRole("table");
+      expect(dates()).toEqual(["13 dic", "1 dic"]);
+      expect(title()).toBe("Por día · diciembre 2026");
+      const total = screen.getByText("Total del periodo", { selector: ".kpi-label" }).closest(".kpi")!;
+      expect(total.querySelector(".kpi-value")!.textContent).toBe("$17.00");
+    });
+
+    it("con un rango personalizado que acaba en un mes pasado lista los días de ese mes", async () => {
+      const { filterStore } = await import("../../../lib/filterStore");
+      filterStore.setPeriod({ kind: "custom", from: M(10, 29), to: M(11, 2) });
+      backend({ get_dashboard_snapshot: (a: Record<string, unknown>) => ({ ...spanning(a), daily: [pt(M(10, 29), 2), pt(M(10, 30), 3)] }) });
+      renderScreen(Daily);
+      await screen.findByText("Sin gasto en el periodo");
+      expect(screen.getByText("Sin gasto en el periodo").closest(".card")!.textContent).toContain("Por día · diciembre 2026");
+      fireEvent.click(zeroSwitch());
+      expect(dates()).toEqual(["1 dic"]);
+    });
+
+    it("si el periodo empieza a mitad de mes, la tabla empieza ahí", async () => {
+      const { filterStore } = await import("../../../lib/filterStore");
+      filterStore.setPeriod({ kind: "custom", from: M(10, 20), to: M(11, 1) });
+      backend({ get_dashboard_snapshot: spanning });
+      renderScreen(Daily);
+      await screen.findByRole("table");
+      expect(title()).toBe("Por día · noviembre 2026");
+      expect(dates()).toEqual(["30 nov", "29 nov"]);
+      fireEvent.click(zeroSwitch());
+      expect(dates()[0]).toBe("30 nov");
+      expect(dates().at(-1)).toBe("20 nov");
+      expect(dates()).toHaveLength(11);
+    });
+
+    it("un día de un mes anterior elegido en el gráfico se muestra en la tabla", async () => {
+      await preset();
+      backend({ get_dashboard_snapshot: spanning });
+      const { container } = renderScreen(Daily);
+      await screen.findByRole("table");
+      fireEvent.click(container.querySelector(`[data-bar='${M(10, 30)}'] .hit`)!);
+      expect(dates()).toEqual(["30 nov"]);
+      fireEvent.click(screen.getByRole("button", { name: "Quitar filtro" }));
+      expect(dates()).toEqual(["13 dic", "1 dic"]);
+    });
+
+    it("con el interruptor encendido muestra todos los días del mes en curso y ninguno del anterior", async () => {
+      await preset();
+      backend({ get_dashboard_snapshot: spanning });
+      renderScreen(Daily);
+      await screen.findByRole("table");
+      fireEvent.click(zeroSwitch());
+      expect(dates()).toHaveLength(13);
+      expect(dates()[0]).toBe("13 dic");
+      expect(dates().at(-1)).toBe("1 dic");
+    });
+
+    it("sin datos en «Todo», el título usa el mes en curso", async () => {
+      await preset();
+      const { filterStore } = await import("../../../lib/filterStore");
+      filterStore.setPeriod({ kind: "all" });
+      backend({ get_dashboard_snapshot: (a: Record<string, unknown>) => ({ ...spanning(a), daily: [] }) });
+      renderScreen(Daily);
+      const empty = await screen.findByText("Sin gasto en el periodo");
+      expect(empty.closest(".card")!.querySelector(".card-title")!.textContent).toBe("Por día · diciembre 2026");
+    });
+
+    it("el título usa el mes y el año en el idioma de la interfaz", async () => {
+      setLang("en");
+      await preset();
+      backend({ get_dashboard_snapshot: spanning });
+      renderScreen(Daily);
+      await screen.findByRole("table");
+      expect(title()).toBe("By day · December 2026");
+    });
   });
 });

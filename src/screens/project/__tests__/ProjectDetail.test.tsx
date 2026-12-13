@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { ProjectDetail } from "../ProjectDetail";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ProjectDetail, ToolsTable } from "../ProjectDetail";
 import { backend, renderScreen, resetAll } from "../../__tests__/harness";
 
 beforeEach(() => resetAll());
@@ -79,6 +79,8 @@ describe("Detalle de proyecto", () => {
     expect(bash.querySelector(".text-error")!.textContent).toBe("18.0%");
     const read = within(card).getByRole("rowheader", { name: "Read" }).closest("tr")!;
     expect(read.querySelector(".text-error")).toBeNull();
+    const bar = (tr: Element) => tr.querySelector<HTMLElement>(".meter > span")!.style.width;
+    expect([bar(read), bar(bash)]).toEqual(["100%", "50%"]);
   });
 
   it("sesiones paginadas y ordenadas en el servidor; clic abre la sesión", async () => {
@@ -94,5 +96,10 @@ describe("Detalle de proyecto", () => {
     await waitFor(() => expect(req()).toMatchObject({ page: { offset: 0, sort: "cost", desc: true } }));
     fireEvent.click((await within(card).findAllByRole("rowheader"))[0].closest("tr")!);
     expect(nav.openSession).toHaveBeenCalledWith("s1");
+  });
+
+  it("la barra de llamadas se mide contra la herramienta más usada", () => {
+    const { container } = render(<ToolsTable tools={[{ tool: "Edit", calls: 7, errors: 0, p50Ms: null, p95Ms: null }]} />);
+    expect(container.querySelector<HTMLElement>(".meter > span")!.style.width).toBe("100%");
   });
 });

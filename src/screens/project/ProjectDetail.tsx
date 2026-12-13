@@ -9,7 +9,7 @@ import { buckets } from "../../lib/series";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column, type Sort } from "../../components/table";
-import { AreaLine, HBars } from "../../components/charts";
+import { AreaLine, HBars, Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 
 const PAGE = 25;
@@ -20,9 +20,20 @@ export const periodLabel = (p: Period) => (p.kind === "custom" ? t("rango person
 
 export function ToolsTable({ tools }: { tools: ToolStat[] }) {
   const rate = (r: ToolStat) => (r.calls ? r.errors / r.calls : 0);
+  const maxCalls = Math.max(0, ...tools.map((r) => r.calls));
   const columns: Column<ToolStat>[] = [
     { key: "tool", label: t("Herramienta"), sortValue: (r) => r.tool, render: (r) => <span className="mono">{r.tool}</span> },
-    { key: "calls", label: t("Llamadas"), align: "right", sortValue: (r) => r.calls, render: (r) => fmt.int(r.calls) },
+    {
+      key: "calls",
+      label: t("Llamadas"),
+      sortValue: (r) => r.calls,
+      render: (r) => (
+        <span className="meter-cell">
+          <span>{fmt.int(r.calls)}</span>
+          <Meter value={r.calls} max={maxCalls} tone="neutral" height={5} />
+        </span>
+      ),
+    },
     { key: "errors", label: t("Errores"), align: "right", sortValue: (r) => r.errors, render: (r) => fmt.int(r.errors) },
     { key: "rate", label: t("Tasa de error"), align: "right", sortValue: rate, render: (r) => <span className={rate(r) > HIGH_ERROR_RATE ? "text-error" : undefined}>{`${(rate(r) * 100).toFixed(1)}%`}</span> },
   ];

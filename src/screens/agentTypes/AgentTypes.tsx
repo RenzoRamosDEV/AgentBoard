@@ -5,11 +5,11 @@ import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
+import { Meter } from "../../components/charts";
+import { barWidth } from "../../lib/chart";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { pct1 } from "../tools/Tools";
-
-const pctWidth = (part: number, whole: number) => `${whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0}%`;
 
 interface Split {
   agent: BreakdownRow;
@@ -37,9 +37,9 @@ function SplitBar({ s }: { s: Split }) {
         {s.agent.label}
       </span>
       <span className="split-bar" role="img" aria-label={t("{agente}: {principal} principal, {sub} en subagentes", { agente: s.agent.label, principal: fmt.usd(s.main), sub: fmt.usd(total - s.main) })}>
-        <span className="split-seg" style={{ width: pctWidth(s.main, total), background: "var(--chart-neutral)" }} title={`${t("Conversación principal")}: ${fmt.usd(s.main)}`} />
+        <span className="split-seg" style={{ width: barWidth(s.main, total), background: "var(--chart-neutral)" }} title={`${t("Conversación principal")}: ${fmt.usd(s.main)}`} />
         {s.types.map((x) => (
-          <span key={x.key} className="split-seg" style={{ width: pctWidth(x.costUsd, total), background: x.color }} title={`${x.label}: ${fmt.usd(x.costUsd)}`} />
+          <span key={x.key} className="split-seg" style={{ width: barWidth(x.costUsd, total), background: x.color }} title={`${x.label}: ${fmt.usd(x.costUsd)}`} />
         ))}
       </span>
       <span className="mono">{fmt.usd(total)}</span>
@@ -69,7 +69,17 @@ function Content({ d }: { d: DashboardData }) {
       ),
     },
     { key: "agent", label: t("Agente"), sortValue: (r) => r.agent ?? "", render: (r) => agentCost.get(r.agent ?? "")?.label ?? r.agent ?? "—" },
-    { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
+    {
+      key: "cost",
+      label: t("Coste"),
+      sortValue: (r) => r.costUsd,
+      render: (r) => (
+        <span className="meter-cell">
+          <span className="cost">{fmt.usd(r.costUsd)}</span>
+          <Meter value={r.costUsd} max={top?.costUsd ?? 0} />
+        </span>
+      ),
+    },
     {
       key: "share",
       label: t("% del agente"),

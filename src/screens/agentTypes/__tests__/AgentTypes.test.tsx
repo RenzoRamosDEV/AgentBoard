@@ -28,6 +28,20 @@ describe("Tipos de agente", () => {
     expect(segs.map((s) => s.style.width)).toEqual(["70%", "20%", "10%"]);
     expect(segs[0].style.background).toContain("--chart-neutral");
     expect(screen.getByRole("rowheader", { name: "Explore" }).closest("tr")!.textContent).toContain("20.0%");
+    const bar = (name: string) => screen.getByRole("rowheader", { name }).closest("tr")!.querySelector<HTMLElement>(".meter > span")!.style.width;
+    expect([bar("Explore"), bar("review")]).toEqual(["100%", "50%"]);
+  });
+
+  it("la barra del desglose se mide contra el tipo más caro", async () => {
+    backend({
+      get_dashboard_snapshot: snapshotWith({
+        agents: [{ ...br("codex", 1, 0, 50), label: "Codex" }],
+        agentTypes: [{ ...br("codex:plan", 1, 0, 8), label: "plan", agent: "codex" }],
+      }),
+    });
+    renderScreen(AgentTypes);
+    const row = (await screen.findByRole("rowheader", { name: "plan" })).closest("tr")!;
+    expect(row.querySelector<HTMLElement>(".meter > span")!.style.width).toBe("100%");
   });
 
   it("sin subagentes", async () => {

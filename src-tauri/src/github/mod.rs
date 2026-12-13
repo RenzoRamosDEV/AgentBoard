@@ -4,6 +4,7 @@ mod avatar;
 pub(crate) mod cache;
 mod calendar;
 pub mod clock;
+pub mod device;
 pub(crate) mod http;
 mod parse;
 pub mod secrets;

@@ -28,6 +28,8 @@ pub trait GithubHttp: Send + Sync {
 
 /// Prefijo exacto con barra: `api.github.com.evil.test` o `http://` no reciben el token.
 const API_PREFIX: &str = "https://api.github.com/";
+/// Device Flow: responde JSON con este `Accept` y nunca recibe el token.
+const LOGIN_PREFIX: &str = "https://github.com/login/";
 
 pub fn headers_for(url: &str, token: Option<&str>) -> Vec<(&'static str, String)> {
     let mut headers = vec![("User-Agent", "AgentBoard".to_string())];
@@ -37,6 +39,8 @@ pub fn headers_for(url: &str, token: Option<&str>) -> Vec<(&'static str, String)
         if let Some(token) = token {
             headers.push(("Authorization", format!("Bearer {token}")));
         }
+    } else if url.starts_with(LOGIN_PREFIX) {
+        headers.push(("Accept", "application/json".to_string()));
     }
     headers
 }
@@ -129,10 +133,15 @@ pub struct Recorded {
 }
 
 #[cfg(test)]
+type Answers = std::sync::Mutex<std::collections::VecDeque<Result<HttpResponse, NetError>>>;
+
+#[cfg(test)]
 #[derive(Default)]
 pub struct FakeGithubHttp {
     responses: std::collections::HashMap<(&'static str, String), HttpResponse>,
     binaries: std::collections::HashMap<String, BinaryResponse>,
+    /// Respuestas que se consumen en orden; agotadas, fallo de red.
+    sequences: std::collections::HashMap<(&'static str, String), Answers>,
     requests: std::sync::Mutex<Vec<Recorded>>,
 }
 
@@ -153,6 +162,25 @@ impl FakeGithubHttp {
 
     pub fn on_post(self, url: &str, status: u16, body: &str) -> Self {
         self.on("POST", url, status, body)
+    }
+
+    pub fn on_post_sequence(
+        mut self,
+        url: &str,
+        answers: Vec<Result<(u16, &str), NetError>>,
+    ) -> Self {
+        let answers = answers
+            .into_iter()
+            .map(|a| {
+                a.map(|(status, body)| HttpResponse {
+                    status,
+                    body: body.to_string(),
+                })
+            })
+            .collect();
+        self.sequences
+            .insert(("POST", url.to_string()), std::sync::Mutex::new(answers));
+        self
     }
 
     pub fn on_get_bytes(
@@ -192,6 +220,9 @@ impl FakeGithubHttp {
         body: Option<&str>,
     ) -> Result<HttpResponse, NetError> {
         self.record(method, url, headers, body);
+        if let Some(answers) = self.sequences.get(&(method, url.to_string())) {
+            return answers.lock().unwrap().pop_front().unwrap_or(Err(NetError));
+        }
         self.responses
             .get(&(method, url.to_string()))
             .cloned()
@@ -279,6 +310,40 @@ mod tests {
     }
 
     #[test]
+    fn el_inicio_de_sesion_de_github_acepta_json_y_nunca_lleva_el_token() {
+        for url in [
+            "https://github.com/login/device/code",
+            "https://github.com/login/oauth/access_token",
+        ] {
+            let headers = headers_for(url, Some("gho_x"));
+            assert_eq!(
+                headers,
+                vec![
+                    ("User-Agent", "AgentBoard".to_string()),
+                    ("Accept", "application/json".to_string()),
+                ],
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn los_senuelos_del_inicio_de_sesion_solo_llevan_el_user_agent() {
+        for url in [
+            "https://github.com/loginx/device/code",
+            "https://github.com.evil.test/login/device/code",
+            "http://github.com/login/device/code",
+        ] {
+            let headers = headers_for(url, Some("gho_x"));
+            assert_eq!(
+                headers,
+                vec![("User-Agent", "AgentBoard".to_string())],
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
     fn los_senuelos_de_la_api_no_reciben_el_token() {
         for url in [
             "https://api.github.com.evil.test/",
@@ -310,6 +375,20 @@ mod tests {
         let fake = FakeGithubHttp::default().on_get("https://a.test/x", 200, "get");
         assert_eq!(fake.post_json("https://a.test/x", &[], "{}"), Err(NetError));
         assert_eq!(fake.get("https://a.test/y", &[]), Err(NetError));
+    }
+
+    #[test]
+    fn el_fake_responde_en_orden_una_secuencia_y_despues_falla() {
+        let fake = FakeGithubHttp::default().on_post_sequence(
+            "https://a.test/t",
+            vec![Ok((200, "uno")), Err(NetError), Ok((500, "dos"))],
+        );
+        let post = || fake.post_json("https://a.test/t", &[], "{}");
+        assert_eq!(post().map(|r| r.body), Ok("uno".to_string()));
+        assert_eq!(post(), Err(NetError));
+        assert_eq!(post().map(|r| r.status), Ok(500));
+        assert_eq!(post(), Err(NetError));
+        assert_eq!(fake.requests().len(), 4);
     }
 
     #[test]

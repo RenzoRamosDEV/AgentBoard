@@ -8,6 +8,8 @@ import { filterKey, queryStore, useQuery } from "../lib/query";
 
 import { applyAccent, initialAccent } from "../lib/theme";
 import { useUpdater } from "../lib/useUpdater";
+import { ErrorState } from "../components/Card";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import { FirstRun } from "../components/notices";
 import { CommandPalette, paletteItems, usePaletteHotkey, type PaletteAction } from "./CommandPalette";
 import { loadCollapsed, saveCollapsed, Sidebar } from "./Sidebar";
@@ -75,6 +77,9 @@ function Crumbs({ view, nav, onProject }: { view: View; nav: Nav; onProject: () 
     </nav>
   );
 }
+
+/** Identidad de la vista: al cambiar, el límite de errores de la pantalla empieza de cero. */
+const viewKey = (v: View) => [v.screen, v.project?.key ?? "", v.sessionId ?? ""].join("|");
 
 function rememberLang(l: LangSetting, storage: Storage | null) {
   try {
@@ -221,9 +226,11 @@ export function AppShell({
           <Topbar lastUpdate={lastUpdate} onSearch={togglePalette} />
           <main className="content">
             <Crumbs view={view} nav={nav} onProject={() => view.project && nav.openProject(view.project.key, view.project.name)} />
-            <Suspense fallback={<div className="skeleton" style={{ height: 240 }} aria-busy="true" />}>
-              <Screen {...props} />
-            </Suspense>
+            <ErrorBoundary key={viewKey(view)} fallback={(error, reset) => <ErrorState title={t("Algo salió mal")} message={error.message} retry={reset} />}>
+              <Suspense fallback={<div className="skeleton" style={{ height: 240 }} aria-busy="true" />}>
+                <Screen {...props} />
+              </Suspense>
+            </ErrorBoundary>
           </main>
         </div>
         {palette && <PaletteHost onPick={onPick} onClose={() => setPalette(false)} />}

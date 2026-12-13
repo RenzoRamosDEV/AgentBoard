@@ -9,6 +9,7 @@ import "@fontsource/geist-mono/600.css";
 import App from "./app/Root";
 import { reflectVisibility } from "./lib/live";
 import { TrayWindow } from "./tray/TrayWindow";
+import { RootBoundary } from "./components/ErrorBoundary";
 import "./styles/tokens.css";
 import "./styles/app.css";
 
@@ -28,7 +29,7 @@ async function start() {
   const isPanel = params.get("panel") === "1";
   // `?perf=1` en la build `perf`: el arnés mide la app y deja los resultados en el documento.
   const harness = import.meta.env.VITE_MOCK === "1" && params.get("perf") === "1" ? await import("./dev/perfHarness") : null;
-  const app = isPanel ? <TrayWindow /> : <App />;
+  const app = <RootBoundary>{isPanel ? <TrayWindow /> : <App />}</RootBoundary>;
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>{harness ? harness.profiled(app) : app}</React.StrictMode>,
   );

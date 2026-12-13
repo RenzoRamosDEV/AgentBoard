@@ -42,10 +42,10 @@ export function EmptyState({ title, text, action }: EmptyInfo) {
   );
 }
 
-export function ErrorState({ message, retry }: { message: string; retry: () => void }) {
+export function ErrorState({ message, retry, title = t("No se pudieron cargar estos datos") }: { message: string; retry: () => void; title?: string }) {
   return (
     <div className="error-state" role="alert">
-      <p className="error-title">{t("No se pudieron cargar estos datos")}</p>
+      <p className="error-title">{title}</p>
       <p className="error-detail mono">{message}</p>
       <button type="button" className="btn btn-secondary" onClick={retry}>
         {t("Reintentar")}

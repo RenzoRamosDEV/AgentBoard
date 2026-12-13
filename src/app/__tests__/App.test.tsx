@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
@@ -140,5 +140,48 @@ describe("App", () => {
     expect(ajustes).toHaveLength(1);
     fireEvent.click(ajustes[0]);
     expect((await screen.findByTestId("screen")).textContent).toMatch(/^settings/);
+  });
+
+  describe("una pantalla que falla al pintarse", () => {
+    let failing = true;
+    function Broken() {
+      if (failing) throw new Error("names.join is not a function");
+      return <div data-testid="screen">recuperada</div>;
+    }
+    const mountBroken = (storage = memStorage({ "agentboard.screen": "agent", language: "es" })) =>
+      render(<AppShell screens={{ ...screens, agent: Broken }} details={details} listen={fakeListen().listen} storage={storage} />);
+    let consoleError: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      failing = true;
+      consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("muestra el estado de error en su sitio, con la navegación visible, y lo registra", async () => {
+      mountBroken();
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toContain("Algo salió mal");
+      expect(alert.textContent).toContain("names.join is not a function");
+      expect(alert.closest("main")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Precios" })).toBeTruthy();
+      expect(screen.getByRole("radiogroup", { name: "Periodo" })).toBeTruthy();
+      expect(consoleError.mock.calls.some((args: unknown[]) => args.some((a) => a instanceof Error && a.message === "names.join is not a function"))).toBe(true);
+    });
+
+    it("al cambiar de pantalla se ve normal", async () => {
+      mountBroken();
+      await screen.findByRole("alert");
+      fireEvent.click(screen.getByRole("button", { name: "Precios" }));
+      expect((await screen.findByTestId("screen")).textContent).toMatch(/^pricing/);
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("«Reintentar» vuelve a pintar la pantalla", async () => {
+      mountBroken();
+      const alert = await screen.findByRole("alert");
+      failing = false;
+      fireEvent.click(within(alert).getByRole("button", { name: "Reintentar" }));
+      expect((await screen.findByTestId("screen")).textContent).toBe("recuperada");
+    });
   });
 });

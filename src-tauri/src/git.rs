@@ -2,8 +2,10 @@
 //! interfaz: el resumen siempre está vacío hasta que llegue la lectura de los repos.
 
 mod cli;
+mod process;
 
 pub use cli::{GitCli, GitError};
+pub use process::ProcessGit;
 
 use serde::Serialize;
 

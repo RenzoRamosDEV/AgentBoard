@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barGap, contribLevel, heatLevel, movingAverage7, niceMax, ticks, topAndRest } from "../chart";
+import { barGap, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, ticks, topAndRest } from "../chart";
 
 describe("niceMax", () => {
   it.each([
@@ -88,4 +88,15 @@ describe("topAndRest", () => {
   });
   it("sin resto si caben", () => expect(topAndRest(items.slice(0, 4), 4, "Resto")).toHaveLength(4));
   it("con 5 elementos el quinto también va a Resto", () => expect(topAndRest(items.slice(0, 5), 4, "Resto").at(-1)).toEqual({ key: "__rest", label: "Resto", value: 1 }));
+});
+
+describe("sparkPaths", () => {
+  it("serie vacía: sin trazos", () => expect(sparkPaths([], 220, 40)).toEqual({ line: "", area: "" }));
+  it("un punto: centrado y en lo alto", () =>
+    expect(sparkPaths([5], 220, 40)).toEqual({ line: "M110.0,4.0", area: "M0,40L110.0,4.0L220,40Z" }));
+  it("todos ceros: línea plana pegada al suelo", () =>
+    expect(sparkPaths([0, 0, 0], 220, 40)).toEqual({ line: "M0.0,38.0L110.0,38.0L220.0,38.0", area: "M0,40L0.0,38.0L110.0,38.0L220.0,38.0L220,40Z" }));
+  it("valores normales: el máximo arriba, el cero abajo y proporcional en medio", () =>
+    expect(sparkPaths([0, 2, 1], 220, 40)).toEqual({ line: "M0.0,38.0L110.0,4.0L220.0,21.0", area: "M0,40L0.0,38.0L110.0,4.0L220.0,21.0L220,40Z" }));
+  it("respeta el ancho y el alto pedidos", () => expect(sparkPaths([1, 1], 100, 20).line).toBe("M0.0,4.0L100.0,4.0"));
 });

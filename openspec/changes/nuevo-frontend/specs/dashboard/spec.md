@@ -19,11 +19,15 @@ Al pulsar una barra de «Coste por día», la tabla SHALL mostrar solo ese día 
 - **THEN** la tabla muestra solo el 4 de diciembre y «Filtrado por día: 4 dic»
 
 ### Requirement: Pantalla Por agente
-Por agente SHALL mostrar el reparto del gasto entre agentes, una tarjeta por agente detectado (carpeta de logs, coste, % del total, llamadas, sesiones, acierto de caché y errores) y una comparativa con coste, % del total, sesiones, llamadas, coste por sesión, caché, tasa de error y número de modelos de cada agente, con fila de totales. Un agente oculto por el filtro SHALL ofrecer «Incluir».
+Por agente SHALL mostrar el reparto del gasto entre agentes en una barra segmentada con el total, una tarjeta por agente detectado (carpeta de logs, coste, «{pct} del total», minigráfico del gasto diario del agente en el periodo, llamadas, sesiones, acierto de caché y errores) y una comparativa con coste, % del total, sesiones, llamadas, coste por sesión, caché, tasa de error y los modelos de cada agente, con fila de totales. Un agente oculto por el filtro SHALL ofrecer «Incluir» y su tarjeta SHALL verse atenuada.
 
 #### Scenario: Agente excluido
 - **WHEN** Codex está oculto en el filtro de agentes
 - **THEN** su tarjeta indica «Excluido por el filtro de agentes» y «Incluir» lo vuelve a mostrar
+
+#### Scenario: Minigráfico de gasto
+- **WHEN** Claude Code gastó $10, $30 y $11.90 en los tres últimos días del periodo
+- **THEN** su tarjeta dibuja un área y una línea de su color con un punto por día del periodo, el máximo arriba y los días sin gasto abajo
 
 ### Requirement: Pantalla Por modelo
 Por modelo SHALL mostrar el reparto del gasto (4 modelos principales y resto), el porcentaje de turnos de edición y de acierto a la primera por modelo («sin datos suficientes» si no hay), y un ranking por coste con llamadas, sesiones, coste por llamada, caché, turnos de edición y acierto a la primera. Un modelo sin precio SHALL indicar «Sin precio» y que no suma al total; uno local, «Local · gratis».

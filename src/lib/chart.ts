@@ -43,3 +43,12 @@ export function topAndRest<T extends { key: string; label: string; value: number
   const rest = sorted.slice(n);
   return rest.length ? [...top, { key: "__rest", label: restLabel, value: rest.reduce((a, x) => a + x.value, 0) }] : top;
 }
+
+/** Línea y área de un minigráfico de `w`×`h`: el máximo a 4 px del borde superior y el cero a 2 px del inferior. */
+export function sparkPaths(values: number[], w: number, h: number): { line: string; area: string } {
+  if (!values.length) return { line: "", area: "" };
+  const max = Math.max(...values) || 1;
+  const n = values.length;
+  const pts = values.map((v, i) => `${(n === 1 ? w / 2 : (i / (n - 1)) * w).toFixed(1)},${(h - 2 - (v / max) * (h - 6)).toFixed(1)}`);
+  return { line: `M${pts.join("L")}`, area: `M0,${h}L${pts.join("L")}L${w},${h}Z` };
+}

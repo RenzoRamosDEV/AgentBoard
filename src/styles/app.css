@@ -533,9 +533,20 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .insight-title { margin: 0; font-size: 13.5px; font-weight: 600; }
 .insight-text { margin: 0 0 6px; font-size: 12.5px; color: var(--text-secondary); }
 .filter-note { display: inline-flex; align-items: center; gap: 8px; font-size: var(--fs-label); color: var(--accent); }
-.agent-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
-.agent-card-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; min-width: 0; }
-.agent-excluded { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.agent-split { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; }
+.agent-split-head { display: flex; justify-content: space-between; font-size: var(--fs-label); color: var(--text-label); font-variant-numeric: tabular-nums; }
+.seg-bar { display: flex; height: 10px; gap: 2px; border-radius: 99px; overflow: hidden; }
+.agent-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+.agent-card { display: flex; flex-direction: column; gap: 12px; }
+.agent-card-off { opacity: 0.45; }
+.agent-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.agent-card-figure { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-size: var(--fs-label); font-variant-numeric: tabular-nums; }
+.agent-card-cost { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; color: var(--accent); }
+.agent-spark { display: block; width: 100%; height: 40px; }
+.facts.agent-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--border); padding-top: 12px; font-variant-numeric: tabular-nums; }
+.facts.agent-facts dd { font-size: 13.5px; font-weight: 400; }
+.agent-models { display: inline-block; max-width: 240px; vertical-align: bottom; font-size: var(--fs-label); }
+.agent-excluded { flex: 1; min-height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; border: 1px dashed var(--border-strong); border-radius: 8px; padding: 12px; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin: 0; }
 .facts dt { font-size: var(--fs-label); color: var(--text-label); }
 .facts dd { margin: 2px 0 0; font-weight: 500; }

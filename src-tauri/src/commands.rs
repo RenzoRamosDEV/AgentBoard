@@ -233,7 +233,7 @@ fn git_overview_at(
     crate::git::overview(conn, git, filter, tz, clock())
 }
 
-/// Perfil de GitHub de la cuenta de los ajustes; `None` = sin cuenta.
+/// Perfil de GitHub de la cuenta conectada; `None` = sin cuenta.
 #[tauri::command]
 #[tracing::instrument(name = "cmd.get_github_profile", level = "info", skip_all)]
 pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::GithubProfile>> {
@@ -241,6 +241,7 @@ pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::
     run_blocking(move || {
         github_profile_for(
             &settings::load(),
+            &crate::github::secrets::KeyringStore::default(),
             &crate::github::http::ReqwestGithubHttp::new(),
             crate::db::data_dir().as_deref(),
             force,
@@ -255,6 +256,7 @@ pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::
 /// de datos; si no, `github-cache.json` en `data_dir`.
 fn github_profile_for(
     settings: &Settings,
+    store: &dyn crate::github::secrets::SecretStore,
     http: &dyn crate::github::http::GithubHttp,
     data_dir: Option<&std::path::Path>,
     force: bool,
@@ -270,15 +272,11 @@ fn github_profile_for(
         }
         _ => MemoryCache::global(),
     };
-    crate::github::profile(
-        http,
-        cache,
-        settings.github_user.as_deref(),
-        settings.github_token.as_deref(),
-        force,
-        now,
-    )
-    .map_err(|e| e.to_string())
+    let account = match (settings.github_user, store.get()) {
+        (Some(login), Ok(Some(token))) => Some(crate::github::Account { login, token }),
+        _ => None,
+    };
+    crate::github::profile(http, cache, account.as_ref(), force, now).map_err(|e| e.to_string())
 }
 
 /// Con «Solo memoria» no debe quedar en disco el perfil de GitHub cacheado.
@@ -525,9 +523,10 @@ mod tests {
     mod github_profile {
         use super::*;
         use crate::github::http::FakeGithubHttp;
+        use crate::github::secrets::MemorySecretStore;
 
-        const USER_URL: &str = "https://api.github.com/users/octocat";
-        const HTML_URL: &str = "https://github.com/users/octocat/contributions";
+        const USER_URL: &str = "https://api.github.com/user";
+        const GRAPHQL_URL: &str = "https://api.github.com/graphql";
 
         fn settings(user: Option<&str>, memory_only: bool) -> Settings {
             Settings {
@@ -540,19 +539,25 @@ mod tests {
         fn working_http() -> FakeGithubHttp {
             FakeGithubHttp::default()
                 .on_get(USER_URL, 200, include_str!("github/fixtures/user.json"))
-                .on_get(
-                    HTML_URL,
+                .on_post(
+                    GRAPHQL_URL,
                     200,
-                    include_str!("github/fixtures/contributions-exact.html"),
+                    include_str!("github/fixtures/graphql-calendar.json"),
                 )
+        }
+
+        fn token() -> MemorySecretStore {
+            MemorySecretStore::with("gho_x")
         }
 
         #[test]
         fn en_disco_guarda_github_cache_json_en_la_carpeta_de_datos() {
             let dir = tempfile::tempdir().unwrap();
+            let http = working_http();
             let profile = github_profile_for(
                 &settings(Some("octocat"), false),
-                &working_http(),
+                &token(),
+                &http,
                 Some(dir.path()),
                 false,
                 7,
@@ -561,6 +566,9 @@ mod tests {
             .unwrap();
             assert_eq!((profile.login.as_str(), profile.fetched_at), ("octocat", 7));
             assert!(dir.path().join("github-cache.json").is_file());
+            assert!(http.requests()[0]
+                .headers
+                .contains(&("Authorization", "Bearer gho_x".to_string())));
         }
 
         #[test]
@@ -568,6 +576,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let profile = github_profile_for(
                 &settings(Some("octocat"), true),
+                &token(),
                 &working_http(),
                 Some(dir.path()),
                 true,
@@ -579,14 +588,26 @@ mod tests {
         }
 
         #[test]
-        fn sin_usuario_o_con_usuario_en_blanco_no_hay_perfil() {
+        fn sin_cuenta_conectada_no_hay_perfil_ni_peticiones() {
             let dir = tempfile::tempdir().unwrap();
-            for user in [None, Some("  ")] {
+            let cases: [(Option<&str>, MemorySecretStore); 4] = [
+                (None, token()),
+                (Some("  "), token()),
+                (Some("octocat"), MemorySecretStore::default()),
+                (Some("octocat"), MemorySecretStore::failing()),
+            ];
+            for (user, store) in cases {
                 let http = working_http();
-                let result =
-                    github_profile_for(&settings(user, false), &http, Some(dir.path()), false, 7);
-                assert_eq!(result, Ok(None));
-                assert!(http.requests().is_empty());
+                let result = github_profile_for(
+                    &settings(user, false),
+                    &store,
+                    &http,
+                    Some(dir.path()),
+                    false,
+                    7,
+                );
+                assert_eq!(result, Ok(None), "{user:?}");
+                assert!(http.requests().is_empty(), "{user:?}");
             }
         }
 
@@ -595,6 +616,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let result = github_profile_for(
                 &settings(Some("octocat"), false),
+                &token(),
                 &FakeGithubHttp::default(),
                 Some(dir.path()),
                 false,

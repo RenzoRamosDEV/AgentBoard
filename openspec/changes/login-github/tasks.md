@@ -60,9 +60,9 @@ Reglas para todo el cambio (no son tareas):
 
 ## 8. Perfil autenticado
 
-- [ ] 8.1 Rojo: adaptar los tests de `github::profile` — sin cuenta o `githubUser` sin token → `None` sin red; con cuenta pide `https://api.github.com/user` (ninguna URL con el login) y GraphQL con cuerpo golden de `viewer` sin variables; ninguna petición a `https://github.com/users/`; avatar sin `Authorization`; caché por login sin cambios; token fuera de registros, caché y errores
-- [ ] 8.2 Verde: `profile(http, cache, account, force, now)`; `get_github_profile` obtiene el token de `KeyringStore`; eliminar parseo HTML, tabla `data-level`, fixtures `contributions-*.html` y tests asociados; verificar `cargo test github commands`
-- [ ] 8.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): perfil y calendario con la cuenta conectada`
+- [x] 8.1 Rojo: adaptar los tests de `github::profile` — sin cuenta o `githubUser` sin token → `None` sin red; con cuenta pide `https://api.github.com/user` (ninguna URL con el login) y GraphQL con cuerpo golden de `viewer` sin variables; ninguna petición a `https://github.com/users/`; avatar sin `Authorization`; caché por login sin cambios; token fuera de registros, caché y errores
+- [x] 8.2 Verde: `profile(http, cache, account, force, now)`; `get_github_profile` obtiene el token de `KeyringStore`; eliminar parseo HTML, tabla `data-level`, fixtures `contributions-*.html` y tests asociados; verificar `cargo test github commands`
+- [x] 8.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): perfil y calendario con la cuenta conectada`
 
 ## 9. Comandos Tauri
 

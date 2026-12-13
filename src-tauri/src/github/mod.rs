@@ -1,4 +1,4 @@
-//! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
+//! Cuenta de GitHub conectada: inicio de sesión, perfil y calendario de contribuciones.
 
 pub mod account;
 mod avatar;
@@ -36,7 +36,7 @@ pub struct GithubProfile {
     pub total_last_year: i64,
     pub current_streak: i64,
     pub longest_streak: i64,
-    /// Calendario reconstruido a partir de `data-level` sin token: cifras aproximadas.
+    /// Se mantiene en el contrato; el calendario de GraphQL es exacto y siempre vale `false`.
     pub approximate: bool,
     pub fetched_at: i64,
     /// Datos de la caché porque la última petición falló.
@@ -68,31 +68,45 @@ impl std::fmt::Display for GithubError {
 }
 
 const CACHE_TTL_MS: i64 = 3_600_000;
+const USER_URL: &str = "https://api.github.com/user";
 const GRAPHQL_URL: &str = "https://api.github.com/graphql";
 
-/// `None` sin usuario configurado. Con caché fresca del mismo login (y sin `force`) no hay red;
+/// Cuenta conectada: login de los ajustes y token del almacén de credenciales.
+#[derive(Clone, PartialEq)]
+pub struct Account {
+    pub login: String,
+    pub token: String,
+}
+
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Account")
+            .field("login", &self.login)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `None` sin cuenta conectada. Con caché fresca del mismo login (y sin `force`) no hay red;
 /// si la descarga falla por red, 5xx o límite, se sirve la caché antigua marcada `stale`.
 pub fn profile(
     http: &dyn GithubHttp,
     cache: &dyn ProfileCache,
-    user: Option<&str>,
-    token: Option<&str>,
+    account: Option<&Account>,
     force: bool,
     now: i64,
 ) -> Result<Option<GithubProfile>, GithubError> {
-    let Some(user) = user else {
+    let Some(account) = account else {
         return Ok(None);
     };
-    if !crate::settings::is_github_login(user) {
-        return Err(GithubError::Message("usuario de GitHub no válido".into()));
-    }
-    let cached = cache.load().filter(|c| c.login.eq_ignore_ascii_case(user));
+    let cached = cache
+        .load()
+        .filter(|c| c.login.eq_ignore_ascii_case(&account.login));
     if let Some(cached) = &cached {
         if !force && now - cached.fetched_at < CACHE_TTL_MS {
             return Ok(Some(cached.profile.clone()));
         }
     }
-    match download(http, user, token, now) {
+    match download(http, &account.token, now) {
         Ok(profile) => {
             let entry = CachedProfile {
                 login: profile.login.clone(),
@@ -135,35 +149,19 @@ fn checked(response: Result<HttpResponse, NetError>) -> Result<String, Failure> 
     Ok(response.body)
 }
 
-fn download(
-    http: &dyn GithubHttp,
-    user: &str,
-    token: Option<&str>,
-    now: i64,
-) -> Result<GithubProfile, Failure> {
-    let user_url = format!("https://api.github.com/users/{user}");
+fn download(http: &dyn GithubHttp, token: &str, now: i64) -> Result<GithubProfile, Failure> {
     let rest = parse::parse_user(&checked(
-        http.get(&user_url, &headers_for(&user_url, token)),
+        http.get(USER_URL, &headers_for(USER_URL, Some(token))),
     )?)?;
     let avatar_data_url = rest
         .avatar_url
         .as_deref()
         .and_then(|url| download_avatar(http, url));
-    let calendar = match token {
-        Some(_) => parse::Calendar {
-            days: parse::parse_graphql(&checked(http.post_json(
-                GRAPHQL_URL,
-                &headers_for(GRAPHQL_URL, token),
-                &parse::graphql_body(user),
-            ))?)?,
-            approximate: false,
-        },
-        None => {
-            let url = format!("https://github.com/users/{user}/contributions");
-            parse::parse_contributions(&checked(http.get(&url, &headers_for(&url, token)))?)?
-        }
-    };
-    let days = calendar::normalize(calendar.days);
+    let days = calendar::normalize(parse::parse_graphql(&checked(http.post_json(
+        GRAPHQL_URL,
+        &headers_for(GRAPHQL_URL, Some(token)),
+        &parse::graphql_body(),
+    ))?)?);
     let (current_streak, longest_streak) = calendar::streaks(&days);
     Ok(GithubProfile {
         login: rest.login,
@@ -175,7 +173,7 @@ fn download(
         days,
         current_streak,
         longest_streak,
-        approximate: calendar.approximate,
+        approximate: false,
         fetched_at: now,
         stale: false,
         avatar_data_url,
@@ -239,13 +237,12 @@ mod profile_tests {
 
     const NOW: i64 = 1_765_000_000_000;
     const HOUR: i64 = 3_600_000;
-    const USER_URL: &str = "https://api.github.com/users/octocat";
-    const HTML_URL: &str = "https://github.com/users/octocat/contributions";
+    const USER_URL: &str = "https://api.github.com/user";
     const GRAPHQL_URL: &str = "https://api.github.com/graphql";
     const AVATAR_URL: &str = "https://avatars.githubusercontent.com/u/1?v=4&s=96";
     const USER_JSON: &str = include_str!("fixtures/user.json");
-    const HTML: &str = include_str!("fixtures/contributions-exact.html");
     const GRAPHQL: &str = include_str!("fixtures/graphql-calendar.json");
+    const VIEWER_BODY: &str = r#"{"query":"query{viewer{contributionsCollection{contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}}}}"}"#;
 
     fn day(date: &str, count: i64) -> ContributionDay {
         ContributionDay {
@@ -254,16 +251,36 @@ mod profile_tests {
         }
     }
 
-    /// Perfil que sale de `user.json` y `contributions-exact.html`.
-    fn expected_without_token(fetched_at: i64) -> GithubProfile {
+    fn account() -> Account {
+        Account {
+            login: "octocat".into(),
+            token: "gho_x".into(),
+        }
+    }
+
+    fn run(
+        http: &FakeGithubHttp,
+        cache: &dyn ProfileCache,
+        force: bool,
+    ) -> Result<Option<GithubProfile>, GithubError> {
+        profile(http, cache, Some(&account()), force, NOW)
+    }
+
+    /// Perfil que sale de `user.json` y `graphql-calendar.json`.
+    fn expected(fetched_at: i64) -> GithubProfile {
         GithubProfile {
             login: "octocat".into(),
             name: Some("The Octocat".into()),
             bio: Some("Ejemplo".into()),
             public_repos: 8,
             followers: 3,
-            days: vec![day("2026-12-03", 12), day("2026-12-04", 0)],
-            total_last_year: 12,
+            days: vec![
+                day("2026-11-29", 0),
+                day("2026-11-30", 2),
+                day("2026-12-03", 12),
+                day("2026-12-04", 0),
+            ],
+            total_last_year: 14,
             current_streak: 1,
             longest_streak: 1,
             approximate: false,
@@ -273,14 +290,7 @@ mod profile_tests {
         }
     }
 
-    fn without_token() -> FakeGithubHttp {
-        FakeGithubHttp::default()
-            .on_get(USER_URL, 200, USER_JSON)
-            .on_get_bytes(AVATAR_URL, 200, Some("image/png"), b"foo")
-            .on_get(HTML_URL, 200, HTML)
-    }
-
-    fn with_token() -> FakeGithubHttp {
+    fn connected() -> FakeGithubHttp {
         FakeGithubHttp::default()
             .on_get(USER_URL, 200, USER_JSON)
             .on_get_bytes(AVATAR_URL, 200, Some("image/png"), b"foo")
@@ -289,7 +299,7 @@ mod profile_tests {
 
     fn cache_with(login: &str, fetched_at: i64) -> MemoryCache {
         let cache = MemoryCache::default();
-        let mut profile = expected_without_token(fetched_at);
+        let mut profile = expected(fetched_at);
         profile.login = login.into();
         profile.bio = Some("de la caché".into());
         cache
@@ -313,91 +323,29 @@ mod profile_tests {
         request.headers.iter().any(|(k, _)| *k == "Authorization")
     }
 
+    #[test]
+    fn el_debug_de_la_cuenta_oculta_el_token() {
+        let debug = format!("{:?}", account());
+        assert!(debug.contains("octocat"), "{debug}");
+        assert!(!debug.contains("gho_x"), "{debug}");
+    }
+
     mod orchestration {
         use super::*;
 
         #[test]
-        fn sin_usuario_no_hay_perfil_ni_peticiones() {
-            let http = without_token();
-            let result = profile(&http, &cache_with("octocat", NOW), None, None, false, NOW);
+        fn sin_cuenta_no_hay_perfil_ni_peticiones_ni_cache() {
+            let http = connected();
+            let result = profile(&http, &cache_with("octocat", NOW), None, false, NOW);
             assert_eq!(result, Ok(None));
             assert!(http.requests().is_empty());
         }
 
         #[test]
-        fn un_usuario_no_valido_se_rechaza_sin_peticiones() {
-            for user in ["octo/../x", "-octo"] {
-                let http = without_token();
-                let result = profile(&http, &MemoryCache::default(), Some(user), None, false, NOW);
-                assert_eq!(
-                    result,
-                    Err(GithubError::Message("usuario de GitHub no válido".into())),
-                    "{user}"
-                );
-                assert!(http.requests().is_empty(), "{user}");
-            }
-        }
-
-        #[test]
-        fn sin_token_pide_el_perfil_y_la_pagina_de_contribuciones() {
-            let http = without_token();
+        fn con_cuenta_pide_el_usuario_autenticado_y_el_calendario_de_viewer() {
+            let http = connected();
             let cache = MemoryCache::default();
-            let result = profile(&http, &cache, Some("octocat"), None, false, NOW);
-            assert_eq!(result, Ok(Some(expected_without_token(NOW))));
-            assert_eq!(
-                urls(&http),
-                [
-                    ("GET", USER_URL.to_string()),
-                    ("GET", AVATAR_URL.to_string()),
-                    ("GET", HTML_URL.to_string())
-                ]
-            );
-            assert!(!http.requests().iter().any(has_authorization));
-            for request in &http.requests()[1..] {
-                assert_eq!(request.headers, [("User-Agent", "AgentBoard".to_string())]);
-            }
-            assert_eq!(
-                cache.load(),
-                Some(CachedProfile {
-                    login: "octocat".into(),
-                    fetched_at: NOW,
-                    profile: expected_without_token(NOW),
-                })
-            );
-        }
-
-        #[test]
-        fn con_token_pide_el_calendario_por_graphql_y_solo_a_la_api() {
-            let http = with_token();
-            let result = profile(
-                &http,
-                &MemoryCache::default(),
-                Some("octocat"),
-                Some("ghp_x"),
-                false,
-                NOW,
-            )
-            .unwrap()
-            .unwrap();
-            assert_eq!(
-                result.days,
-                vec![
-                    day("2026-11-29", 0),
-                    day("2026-11-30", 2),
-                    day("2026-12-03", 12),
-                    day("2026-12-04", 0),
-                ]
-            );
-            assert_eq!(
-                (
-                    result.total_last_year,
-                    result.current_streak,
-                    result.longest_streak
-                ),
-                (14, 1, 1)
-            );
-            assert!(!result.approximate);
-            let requests = http.requests();
+            assert_eq!(run(&http, &cache, false), Ok(Some(expected(NOW))));
             assert_eq!(
                 urls(&http),
                 [
@@ -406,56 +354,38 @@ mod profile_tests {
                     ("POST", GRAPHQL_URL.to_string())
                 ]
             );
+            let requests = http.requests();
             let with_authorization: Vec<bool> = requests.iter().map(has_authorization).collect();
             assert_eq!(with_authorization, [true, false, true]);
+            assert!(requests[0]
+                .headers
+                .contains(&("Authorization", "Bearer gho_x".to_string())));
             assert_eq!(
-                result.avatar_data_url.as_deref(),
-                Some("data:image/png;base64,Zm9v")
+                requests[1].headers,
+                [("User-Agent", "AgentBoard".to_string())]
             );
+            assert_eq!(requests[2].body.as_deref(), Some(VIEWER_BODY));
+            assert!(requests.iter().all(|r| !r.url.contains("octocat")));
+            assert!(requests
+                .iter()
+                .all(|r| !r.url.starts_with("https://github.com/users/")));
             assert_eq!(
-                requests[2].body.as_deref(),
-                Some(parse::graphql_body("octocat").as_str())
-            );
-        }
-
-        #[test]
-        fn el_calendario_aproximado_se_marca() {
-            let http = FakeGithubHttp::default()
-                .on_get(USER_URL, 200, USER_JSON)
-                .on_get(
-                    HTML_URL,
-                    200,
-                    include_str!("fixtures/contributions-missing-tooltip.html"),
-                );
-            let result = profile(
-                &http,
-                &MemoryCache::default(),
-                Some("octocat"),
-                None,
-                false,
-                NOW,
-            )
-            .unwrap()
-            .unwrap();
-            assert!(result.approximate);
-            assert_eq!(
-                result.days,
-                vec![day("2026-12-03", 7), day("2026-12-04", 0)]
+                cache.load(),
+                Some(CachedProfile {
+                    login: "octocat".into(),
+                    fetched_at: NOW,
+                    profile: expected(NOW),
+                })
             );
         }
 
         #[test]
         fn perfil_inexistente_no_pide_el_calendario() {
             let http = FakeGithubHttp::default().on_get(USER_URL, 404, "{}");
-            let result = profile(
-                &http,
-                &MemoryCache::default(),
-                Some("octocat"),
-                None,
-                false,
-                NOW,
+            assert_eq!(
+                run(&http, &MemoryCache::default(), false),
+                Err(GithubError::NotFound)
             );
-            assert_eq!(result, Err(GithubError::NotFound));
             assert_eq!(urls(&http), [("GET", USER_URL.to_string())]);
         }
 
@@ -469,62 +399,18 @@ mod profile_tests {
         }
     }
 
-    /// Red real contra el usuario público `octocat`, sin token. Manual:
-    /// `cargo test --lib perfil_real_de_octocat -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "usa la red real"]
-    fn perfil_real_de_octocat() {
-        let now = chrono::Utc::now().timestamp_millis();
-        let http = http::ReqwestGithubHttp::new();
-        let real = profile(
-            &http,
-            &MemoryCache::default(),
-            Some("octocat"),
-            None,
-            true,
-            now,
-        )
-        .expect("perfil de octocat")
-        .expect("con usuario hay perfil");
-        let avatar = real.avatar_data_url.as_deref().unwrap_or("");
-        println!(
-            "login={} repos={} seguidores={} dias={} total={} rachas=({}, {}) aprox={} avatar={}…",
-            real.login,
-            real.public_repos,
-            real.followers,
-            real.days.len(),
-            real.total_last_year,
-            real.current_streak,
-            real.longest_streak,
-            real.approximate,
-            &avatar[..avatar.len().min(40)],
-        );
-        assert_eq!(real.login, "octocat");
-        assert!(real.days.len() >= 365, "{}", real.days.len());
-        assert!(avatar.starts_with("data:image/"), "{avatar:.40}");
-    }
-
     mod avatar_download {
         use super::*;
 
         fn avatar_of(http: &FakeGithubHttp) -> GithubProfile {
-            profile(
-                http,
-                &MemoryCache::default(),
-                Some("octocat"),
-                None,
-                true,
-                NOW,
-            )
-            .unwrap()
-            .unwrap()
+            run(http, &MemoryCache::default(), true).unwrap().unwrap()
         }
 
         fn with_avatar(status: u16, content_type: Option<&str>, bytes: &[u8]) -> FakeGithubHttp {
             FakeGithubHttp::default()
                 .on_get(USER_URL, 200, USER_JSON)
                 .on_get_bytes(AVATAR_URL, status, content_type, bytes)
-                .on_get(HTML_URL, 200, HTML)
+                .on_post(GRAPHQL_URL, 200, GRAPHQL)
         }
 
         #[test]
@@ -535,15 +421,14 @@ mod profile_tests {
                 with_avatar(200, Some("image/png"), &vec![0; 262_145]),
                 FakeGithubHttp::default()
                     .on_get(USER_URL, 200, USER_JSON)
-                    .on_get(HTML_URL, 200, HTML),
+                    .on_post(GRAPHQL_URL, 200, GRAPHQL),
             ];
             for http in failures {
-                let result = avatar_of(&http);
                 assert_eq!(
-                    result,
+                    avatar_of(&http),
                     GithubProfile {
                         avatar_data_url: None,
-                        ..expected_without_token(NOW)
+                        ..expected(NOW)
                     }
                 );
             }
@@ -557,11 +442,14 @@ mod profile_tests {
             );
             let http = FakeGithubHttp::default()
                 .on_get(USER_URL, 200, &user)
-                .on_get(HTML_URL, 200, HTML);
+                .on_post(GRAPHQL_URL, 200, GRAPHQL);
             assert_eq!(avatar_of(&http).avatar_data_url, None);
             assert_eq!(
                 urls(&http),
-                [("GET", USER_URL.to_string()), ("GET", HTML_URL.to_string())]
+                [
+                    ("GET", USER_URL.to_string()),
+                    ("POST", GRAPHQL_URL.to_string())
+                ]
             );
         }
 
@@ -571,7 +459,7 @@ mod profile_tests {
                 r#"{"login":"octocat","name":null,"bio":null,"public_repos":0,"followers":0}"#;
             let http = FakeGithubHttp::default()
                 .on_get(USER_URL, 200, user)
-                .on_get(HTML_URL, 200, HTML);
+                .on_post(GRAPHQL_URL, 200, GRAPHQL);
             assert_eq!(avatar_of(&http).avatar_data_url, None);
             assert_eq!(http.requests().len(), 2);
         }
@@ -579,9 +467,9 @@ mod profile_tests {
         #[test]
         fn el_avatar_se_guarda_en_la_cache_y_vuelve_sin_red() {
             let cache = MemoryCache::default();
-            profile(&without_token(), &cache, Some("octocat"), None, false, NOW).unwrap();
+            run(&connected(), &cache, false).unwrap();
             let offline = FakeGithubHttp::default();
-            let cached = profile(&offline, &cache, Some("octocat"), None, false, NOW + 1)
+            let cached = profile(&offline, &cache, Some(&account()), false, NOW + 1)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -595,17 +483,9 @@ mod profile_tests {
     mod cache_policy {
         use super::*;
 
-        fn run(
-            http: &FakeGithubHttp,
-            cache: &MemoryCache,
-            force: bool,
-        ) -> Result<Option<GithubProfile>, GithubError> {
-            profile(http, cache, Some("octocat"), None, force, NOW)
-        }
-
         #[test]
         fn una_cache_fresca_se_devuelve_sin_peticiones() {
-            let http = without_token();
+            let http = connected();
             let cache = cache_with("octocat", NOW - (HOUR - 1));
             let result = run(&http, &cache, false).unwrap().unwrap();
             assert_eq!(result.bio.as_deref(), Some("de la caché"));
@@ -615,29 +495,23 @@ mod profile_tests {
 
         #[test]
         fn una_cache_de_una_hora_se_renueva() {
-            let http = without_token();
+            let http = connected();
             let cache = cache_with("octocat", NOW - HOUR);
-            assert_eq!(
-                run(&http, &cache, false),
-                Ok(Some(expected_without_token(NOW)))
-            );
+            assert_eq!(run(&http, &cache, false), Ok(Some(expected(NOW))));
             assert_eq!(cache.load().unwrap().fetched_at, NOW);
         }
 
         #[test]
         fn forzar_ignora_la_cache_fresca() {
-            let http = without_token();
+            let http = connected();
             let cache = cache_with("octocat", NOW - 1);
-            assert_eq!(
-                run(&http, &cache, true),
-                Ok(Some(expected_without_token(NOW)))
-            );
+            assert_eq!(run(&http, &cache, true), Ok(Some(expected(NOW))));
             assert_eq!(http.requests().len(), 3);
         }
 
         #[test]
         fn la_cache_no_distingue_mayusculas_del_login() {
-            let http = without_token();
+            let http = connected();
             let cache = cache_with("OctoCat", NOW - 1);
             let result = run(&http, &cache, false).unwrap().unwrap();
             assert_eq!(result.login, "OctoCat");
@@ -646,12 +520,9 @@ mod profile_tests {
 
         #[test]
         fn la_cache_de_otro_usuario_se_ignora_y_se_sustituye() {
-            let http = without_token();
+            let http = connected();
             let cache = cache_with("hubot", NOW - 1);
-            assert_eq!(
-                run(&http, &cache, false),
-                Ok(Some(expected_without_token(NOW)))
-            );
+            assert_eq!(run(&http, &cache, false), Ok(Some(expected(NOW))));
             assert_eq!(cache.load().unwrap().login, "octocat");
         }
 
@@ -676,7 +547,7 @@ mod profile_tests {
             stale_from_cache(
                 FakeGithubHttp::default()
                     .on_get(USER_URL, 200, USER_JSON)
-                    .on_get(HTML_URL, 503, ""),
+                    .on_post(GRAPHQL_URL, 503, ""),
             );
         }
 
@@ -711,14 +582,7 @@ mod profile_tests {
                 .on_get(USER_URL, 200, USER_JSON)
                 .on_post(GRAPHQL_URL, 401, "");
             assert_eq!(
-                profile(
-                    &graphql_401,
-                    &old(),
-                    Some("octocat"),
-                    Some("ghp_x"),
-                    false,
-                    NOW
-                ),
+                run(&graphql_401, &old(), false),
                 Err(GithubError::Unauthorized)
             );
             let graphql_404 = FakeGithubHttp::default()
@@ -728,17 +592,7 @@ mod profile_tests {
                     200,
                     include_str!("fixtures/graphql-not-found.json"),
                 );
-            assert_eq!(
-                profile(
-                    &graphql_404,
-                    &old(),
-                    Some("octocat"),
-                    Some("ghp_x"),
-                    false,
-                    NOW
-                ),
-                Err(GithubError::NotFound)
-            );
+            assert_eq!(run(&graphql_404, &old(), false), Err(GithubError::NotFound));
         }
 
         #[test]
@@ -753,29 +607,15 @@ mod profile_tests {
 
     mod privacy {
         use super::*;
-        use std::sync::{Arc, Mutex};
-
-        #[derive(Clone, Default)]
-        struct Captured(Arc<Mutex<Vec<u8>>>);
-
-        impl std::io::Write for Captured {
-            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-                self.0.lock().unwrap().extend_from_slice(buf);
-                Ok(buf.len())
-            }
-            fn flush(&mut self) -> std::io::Result<()> {
-                Ok(())
-            }
-        }
 
         fn scenarios() -> Vec<FakeGithubHttp> {
             vec![
-                with_token(),
+                connected(),
                 FakeGithubHttp::default(),
-                FakeGithubHttp::default().on_get(USER_URL, 401, "Bad credentials ghp_x"),
+                FakeGithubHttp::default().on_get(USER_URL, 401, "Bad credentials gho_x"),
                 FakeGithubHttp::default()
                     .on_get(USER_URL, 200, USER_JSON)
-                    .on_post(GRAPHQL_URL, 418, "ghp_x"),
+                    .on_post(GRAPHQL_URL, 418, "gho_x"),
             ]
         }
 
@@ -784,39 +624,25 @@ mod profile_tests {
             let dir = tempfile::tempdir().unwrap();
             let cache = DiskCache::new(dir.path());
             for http in scenarios() {
-                let result = profile(&http, &cache, Some("octocat"), Some("ghp_x"), true, NOW);
-                if let Err(e) = result {
-                    assert!(!e.to_string().contains("ghp_x"), "{e}");
+                if let Err(e) = run(&http, &cache, true) {
+                    assert!(!e.to_string().contains("gho_x"), "{e}");
+                    assert!(!format!("{e:?}").contains("gho_x"), "{e:?}");
                 }
             }
             let file = std::fs::read_to_string(dir.path().join("github-cache.json")).unwrap();
-            assert!(!file.contains("ghp_x"));
+            assert!(!file.contains("gho_x"));
         }
 
         #[test]
         fn el_token_no_llega_a_los_registros() {
-            let captured = Captured::default();
-            let writer = captured.clone();
-            let subscriber = tracing_subscriber::fmt()
-                .with_max_level(tracing::Level::TRACE)
-                .with_writer(move || writer.clone())
-                .finish();
-            tracing::subscriber::with_default(subscriber, || {
+            let logs = super::super::account::capture::logs(|| {
                 tracing::info!("inicio de la captura");
                 for http in scenarios() {
-                    let _ = profile(
-                        &http,
-                        &MemoryCache::default(),
-                        Some("octocat"),
-                        Some("ghp_x"),
-                        true,
-                        NOW,
-                    );
+                    let _ = run(&http, &MemoryCache::default(), true);
                 }
             });
-            let logs = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
             assert!(logs.contains("inicio de la captura"), "{logs}");
-            assert!(!logs.contains("ghp_x"), "{logs}");
+            assert!(!logs.contains("gho_x"), "{logs}");
         }
     }
 }

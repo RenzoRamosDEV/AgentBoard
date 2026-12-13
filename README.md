@@ -92,6 +92,7 @@ con su tabla y su gráfico.
 | | 🤖 By Agent | Qué agente se usa más y cuánto cuesta cada uno |
 | | 📁 By Project | Coste por proyecto (y por rama al elegir uno), con el *overhead* de contexto |
 | | 🧠 By Model | Coste, cache hit y llamadas por modelo |
+| | 🌿 Git | Coste en IA por rama y por commit de los repos locales: ramas activas, fusionadas y abandonadas, commits por día y coste de los últimos commits |
 | **Trabajo** | 🧾 Proyectos | Cada proyecto con sus agentes, ramas, sesiones, tiempo activo, compactaciones y coste |
 | | 🧭 By Activity | Coding, testing, debugging, exploración, conversación… y el porcentaje *1-shot* |
 | **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
@@ -200,6 +201,12 @@ Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRI
 Un agente aparece en la lista si está instalado, aunque aún no tenga sesiones; sus datos salen
 en cuanto existan. El texto de los prompts y las respuestas no se guarda en ningún sitio.
 
+La sección **Git** ejecuta el `git` instalado sobre las carpetas de los proyectos **en modo solo
+lectura**: solo subcomandos de consulta (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`,
+`name-rev`…), sin red, sin escribir en los repos, sin pedir credenciales y con un límite de 10 s
+por invocación (un repo que lo supera se omite y se avisa). Si git no está instalado, la sección
+lo indica.
+
 ### La caché
 
 | Sistema | Ruta |
@@ -241,18 +248,19 @@ AppImage o si solo se quiere el MCP. Registro en Claude Code:
 claude mcp add agentboard -- /usr/bin/agentboard-mcp
 ```
 
-Ofrece **22 herramientas**:
+Ofrece **23 herramientas**:
 
 | Para | Herramientas |
 | --- | --- |
 | Resumen y series | `get_summary`, `get_daily`, `get_hourly`, `get_data_info` |
-| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity` |
+| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity`, `get_git_overview` |
 | Uso | `get_tools`, `get_shell_commands`, `get_skills`, `get_mcp_servers`, `get_agent_types` |
 | Proyectos y sesiones | `list_projects`, `get_projects`, `get_project_detail`, `get_sessions`, `get_session_detail` |
 | Agentes, precios y avisos | `list_agents`, `get_prices`, `get_insights` |
 
 `get_insights` devuelve avisos automáticos del periodo (compactaciones, un modelo caro en tareas
-sencillas, herramientas que fallan, picos de gasto, caída del cache hit…). Casi todas admiten un
+sencillas, herramientas que fallan, picos de gasto, caída del cache hit…) y `get_git_overview`, el
+coste en IA por rama y por commit de los repos git locales (leídos en modo solo lectura). Casi todas admiten un
 filtro opcional de `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`), `agents`, `projects` y
 `no_project`. Es un servidor MCP estándar: sirve para Claude Code, Codex, Gemini, Cursor,
 OpenCode… Guía completa en la [wiki del MCP](docs/wiki/Servidor-MCP.md).

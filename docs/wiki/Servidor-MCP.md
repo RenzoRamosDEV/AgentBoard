@@ -60,6 +60,7 @@ Casi todas aceptan un filtro opcional: `period` (`today`, `7d`, `30d`, `60d`, `9
 | `get_projects` | Proyectos del periodo (agrupados por repo), del más caro al más barato: agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste. |
 | `get_project_detail` | Detalle de un proyecto por `key` (de `get_projects`): serie diaria, actividades, modelos, ramas, sesiones y latencia p50/p95 por herramienta. |
 | `get_sessions` | Sesiones del periodo (más recientes primero) con agente, proyecto, rama, modelo principal, coste, turnos, compactaciones y errores. Acepta `limit` (1–500, por defecto 50). |
+| `get_git_overview` | Coste en IA por rama y por commit de los repos git locales (leídos con `git` en solo lectura): `gitAvailable`, repos leídos, commits y media diaria, ramas por estado, coste por commit y por rama fusionada, serie diaria, tabla de ramas, 50 últimos commits con su coste y repos omitidos. |
 | `get_insights` | Avisos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos, con su texto. |
 | `get_session_detail` | Detalle de una sesión por `id`: coste acumulado, compactaciones, turnos con su actividad, modelos y latencia p50/p95 por herramienta. |
 

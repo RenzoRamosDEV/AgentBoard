@@ -17,6 +17,7 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Proyectos** | Una fila por proyecto (agrupando worktrees): agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste, con búsqueda y vistas rápidas. Su detalle muestra el coste acumulado por día, actividades, modelos, ramas, latencia de herramientas y sus sesiones; cada sesión abre su propio detalle (coste acumulado con las compactaciones, turnos y latencia). |
 | **By Activity** | Reparto por tipo de actividad: coding, testing, debugging, exploración, conversación, etc. |
 | **By Model** | Coste, cache hit y llamadas por modelo. |
+| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits del usuario y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, tabla de ramas y los 50 últimos commits con el coste de las llamadas de su rama desde el commit anterior. |
 | **Tools** | Uso y porcentaje de error por herramienta nativa. |
 | **Shell Commands** | Comandos de shell más ejecutados. |
 | **Skills & Agents** | Skills y subagentes invocados. |
@@ -99,3 +100,11 @@ recuerda qué se leyó de cada archivo y al arrancar solo se lee lo nuevo. Cada 
 identifica por su `message_id`, de modo que releer nunca duplica, y si un log desaparece sus datos
 dejan de contar. El texto de
 los prompts y las respuestas no se guarda en ningún sitio.
+
+El apartado **Git** lee los repos con el `git` instalado, en modo de solo consulta: solo
+subcomandos de lectura (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `merge-base`,
+`name-rev`, `config`), cada argumento por separado y sin shell, sin red, sin escribir en los
+repos, sin pedir credenciales ni abrir consolas, y con 10 s como máximo por invocación. Solo se
+leen las carpetas `repo_root` de los proyectos que existen como directorio; un repo que vence el
+plazo o da error se omite (y se avisa) sin afectar al resto, y sin git instalado el apartado lo
+indica.

@@ -44,6 +44,16 @@ binario nativo para Linux, Windows y macOS.
   materializa en `prices` solo los modelos usados, con su tramo de contexto largo, tocando solo
   las filas que cambian. Los modelos sin precio conocido cuentan como 0 (o con el coste que
   reporta el agente). Los precios no se editan a mano.
+- **Git (`git.rs` y `git/`).** El apartado Git sigue *Ports and Adapters*: el puerto `GitCli`
+  (`run(repo, args)`) tiene un adaptador real, `ProcessGit`, que lanza el binario `git` con
+  `std::process::Command` (`-C <repo>`, sin shell ni consola, sin credenciales, solo una lista
+  blanca de subcomandos de lectura y 10 s de plazo con `kill` al vencer), y un `FakeGit` para las
+  pruebas. `git/repo.rs` lee cada repo (rama por defecto, ramas locales, commits del periodo y su
+  rama con `name-rev` por lotes de 200, ramas fusionadas con `for-each-ref --merged`) y
+  `git/report.rs` calcula en memoria la tabla de ramas, los KPIs, la serie diaria y el coste de
+  los últimos commits. `git::overview(conn, git, filtro, tz, now)` recibe la CLI y el reloj, así
+  que se prueba sin procesos ni repos reales. El comando no usa la caché de resultados: el estado
+  de los repos cambia sin que cambie la base.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.
   Descarta los eventos de solo acceso y las rutas que ningún provider reconoce (los `-wal`/`-shm`
   de una base SQLite cuentan como la base), agrupa los eventos **por archivo** (150 ms de calma,

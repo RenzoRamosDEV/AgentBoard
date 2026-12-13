@@ -7,7 +7,7 @@
 //! Registro (ejemplo Claude Code):
 //!   claude mcp add agentboard -- /ruta/a/agentboard-mcp
 
-use agentboard_lib::{db, findings, ingest, pricing, providers, queries, sessions, telemetry};
+use agentboard_lib::{db, findings, git, ingest, pricing, providers, queries, sessions, telemetry};
 use anyhow::{anyhow, bail, Result};
 use chrono::TimeZone;
 use rusqlite::Connection;
@@ -173,6 +173,13 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
             ingest::now_ms(),
             &tz_name(),
         )?)?),
+        "get_git_overview" => Ok(serde_json::to_value(git::overview(
+            conn,
+            &git::ProcessGit::default(),
+            &f()?,
+            &tz_name(),
+            ingest::now_ms(),
+        )?)?),
         "get_projects" => Ok(serde_json::to_value(sessions::list_projects(conn, &f()?)?)?),
         "get_project_detail" => {
             let key = args["key"]
@@ -313,6 +320,7 @@ fn tools_list() -> Vec<Value> {
         f("get_daily", "Serie diaria: coste, llamadas, sesiones y tokens por día."),
         f("get_hourly", "Serie por horas (hora local): coste, llamadas, sesiones y tokens por hora; pensada para periodos cortos como today o 7d."),
         f("get_insights", "Avisos automáticos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos."),
+        f("get_git_overview", "Coste en IA por rama y por commit de los repos git locales de los proyectos (lee git en modo solo lectura): KPIs, serie diaria, ramas con su estado y últimos commits con su coste."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
         f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
@@ -377,6 +385,7 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "get_summary"));
         assert!(tools.iter().any(|t| t["name"] == "get_hourly"));
         assert!(tools.iter().any(|t| t["name"] == "get_prices"));
+        assert!(tools.iter().any(|t| t["name"] == "get_git_overview"));
         assert!(tools.iter().all(|t| t["inputSchema"].is_object()));
         // El filtro común anuncia el campo no_project.
         let resumen = tools.iter().find(|t| t["name"] == "get_summary").unwrap();
@@ -642,5 +651,14 @@ mod tests {
             &json!({ "params": { "name": "no_existe", "arguments": {} } }),
         );
         assert_eq!(resp["result"]["isError"], true);
+    }
+
+    #[test]
+    fn el_resumen_de_git_responde_con_el_contrato() {
+        let conn = base_sembrada();
+        let v = run_tool(&conn, "get_git_overview", &json!({})).unwrap();
+        assert_eq!(v["gitAvailable"], true);
+        assert_eq!(v["repos"], 0);
+        assert!(v["commitsLatest"].is_array());
     }
 }

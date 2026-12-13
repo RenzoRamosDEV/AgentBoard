@@ -2,12 +2,18 @@
 //! interfaz: el resumen siempre está vacío hasta que llegue la lectura de los repos.
 
 mod cli;
+#[cfg(test)]
+mod overview_tests;
 mod process;
+mod repo;
 
 pub use cli::{GitCli, GitError};
 pub use process::ProcessGit;
 
+use crate::queries::Filter;
+use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -96,6 +102,72 @@ impl GitOverview {
             skipped: Vec::new(),
         }
     }
+}
+
+/// Un repo candidato: su `repo_root` y el nombre del proyecto que lo representa.
+struct Candidate {
+    root: String,
+    project: String,
+}
+
+/// Repos con sesiones que cumplen el filtro. Si varios proyectos comparten repo (worktrees), lo
+/// representa el de la carpeta raíz o, si no, el más antiguo.
+fn candidates(conn: &Connection, filter: &Filter) -> anyhow::Result<Vec<Candidate>> {
+    let (w, args) = filter.sql("c.ts");
+    let sql = format!(
+        "SELECT r.repo_root,
+           (SELECT q.name FROM projects q WHERE q.repo_root = r.repo_root
+            ORDER BY q.cwd <> q.repo_root, q.id LIMIT 1)
+         FROM (SELECT DISTINCT p.repo_root FROM call_costs c
+               JOIN sessions s ON s.id = c.session_id
+               JOIN projects p ON p.id = s.project_id
+               WHERE {w}) r
+         ORDER BY r.repo_root"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params_from_iter(args), |r| {
+        Ok(Candidate {
+            root: r.get(0)?,
+            project: r.get(1)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Resumen de Git del filtro: CLI y reloj inyectados.
+pub fn overview(
+    conn: &Connection,
+    git: &dyn GitCli,
+    filter: &Filter,
+    _tz: &str,
+    _now: i64,
+) -> anyhow::Result<GitOverview> {
+    let mut result = GitOverview::empty();
+    for candidate in candidates(conn, filter)? {
+        let root = Path::new(&candidate.root);
+        if !root.is_dir() {
+            continue;
+        }
+        match repo::read(git, root) {
+            Ok(Some(_)) => result.repos += 1,
+            Ok(None) => {}
+            Err(GitError::NotInstalled) => {
+                return Ok(GitOverview {
+                    git_available: false,
+                    ..GitOverview::empty()
+                })
+            }
+            Err(GitError::Timeout) => result.skipped.push(SkippedRepo {
+                project: candidate.project,
+                reason: "timeout".into(),
+            }),
+            Err(GitError::Failed(reason)) => result.skipped.push(SkippedRepo {
+                project: candidate.project,
+                reason,
+            }),
+        }
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

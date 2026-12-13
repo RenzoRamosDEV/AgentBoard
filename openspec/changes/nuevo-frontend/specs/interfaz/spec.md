@@ -167,7 +167,11 @@ Si en el filtro hay modelos sin precio, Resumen, Gasto diario y Por modelo SHALL
 - **THEN** el aviso indica 412 llamadas de gpt-6-luna y el gasto total lleva «*»
 
 ### Requirement: KPIs del Resumen
-El Resumen SHALL mostrar seis KPIs en una rejilla fija de 3 × 2: Gasto total (con variación frente al periodo anterior), Ritmo de gasto ($/h, con horas activas), Sesiones (con media por sesión), Llamadas al modelo (con media por llamada), Tokens (entrada y salida) y Acierto de caché (con el ahorro gracias a la caché). La cifra de gasto SHALL ir en el color de acento.
+El Resumen SHALL mostrar seis KPIs en una rejilla fija de 3 × 2, cada uno con una línea inferior (12 px, color de texto secundario): Gasto total (variación frente al periodo anterior, o «sin periodo anterior»), Ritmo de gasto («$x /h» con « /h» más pequeño; «{n} h activas»), Sesiones («{x} de media por sesión»), Llamadas al modelo («{x} de media por llamada», con tres decimales), Tokens (los de entrada con « entrada» más pequeño; «{x} de salida») y Acierto de caché («Ahorro gracias a la caché: {x}», con el importe en el color de acento). La cifra de gasto SHALL ir en el color de acento. Ninguna variación va junto a la cifra.
+
+#### Scenario: Línea inferior
+- **WHEN** se muestra el Resumen con datos
+- **THEN** los seis KPIs tienen su línea inferior y solo Gasto total muestra variación
 
 #### Scenario: Ventana estrecha
 - **WHEN** la ventana mide 1024 px de ancho

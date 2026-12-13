@@ -203,7 +203,11 @@
 .kpi-value-lg { font-size: var(--fs-kpi-lg); }
 .kpi-value-accent { color: var(--accent); }
 .kpi-asterisk { color: var(--warning); font-weight: 600; cursor: help; }
-.kpi-sub { font-size: var(--fs-label); color: var(--text-label); }
+.kpi-sub { font-size: var(--fs-label); color: var(--text-label); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.kpi-sub .delta { display: inline-flex; align-items: center; gap: 3px; }
+.kpi-sub-strong { color: var(--text-secondary); }
+.kpi-sub-accent { color: var(--accent); }
+.kpi-unit { font-size: var(--fs-card-title); color: var(--text-label); font-weight: 500; }
 .kpis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 

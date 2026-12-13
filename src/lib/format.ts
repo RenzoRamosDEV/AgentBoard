@@ -2,6 +2,7 @@ import { getLang, LOCALES, t } from "./i18n";
 // Cifras al estilo $1,234.56 · 21.3K · 97.6%; los textos van en español.
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd4 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const usd3 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const int = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const pct = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
@@ -9,6 +10,8 @@ const locale = () => LOCALES[getLang()];
 
 export const fmt = {
   usd: (n: number) => (n !== 0 && Math.abs(n) < 0.01 ? usd4 : usd2).format(n),
+  /** Importe pequeño con tres decimales: «$0.016». */
+  usd3: (n: number) => usd3.format(n),
   int: (n: number) => int.format(n),
   compact: (n: number) => compact.format(n),
   /** Importe corto para las marcas de un eje: «$250», «$2.50», «$1.5K», «$15K». */

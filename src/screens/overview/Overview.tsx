@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type AgentRow, type BreakdownRow, type Filter, type Finding, type ProjectSummary, type SessionRow, type SeriesPoint, type Severity, type Summary } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
 import { budgetStatus } from "../../lib/budget";
-import { relDelta } from "../../lib/delta";
+import { relDelta, signedDelta } from "../../lib/delta";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt, modelName } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { msg, t } from "../../lib/i18n";
 import { insightAction, insightText, severityLabel } from "../../lib/insights";
 import { screenInfo } from "../../lib/nav";
+import { PERIODS, type Period } from "../../lib/period";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets, stackSeries, type Bucket } from "../../lib/series";
 import { lastUsedSession, todayRanges } from "../../lib/today";
@@ -25,24 +26,49 @@ const LIVE_TICK_MS = 30_000;
 const LIVE_QUERY = "today_live_hourly";
 const TOP_PROJECTS = 5;
 
-function Kpis({ d, prev }: { d: Summary; prev: Summary | null }) {
+/** `t(key)` con cada `{var}` sustituido por un nodo (p. ej. un importe con su color). */
+function tNodes(key: string, nodes: Record<string, ReactNode>): ReactNode[] {
+  const marks = Object.fromEntries(Object.keys(nodes).map((k) => [k, `\u0000${k}\u0000`]));
+  return t(key, marks)
+    .split("\u0000")
+    .map((part, i) => (i % 2 ? <Fragment key={i}>{nodes[part]}</Fragment> : part));
+}
+
+const ARROW_UP = "M7 14l5-5 5 5";
+const ARROW_DOWN = "M7 10l5 5 5-5";
+
+/** Variación del gasto frente al periodo anterior del mismo largo, o el aviso de que no lo hay. */
+function SpendVsPrevious({ cur, prev, period }: { cur: number; prev: Summary | null; period: Period }) {
+  const days = PERIODS.find((p) => p.kind === period.kind)?.days;
+  const delta = prev && days ? signedDelta(cur, prev.costUsd, false) : null;
+  if (!delta || !days) return <>{t("sin periodo anterior")}</>;
+  return (
+    <>
+      <span className={`delta delta-${delta.tone}`}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={delta.up ? ARROW_UP : ARROW_DOWN} />
+        </svg>
+        {delta.text}
+      </span>
+      <span>{days === 1 ? t("vs ayer") : t("vs {n} días anteriores", { n: days })}</span>
+    </>
+  );
+}
+
+const unit = (text: string) => <span className="kpi-unit">{text}</span>;
+
+function Kpis({ d, prev, period }: { d: Summary; prev: Summary | null; period: Period }) {
   const perSession = d.sessions ? d.costUsd / d.sessions : 0;
   const perCall = d.calls ? d.costUsd / d.calls : 0;
   const activeHours = d.burnRateUsdH > 0 ? d.costUsd / d.burnRateUsdH : 0;
   return (
     <div className="kpis kpis-3">
-      <Kpi large highlight label={t("Gasto total")} value={fmt.usd(d.costUsd)} delta={prev ? relDelta(d.costUsd, prev.costUsd, false) : null} asterisk={partialAsterisk(d.unpricedModels)} />
-      <Kpi large label={t("Ritmo de gasto")} value={`${fmt.usd(d.burnRateUsdH)}/h`} sub={t("{n} h activas", { n: activeHours.toFixed(1) })} />
-      <Kpi large label={t("Sesiones")} value={fmt.int(d.sessions)} delta={prev ? relDelta(d.sessions, prev.sessions, null) : null} sub={t("{x} por sesión", { x: fmt.usd(perSession) })} />
-      <Kpi large label={t("Llamadas al modelo")} value={fmt.int(d.calls)} sub={t("{x} por llamada", { x: fmt.usd(perCall) })} />
-      <Kpi large label={t("Tokens")} value={fmt.tokens(d.inputTokens + d.outputTokens)} sub={t("{a} entrada · {b} salida", { a: fmt.tokens(d.inputTokens), b: fmt.tokens(d.outputTokens) })} />
-      <Kpi
-        large
-        label={t("Acierto de caché")}
-        value={fmt.pct(d.cacheHit)}
-        delta={prev ? relDelta(d.cacheSavingsUsd, prev.cacheSavingsUsd, true) : null}
-        sub={t("Ahorro gracias a la caché: {x}", { x: fmt.usd(d.cacheSavingsUsd) })}
-      />
+      <Kpi large highlight label={t("Gasto total")} value={fmt.usd(d.costUsd)} asterisk={partialAsterisk(d.unpricedModels)} sub={<SpendVsPrevious cur={d.costUsd} prev={prev} period={period} />} />
+      <Kpi large label={t("Ritmo de gasto")} value={<>{fmt.usd(d.burnRateUsdH)}{unit(" /h")}</>} sub={t("{n} h activas", { n: activeHours.toFixed(1) })} />
+      <Kpi large label={t("Sesiones")} value={fmt.int(d.sessions)} sub={t("{x} de media por sesión", { x: fmt.usd(perSession) })} />
+      <Kpi label={t("Llamadas al modelo")} value={fmt.int(d.calls)} sub={t("{x} de media por llamada", { x: fmt.usd3(perCall) })} />
+      <Kpi label={t("Tokens")} value={<>{fmt.tokens(d.inputTokens)}{unit(` ${t("entrada")}`)}</>} sub={tNodes(msg("{x} de salida"), { x: <span className="kpi-sub-strong">{fmt.tokens(d.outputTokens)}</span> })} />
+      <Kpi label={t("Acierto de caché")} value={fmt.pct(d.cacheHit)} sub={tNodes(msg("Ahorro gracias a la caché: {x}"), { x: <span className="kpi-sub-accent">{fmt.usd(d.cacheSavingsUsd)}</span> })} />
     </div>
   );
 }
@@ -364,7 +390,7 @@ export function Overview({ nav, settings }: ScreenProps) {
             <EmptyState title={t("Todavía no hay actividad hoy")} text={t("Cuando uses un agente hoy, sus cifras aparecerán aquí.")} action={{ label: t("Ver los últimos 7 días"), onClick: () => filterStore.setPeriod({ kind: "7d" }) }} />
           </Card>
         ) : (
-          <Kpis d={d.summary} prev={d.prev?.summary ?? null} />
+          <Kpis d={d.summary} prev={d.prev?.summary ?? null} period={period} />
         )}
         {d && !idleToday && (
           <Card title={t("Gasto en el tiempo")}>

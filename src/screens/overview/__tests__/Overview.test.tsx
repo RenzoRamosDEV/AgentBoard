@@ -41,6 +41,79 @@ describe("Resumen", () => {
     expect(screen.getByText(/Ahorro gracias a la caché/)).toBeTruthy();
   });
 
+  describe("línea inferior de las KPI", () => {
+    const summary = { costUsd: 50, burnRateUsdH: 2.5, sessions: 40, calls: 2000, inputTokens: 413e6, outputTokens: 6.8e6, cacheHit: 0.9, cacheSavingsUsd: 612.32, cacheRead: 0, cacheWrite: 0, firstTs: 1, lastTs: 2, unpricedModels: [] };
+    const withSummary = (prevCost: number | null) =>
+      backend({
+        get_dashboard_snapshot: snapshotWith((s) => {
+          s.summary = summary;
+          s.prev = prevCost === null ? null : { ...(s.prev as object), summary: { ...summary, costUsd: prevCost, sessions: 1, cacheSavingsUsd: 1 } };
+        }),
+      });
+    const kpi = async (label: string) => (await screen.findByText(label, { selector: ".kpi-label" })).closest(".kpi") as HTMLElement;
+    const sub = (k: HTMLElement) => k.querySelector(".kpi-sub")?.textContent;
+
+    it("cada KPI tiene su línea inferior y solo Gasto total lleva variación", async () => {
+      withSummary(45.16);
+      renderScreen(Overview);
+      expect(sub(await kpi("Gasto total"))).toBe("+10.7%vs 30 días anteriores");
+      const rate = await kpi("Ritmo de gasto");
+      expect(rate.querySelector(".kpi-value")!.textContent).toBe("$2.50 /h");
+      expect(rate.querySelector(".kpi-unit")!.textContent).toBe(" /h");
+      expect(sub(rate)).toBe("20.0 h activas");
+      expect(sub(await kpi("Sesiones"))).toBe("$1.25 de media por sesión");
+      expect(sub(await kpi("Llamadas al modelo"))).toBe("$0.025 de media por llamada");
+      const tokens = await kpi("Tokens");
+      expect(tokens.querySelector(".kpi-value")!.textContent).toBe("413 M entrada");
+      expect(tokens.querySelector(".kpi-unit")!.textContent).toBe(" entrada");
+      expect(sub(tokens)).toBe("6.8 M de salida");
+      const cache = await kpi("Acierto de caché");
+      expect(sub(cache)).toBe("Ahorro gracias a la caché: $612.32");
+      expect(cache.querySelector(".kpi-sub .kpi-sub-accent")!.textContent).toBe("$612.32");
+      for (const label of ["Ritmo de gasto", "Sesiones", "Llamadas al modelo", "Tokens", "Acierto de caché"]) expect((await kpi(label)).querySelector(".delta")).toBeNull();
+      for (const label of ["Llamadas al modelo", "Tokens", "Acierto de caché"]) expect((await kpi(label)).querySelector(".kpi-value-lg")).toBeNull();
+    });
+
+    it("gasto al alza: flecha hacia arriba en color de error", async () => {
+      withSummary(45.16);
+      renderScreen(Overview);
+      const delta = (await kpi("Gasto total")).querySelector(".kpi-sub .delta")!;
+      expect(delta.classList.contains("delta-bad")).toBe(true);
+      expect(delta.querySelector("svg path")!.getAttribute("d")).toBe("M7 14l5-5 5 5");
+    });
+
+    it("gasto a la baja: «-16.7%» con flecha hacia abajo en color de éxito", async () => {
+      withSummary(60);
+      renderScreen(Overview);
+      const total = await kpi("Gasto total");
+      expect(sub(total)).toBe("-16.7%vs 30 días anteriores");
+      const delta = total.querySelector(".kpi-sub .delta")!;
+      expect(delta.classList.contains("delta-good")).toBe(true);
+      expect(delta.querySelector("svg path")!.getAttribute("d")).toBe("M7 10l5 5 5-5");
+    });
+
+    it.each([
+      ["7d", "vs 7 días anteriores"],
+      ["today", "vs ayer"],
+    ] as const)("con %s compara con «%s»", async (kind, label) => {
+      filterStore.setPeriod({ kind });
+      withSummary(50);
+      renderScreen(Overview);
+      expect(sub(await kpi("Gasto total"))).toBe(`+0.0%${label}`);
+    });
+
+    it.each([
+      ["sin periodo anterior", null],
+      ["periodo anterior sin gasto", 0],
+    ])("%s: sin variación pero con línea inferior", async (_, prevCost) => {
+      withSummary(prevCost);
+      renderScreen(Overview);
+      const total = await kpi("Gasto total");
+      expect(sub(total)).toBe("sin periodo anterior");
+      expect(total.querySelector(".delta")).toBeNull();
+    });
+  });
+
   it("aviso de cifras parciales con enlace a Precios", async () => {
     backend();
     const { nav } = renderScreen(Overview);

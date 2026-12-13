@@ -210,11 +210,27 @@ fn insights_at(
 #[tauri::command]
 #[tracing::instrument(name = "cmd.get_git_overview", level = "info", skip_all)]
 pub async fn get_git_overview(
+    state: tauri::State<'_, AppState>,
     filter: Option<Filter>,
     tz: String,
 ) -> CmdResult<crate::git::GitOverview> {
-    let _ = (filter, tz);
-    Ok(crate::git::GitOverview::empty())
+    let filter = filter.unwrap_or_default();
+    // Sin la caché de resultados: se invalida con los datos de la base y el estado de los
+    // repos cambia sin que la base cambie.
+    with_reader(&state, move |c| {
+        git_overview_at(c, &crate::git::ProcessGit::default(), &filter, &tz, now_ms)
+    })
+    .await
+}
+
+fn git_overview_at(
+    conn: &Connection,
+    git: &dyn crate::git::GitCli,
+    filter: &Filter,
+    tz: &str,
+    clock: impl Fn() -> i64,
+) -> anyhow::Result<crate::git::GitOverview> {
+    crate::git::overview(conn, git, filter, tz, clock())
 }
 
 /// Perfil de GitHub de la cuenta de los ajustes; `None` = sin cuenta.
@@ -519,5 +535,30 @@ mod tests {
         let got = insights_at(&conn, &f, "UTC", || now).unwrap();
         let expected = crate::findings::compute(&conn, &f, now, "UTC").unwrap();
         assert_eq!(got, expected);
+    }
+
+    #[test]
+    fn el_resumen_de_git_es_el_de_overview_con_el_reloj_dado() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        conn.execute_batch("INSERT INTO agents VALUES ('a','A','/',0);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'p',?1,?1)",
+            [&root],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO sessions (id,agent_id,project_id,started_at,ended_at) VALUES ('s','a',1,0,0);
+             INSERT INTO calls (message_id,session_id,ts,model,cost_usd) VALUES ('m','s',1000,'x',1);",
+        )
+        .unwrap();
+        let git = crate::git::readable_fake(&root);
+        let (f, now) = (Filter::default(), 3 * 86_400_000);
+        let got = git_overview_at(&conn, &git, &f, "UTC", || now).unwrap();
+        let expected = crate::git::overview(&conn, &git, &f, "UTC", now).unwrap();
+        assert_eq!(got, expected);
+        assert_eq!((got.repos, got.daily.len()), (1, 4));
     }
 }

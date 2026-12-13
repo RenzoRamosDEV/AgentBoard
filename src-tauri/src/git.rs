@@ -1,5 +1,6 @@
-//! Coste en IA por rama y por commit de los repos locales. De momento solo el contrato con la
-//! interfaz: el resumen siempre está vacío hasta que llegue la lectura de los repos.
+//! Coste en IA por rama y por commit de los repos locales: lee los repos de los proyectos con
+//! `git` en modo solo lectura (`GitCli`) y relaciona sus commits y ramas con las llamadas de las
+//! sesiones.
 
 mod cli;
 #[cfg(test)]
@@ -8,6 +9,8 @@ mod process;
 mod repo;
 mod report;
 
+#[cfg(test)]
+pub(crate) use cli::FakeGit;
 pub use cli::{GitCli, GitError};
 pub use process::ProcessGit;
 
@@ -280,6 +283,12 @@ pub fn overview(
         commits_latest: report::latest_commits(&repos, &calls),
         skipped,
     })
+}
+
+/// Repo legible y vacío en `root`, para las pruebas de otros módulos.
+#[cfg(test)]
+pub(crate) fn readable_fake(root: &str) -> FakeGit {
+    repo::fake::readable(FakeGit::default(), root)
 }
 
 #[cfg(test)]

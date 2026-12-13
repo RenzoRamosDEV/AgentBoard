@@ -30,5 +30,9 @@ describe("Servidores MCP", () => {
     expect(detail.textContent).toContain("mcp__github__create_issue");
     expect(detail.textContent).toContain("20");
     expect(detail.textContent).not.toContain("figma");
+    expect([...detail.querySelectorAll<HTMLElement>(".meter > span")].map((e) => e.style.width)).toEqual(["100%", "50%"]);
+    const figma = screen.getByRole("rowheader", { name: "figma" }).closest("tr")!;
+    fireEvent.click(within(figma).getByRole("button", { name: "Desplegar" }));
+    expect((figma.nextElementSibling as HTMLElement).querySelector<HTMLElement>(".meter > span")!.style.width).toBe("100%");
   });
 });

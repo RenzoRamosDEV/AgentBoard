@@ -3,6 +3,7 @@ import { fmt } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi } from "../../components/controls";
+import { Meter } from "../../components/charts";
 import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
@@ -18,6 +19,21 @@ const columns = (): Column<BreakdownRow>[] => [
   { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
   { key: "overhead", label: t("Sobrecarga"), align: "right", sortValue: (r) => r.overheadTokens, render: (r) => (r.overheadTokens ? fmt.tokens(r.overheadTokens) : "—") },
 ];
+
+function ToolList({ tools }: { tools: BreakdownRow[] }) {
+  const max = tools[0]?.calls ?? 0;
+  return (
+    <ul className="tool-list">
+      {tools.map((x) => (
+        <li key={x.key}>
+          <span className="mono ellipsis">{x.key}</span>
+          <Meter value={x.calls} max={max} tone="neutral" height={5} />
+          <span>{fmt.int(x.calls)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 export function Mcp(_: ScreenProps) {
   const { snap, retry } = useDashboard();
@@ -48,16 +64,7 @@ export function Mcp(_: ScreenProps) {
               rowKey={(r) => r.key}
               defaultSort={{ key: "calls", desc: true }}
               minWidth={760}
-              expand={(r) => (
-                <ul className="tool-list">
-                  {toolsOf(r.key, d.tools).map((x) => (
-                    <li key={x.key}>
-                      <span className="mono">{x.key}</span>
-                      <span>{fmt.int(x.calls)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              expand={(r) => <ToolList tools={toolsOf(r.key, d.tools)} />}
             />
           </Card>
           <p className="note">{t("La sobrecarga son los tokens de contexto con los que arranca cada sesión por tener el servidor conectado, se use o no.")}</p>

@@ -567,8 +567,9 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .session-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .warn-text { color: var(--warning); cursor: help; }
 .commit-subject { display: inline-block; max-width: 360px; vertical-align: bottom; }
-.tool-list { list-style: none; margin: 0; padding: 4px 0 4px 32px; display: grid; gap: 4px; font-size: var(--fs-small); max-width: 560px; }
-.tool-list li { display: flex; justify-content: space-between; gap: 12px; }
+.tool-list { list-style: none; margin: 0; padding: 4px 0 4px 32px; display: grid; gap: 8px; font-size: var(--fs-small); max-width: 640px; }
+.tool-list li { display: grid; grid-template-columns: 220px 1fr 70px; align-items: center; gap: 12px; }
+.tool-list li > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
 .splits { display: flex; flex-direction: column; gap: 12px; }
 .split { display: grid; grid-template-columns: minmax(120px, 170px) 1fr auto; align-items: center; gap: 12px; font-size: var(--fs-small); }
 .split-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }

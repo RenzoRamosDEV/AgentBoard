@@ -1,6 +1,8 @@
 //! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
 
 #[allow(dead_code)]
+mod calendar;
+#[allow(dead_code)]
 mod http;
 #[allow(dead_code)]
 mod parse;

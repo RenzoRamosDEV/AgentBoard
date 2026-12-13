@@ -30,6 +30,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
         include_str!("../migrations/0011_sin_llamadas_vacias.sql"),
     ),
     (12, include_str!("../migrations/0012_tramos_de_precio.sql")),
+    (13, include_str!("../migrations/0013_rutas_de_windows.sql")),
 ];
 
 /// Versión de esquema que espera esta versión de la app (la de la última migración).

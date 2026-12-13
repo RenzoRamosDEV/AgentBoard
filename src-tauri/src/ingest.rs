@@ -4,6 +4,7 @@
 
 use crate::pricing::catalog::Catalog;
 use crate::pricing::{CallCost, PriceBook};
+use crate::project_path;
 use crate::providers::{CallRec, Provider, Record, Source};
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -1206,14 +1207,42 @@ impl<'a> Writer<'a> {
         if let Some(id) = self.projects.get(cwd) {
             return Ok(*id);
         }
-        let (name, repo_root) = project_of(cwd);
-        self.run(INSERT_PROJECT, params![name, cwd, repo_root])?;
-        let id: i64 = self
+        let key = project_path::key(cwd);
+        let known = self
             .tx
             .prepare_cached(SELECT_PROJECT)?
-            .query_row([cwd], |r| r.get(0))?;
+            .query_row([&key], |r| r.get(0))
+            .optional()?;
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let (_, root) = project_of(&project_path::normalize(cwd));
+                let root = self.known_root(&root)?.unwrap_or(root);
+                let (name, repo_root) = project_of(&root);
+                self.run(INSERT_PROJECT, params![name, key, repo_root])?;
+                self.tx
+                    .prepare_cached(SELECT_PROJECT)?
+                    .query_row([&key], |r| r.get(0))?
+            }
+        };
         self.projects.insert(cwd.to_string(), id);
         Ok(id)
+    }
+
+    /// Grafía ya guardada de la misma raíz: la primera vista da nombre y ruta al proyecto.
+    fn known_root(&self, root: &str) -> Result<Option<String>> {
+        let key = project_path::key(root);
+        let mut stmt = self
+            .tx
+            .prepare_cached("SELECT repo_root FROM projects ORDER BY id")?;
+        let roots = stmt.query_map([], |r| r.get::<_, String>(0))?;
+        for known in roots {
+            let known = known?;
+            if project_path::key(&known) == key {
+                return Ok(Some(known));
+            }
+        }
+        Ok(None)
     }
 
     /// Escribe lo acumulado de las sesiones y su último modelo.
@@ -2923,6 +2952,42 @@ mod tests {
         .unwrap();
         // La caché refleja solo los logs presentes (antes, «nada se borra solo»).
         assert_eq!(count(&conn, "SELECT COUNT(*) FROM calls"), 0);
+    }
+
+    #[test]
+    fn grafias_de_una_ruta_de_windows_son_un_solo_proyecto() {
+        let (_d, file, p, mut conn) = setup();
+        // Claude Code toma el primer `cwd` de cada archivo: una sesión por archivo.
+        let json_cwds = [
+            r"C:\\Users\\x\\Repo",
+            "c:/Users/x/Repo/",
+            r"c:\\users\\X\\repo",
+            r"C:\\Users\\x\\Repo\\.claude\\worktrees\\feat",
+            "/home/x/Repo",
+            "/home/x/repo",
+        ];
+        for (i, json_cwd) in json_cwds.iter().enumerate() {
+            let session = format!("s{i}");
+            let path = file.with_file_name(format!("{session}.jsonl"));
+            let text = line(&format!("m{i}"), 1, "2026-09-25T10:00:00Z")
+                .replace("\"s1\"", &format!("\"{session}\""))
+                .replace("/h/Proyectos/AgentBoard", json_cwd);
+            fs::write(&path, text + "\n").unwrap();
+            ingest_file(&mut conn, &p, &path).unwrap();
+        }
+
+        let rows = crate::queries::list_projects(&conn, &Default::default()).unwrap();
+        let mut seen: Vec<(String, String, i64)> =
+            rows.into_iter().map(|r| (r.name, r.cwd, r.calls)).collect();
+        seen.sort();
+        assert_eq!(
+            seen,
+            vec![
+                ("Repo".into(), "/home/x/Repo".into(), 1),
+                ("Repo".into(), r"C:\Users\x\Repo".into(), 4),
+                ("repo".into(), "/home/x/repo".into(), 1),
+            ]
+        );
     }
 
     #[test]

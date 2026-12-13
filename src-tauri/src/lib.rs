@@ -12,6 +12,7 @@ pub mod ingest_thread;
 pub mod insights;
 pub mod notifier;
 pub mod pricing;
+pub mod project_path;
 pub mod providers;
 pub mod queries;
 pub mod result_cache;

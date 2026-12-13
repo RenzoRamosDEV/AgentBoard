@@ -90,7 +90,7 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
   );
 }
 
-export function Git(_: ScreenProps) {
+function GitData() {
   const { filter, period } = useFilter();
   const key = filterKey(filter);
   const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter));
@@ -134,4 +134,22 @@ export function Git(_: ScreenProps) {
       )}
     </>
   );
+}
+
+export function Git({ nav, settings }: ScreenProps) {
+  if (!settings) return <Skeleton height={420} />;
+  if (!settings.githubUser?.trim())
+    return (
+      <>
+        <ScreenHeader id="git" />
+        <Card>
+          <EmptyState
+            title={t("Conecta tu cuenta de GitHub")}
+            text={t("La sección Git necesita tu usuario de GitHub configurado en Ajustes.")}
+            action={{ label: t("Ir a Ajustes"), onClick: () => nav.openSettings("github") }}
+          />
+        </Card>
+      </>
+    );
+  return <GitData />;
 }

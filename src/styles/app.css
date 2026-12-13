@@ -687,3 +687,8 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .tray-project-bar span { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .tray-foot { margin-top: auto; display: flex; }
 .tray-foot .btn { flex: 1; justify-content: center; }
+
+/* Icono delante del texto (logotipo de GitHub), centrado en vertical. */
+.with-icon { display: inline-flex; align-items: center; gap: 8px; }
+.empty-title.with-icon { justify-content: center; }
+.gh-user-code { font-size: 1.75rem; font-weight: 600; letter-spacing: 0.12em; }

@@ -96,6 +96,7 @@ Migración en el arranque (`lib.rs`, antes de servir comandos): `account::migrat
 - `src/screens/settings/githubAccount.ts`: reductor puro de estados (`disconnected`, `waiting{code, uri, expiresAt}`, `connected{login}`, `error{kind}`) y `formatCountdown(ms)`; `GithubAccountSection.tsx` lo pinta. El estado conectado reutiliza `get_github_profile` (caché de 1 h) para avatar y nombre; sin perfil, identicon + login.
 - `Git.tsx` y el panel del Resumen pasan a depender de `github_account()` (no de `settings.githubUser`).
 - `navigator.clipboard.writeText` para «Copiar»; la cuenta atrás con `setInterval` de 1 s (tests con temporizadores falsos de Vitest).
+- Icono de GitHub (añadido a petición del usuario): componente `GithubMark` con SVG en línea (`viewBox="0 0 16 16"`, trazado oficial del Octicon `mark-github`, `fill="currentColor"` para que se vea en el tema oscuro, `aria-hidden="true"`, tamaño por prop con 16 px por defecto), delante del texto con 8 px de separación y centrado vertical, en el botón «Conectar con GitHub» de Ajustes, el estado desconectado del panel del Resumen («Conectar GitHub»), el estado vacío de Git («Conecta tu cuenta de GitHub») y junto a `@login` en el estado conectado. Sin copiar archivos de imagen al repositorio.
 
 ## Risks / Trade-offs
 

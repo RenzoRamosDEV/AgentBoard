@@ -14,25 +14,32 @@ export type AccountEvent =
   | { type: "code"; code: DeviceCode }
   | { type: "connected"; account: GithubAccount }
   | { type: "failed"; error: string }
+  | { type: "startFailed"; error: string }
   | { type: "disconnected" };
 
 const SHOWN: readonly string[] = ["expired", "denied", "offline", "keychain"];
+/** Código de error del backend → error que se muestra; lo desconocido es `unexpected`. */
+export const toAccountError = (error: string): AccountError => (SHOWN.includes(error) ? error : "unexpected") as AccountError;
+const errorState = (error: string): AccountState => ({ kind: "error", error: toAccountError(error) });
 
 export function accountReducer(state: AccountState, event: AccountEvent): AccountState {
   switch (event.type) {
     case "loaded":
+      if (state.kind === "waiting") return state;
       return event.account ? { kind: "connected", login: event.account.login } : { kind: "disconnected" };
     case "code":
       return { kind: "waiting", code: event.code };
     case "disconnected":
       return { kind: "disconnected" };
+    case "startFailed":
+      return errorState(event.error);
     case "connected":
     case "failed":
       // Solo la espera en curso termina el inicio de sesión: un resultado tardío se ignora.
       if (state.kind !== "waiting") return state;
       if (event.type === "connected") return { kind: "connected", login: event.account.login };
       if (event.error === "cancelled") return { kind: "disconnected" };
-      return { kind: "error", error: (SHOWN.includes(event.error) ? event.error : "unexpected") as AccountError };
+      return errorState(event.error);
   }
 }
 

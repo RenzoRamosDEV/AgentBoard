@@ -143,33 +143,145 @@ describe("Ajustes", () => {
   });
 
   describe("Cuenta de GitHub", () => {
-    it("usuario no válido no se guarda", () => {
-      backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
-      const s = section("Cuenta de GitHub");
-      fireEvent.change(within(s).getByLabelText("Usuario de GitHub"), { target: { value: "-octo" } });
-      fireEvent.click(within(s).getByRole("button", { name: "Guardar" }));
-      expect(within(s).getByText("Usuario de GitHub no válido")).toBeTruthy();
-      expect(saveSettings).not.toHaveBeenCalled();
+    const CODE = { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" };
+    const ACCOUNT = { login: "octocat", emails: ["yo@x.com"] };
+    /** Backend sin cuenta cuya espera de autorización termina cuando el test lo decide. */
+    function disconnected(over: Record<string, (a: Record<string, unknown>) => unknown> = {}) {
+      const wait: { ok: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
+      const calls = backend({
+        github_account: () => null,
+        github_login_start: () => ({ ...CODE, expiresAt: Date.now() + 900_000 }),
+        github_login_wait: () => new Promise((ok, fail) => wait.push({ ok, fail })),
+        ...over,
+      });
+      renderScreen(Settings, { settings: saved });
+      return { calls, wait };
+    }
+    const gh = () => section("Cuenta de GitHub");
+    const connectButton = () => within(gh()).findByRole("button", { name: "Conectar con GitHub" });
+    const startLogin = async () => {
+      fireEvent.click(await connectButton());
+      return within(gh()).findByText("WDJB-MJHT");
+    };
+
+    it("desconectado: explicación y «Conectar con GitHub» con el icono, sin campos de usuario ni token", async () => {
+      disconnected();
+      const button = await connectButton();
+      expect(button.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+      expect(within(gh()).queryAllByRole("textbox")).toHaveLength(0);
+      expect(gh().querySelector("input")).toBeNull();
+      expect(gh().textContent).not.toMatch(/token/i);
     });
 
-    it("guardar usuario", async () => {
-      backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
-      const s = section("Cuenta de GitHub");
-      fireEvent.change(within(s).getByLabelText("Usuario de GitHub"), { target: { value: "octocat" } });
-      fireEvent.click(within(s).getByRole("button", { name: "Guardar" }));
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, githubUser: "octocat" }));
+    it("esperando: código en grande, «Copiar» lo copia y dice «Copiado», «Abrir GitHub» abre la verificación", async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const { calls } = disconnected();
+      const code = await startLogin();
+      expect(code.classList.contains("gh-user-code")).toBe(true);
+      fireEvent.click(within(gh()).getByRole("button", { name: "Copiar" }));
+      expect(writeText).toHaveBeenCalledWith("WDJB-MJHT");
+      expect(await within(gh()).findByRole("button", { name: "Copiado" })).toBeTruthy();
+      fireEvent.click(within(gh()).getByRole("button", { name: "Abrir GitHub" }));
+      await waitFor(() => expect(calls).toContainEqual({ cmd: "github_open", args: { target: "device" } }));
     });
 
-    it("conectado: «Desconectar» borra el usuario", async () => {
+    it("cuenta atrás en minutos y segundos: 13:59 tras 61 s", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      disconnected();
+      await startLogin();
+      expect(within(gh()).getByText("15:00")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(61_000));
+      expect(within(gh()).getByText("13:59")).toBeTruthy();
+    });
+
+    it("«Cancelar» cancela y vuelve a desconectado sin mensaje", async () => {
+      const { calls, wait } = disconnected();
+      await startLogin();
+      fireEvent.click(within(gh()).getByRole("button", { name: "Cancelar" }));
+      await connectButton();
+      expect(calls.some((c) => c.cmd === "github_login_cancel")).toBe(true);
+      await act(async () => wait[0].fail("cancelled"));
+      expect(within(gh()).queryByRole("alert")).toBeNull();
+      expect(within(gh()).getByRole("button", { name: "Conectar con GitHub" })).toBeTruthy();
+    });
+
+    it.each([
+      ["expired", "El código ha caducado"],
+      ["denied", "Has denegado el acceso en GitHub"],
+      ["offline", "Sin conexión con GitHub"],
+      ["keychain", "No se pudo acceder al almacén de credenciales del sistema"],
+      ["unexpected", "No se pudo conectar con GitHub"],
+      ["algo raro", "No se pudo conectar con GitHub"],
+    ])("error %s: «%s» con «Reintentar», que inicia otra vez", async (error, text) => {
+      const { calls, wait } = disconnected();
+      await startLogin();
+      await act(async () => wait[0].fail(error));
+      expect(within(gh()).getByRole("alert").textContent).toContain(text);
+      fireEvent.click(within(gh()).getByRole("button", { name: "Reintentar" }));
+      expect(await within(gh()).findByText("WDJB-MJHT")).toBeTruthy();
+      expect(calls.filter((c) => c.cmd === "github_login_start")).toHaveLength(2);
+    });
+
+    it("si no se puede pedir el código se muestra el error", async () => {
+      disconnected({
+        github_login_start: () => {
+          throw "offline";
+        },
+      });
+      fireEvent.click(await connectButton());
+      expect((await within(gh()).findByRole("alert")).textContent).toContain("Sin conexión con GitHub");
+    });
+
+    it("al autorizar queda conectado con su perfil", async () => {
+      const { calls, wait } = disconnected();
+      await startLogin();
+      await act(async () => wait[0].ok(ACCOUNT));
+      expect(await within(gh()).findByText("@octocat")).toBeTruthy();
+      // El Resumen y Git vuelven a leer la cuenta.
+      await waitFor(() => expect(calls.filter((c) => c.cmd === "github_account")).toHaveLength(2));
+      expect(within(gh()).getByRole("button", { name: "Desconectar" })).toBeTruthy();
+    });
+
+    it("conectado: avatar, nombre, @login con el icono y «Desconectar»", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, githubUser: "octocat" } });
-      const s = section("Cuenta de GitHub");
-      expect(within(s).getByText("Conectado como @octocat")).toBeTruthy();
-      expect(s.textContent).not.toContain("ghp_x");
-      fireEvent.click(within(s).getByRole("button", { name: "Desconectar" }));
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, githubUser: null }));
+      renderScreen(Settings, { settings: saved });
+      const login = await within(gh()).findByText("@octocat");
+      expect(login.closest(".gh-login")!.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+      expect(await within(gh()).findByText("Lucía Ferrer")).toBeTruthy();
+      expect(within(gh()).getByRole("img", { name: "octocat" })).toBeTruthy();
+      expect(within(gh()).getByRole("button", { name: "Desconectar" })).toBeTruthy();
+    });
+
+    it("«Desconectar» desconecta y ofrece revocar el acceso en GitHub", async () => {
+      let account: typeof ACCOUNT | null = ACCOUNT;
+      const calls = backend({
+        github_account: () => account,
+        github_logout: () => {
+          account = null;
+          return { revokeUrl: "https://github.com/settings/connections/applications/x" };
+        },
+      });
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
+      const revoke = await within(gh()).findByRole("button", { name: "Revocar el acceso en GitHub" });
+      expect(calls.some((c) => c.cmd === "github_logout")).toBe(true);
+      expect(within(gh()).getByRole("button", { name: "Conectar con GitHub" })).toBeTruthy();
+      await waitFor(() => expect(calls.filter((c) => c.cmd === "github_account")).toHaveLength(2));
+      fireEvent.click(revoke);
+      await waitFor(() => expect(calls).toContainEqual({ cmd: "github_open", args: { target: "revoke" } }));
+    });
+
+    it("si el almacén falla al desconectar se muestra el error y sigue conectada", async () => {
+      backend({
+        github_logout: () => {
+          throw "keychain";
+        },
+      });
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
+      expect((await within(gh()).findByRole("alert")).textContent).toContain("No se pudo acceder al almacén de credenciales del sistema");
+      expect(within(gh()).getByText("@octocat")).toBeTruthy();
     });
   });
 

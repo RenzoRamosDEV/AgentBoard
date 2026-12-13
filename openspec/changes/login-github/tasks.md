@@ -89,11 +89,11 @@ Reglas para todo el cambio (no son tareas):
 
 ## 12. Interfaz: sección de Ajustes, panel y Git
 
-- [ ] 12.1 Rojo: `Settings.test.tsx` — sin campos de usuario/token; «Conectar con GitHub» muestra el código, «Copiar» escribe en el portapapeles y muestra «Copiado», «Abrir GitHub» llama a `githubOpen("device")`, la cuenta atrás muestra `13:59` tras 61 s (temporizadores falsos), «Cancelar» vuelve a desconectado; errores `expired`, `denied`, `offline`, `keychain`, otro con «Reintentar»; conectado con avatar, nombre, `@login` y «Desconectar», que muestra el enlace de revocación
-- [ ] 12.2 Rojo: panel del Resumen y `Git.test.tsx` — sin cuenta (`githubAccount` → `null`) el panel muestra «Conecta GitHub» y Git «Conecta tu cuenta de GitHub» sin pedir el resumen; `unauthorized` muestra «GitHub ha rechazado la conexión. Vuelve a conectar tu cuenta.» con «Ir a Ajustes»
-- [ ] 12.3a Rojo: el icono `GithubMark` (`aria-hidden="true"`, `fill="currentColor"`, `viewBox="0 0 16 16"`, 16 px por defecto) aparece en el botón «Conectar con GitHub», en el panel desconectado del Resumen, en el estado vacío de Git y junto a `@login` (añadido a petición del usuario, ver D9)
-- [ ] 12.3 Verde: `GithubAccountSection.tsx` en Ajustes, panel y `Git.tsx` dependientes de `githubAccount()`; textos nuevos en `src/lib/i18n.ts` en es/en/pt/fr (test de que todas las claves nuevas tienen las cuatro traducciones); verificar `npx vitest run`, `npx tsc -b`, `npm run build`
-- [ ] 12.4 Refactor; commit `feat(ui): conectar la cuenta de GitHub desde Ajustes`
+- [x] 12.1 Rojo: `Settings.test.tsx` — sin campos de usuario/token; «Conectar con GitHub» muestra el código, «Copiar» escribe en el portapapeles y muestra «Copiado», «Abrir GitHub» llama a `githubOpen("device")`, la cuenta atrás muestra `13:59` tras 61 s (temporizadores falsos), «Cancelar» vuelve a desconectado; errores `expired`, `denied`, `offline`, `keychain`, otro con «Reintentar»; conectado con avatar, nombre, `@login` y «Desconectar», que muestra el enlace de revocación
+- [x] 12.2 Rojo: panel del Resumen y `Git.test.tsx` — sin cuenta (`githubAccount` → `null`) el panel muestra «Conecta GitHub» y Git «Conecta tu cuenta de GitHub» sin pedir el resumen; `unauthorized` muestra «GitHub ha rechazado la conexión. Vuelve a conectar tu cuenta.» con «Ir a Ajustes»
+- [x] 12.3a Rojo: el icono `GithubMark` (`aria-hidden="true"`, `fill="currentColor"`, `viewBox="0 0 16 16"`, 16 px por defecto) aparece en el botón «Conectar con GitHub», en el panel desconectado del Resumen, en el estado vacío de Git y junto a `@login` (añadido a petición del usuario, ver D9)
+- [x] 12.3 Verde: `GithubAccountSection.tsx` en Ajustes, panel y `Git.tsx` dependientes de `githubAccount()`; textos nuevos en `src/lib/i18n.ts` en es/en/pt/fr (test de que todas las claves nuevas tienen las cuatro traducciones); verificar `npx vitest run`, `npx tsc -b`, `npm run build`
+- [x] 12.4 Refactor; commit `feat(ui): conectar la cuenta de GitHub desde Ajustes`
 
 ## 13. Documentación
 

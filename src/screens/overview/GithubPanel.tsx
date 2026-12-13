@@ -8,6 +8,8 @@ import { retryQuery, useQuery } from "../../lib/query";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Dialog } from "../../components/controls";
 import { ContributionCalendar } from "../../components/charts";
+import { GithubMark } from "../../components/GithubMark";
+import { useGithubAccount } from "../../lib/githubAccount";
 
 const CODES: GithubErrorCode[] = ["offline", "not_found", "unauthorized", "rate_limited"];
 export const errorCode = (error: string): GithubErrorCode | null => CODES.find((c) => error.includes(c)) ?? null;
@@ -17,14 +19,14 @@ const ago = (ts: number) => {
   return t(unit === "s" ? "hace {n} s" : unit === "min" ? "hace {n} min" : "hace {n} h", { n });
 };
 
-function errorText(code: GithubErrorCode | null, user: string, raw: string): string {
+export function errorText(code: GithubErrorCode | null, user: string, raw: string): string {
   switch (code) {
     case "offline":
       return t("Sin conexión con GitHub");
     case "not_found":
       return t("No existe el usuario @{usuario} en GitHub", { usuario: user });
     case "unauthorized":
-      return t("El token de GitHub no es válido");
+      return t("GitHub ha rechazado la conexión. Vuelve a conectar tu cuenta.");
     case "rate_limited":
       return t("GitHub ha limitado las peticiones. Vuelve a intentarlo más tarde.");
     default:
@@ -32,7 +34,7 @@ function errorText(code: GithubErrorCode | null, user: string, raw: string): str
   }
 }
 
-function Identicon({ login }: { login: string }) {
+export function Identicon({ login }: { login: string }) {
   const cells = identicon(login);
   return (
     <svg className="identicon" viewBox="0 0 5 5" width="48" height="48" aria-hidden>
@@ -94,15 +96,30 @@ function Profile({ p }: { p: GithubProfile }) {
   );
 }
 
-/** Perfil público y contribuciones de la cuenta de GitHub configurada. */
-export function GithubPanel({ user, openSettings }: { user: string | null; openSettings: (section: string) => void }) {
-  const q = useQuery<GithubProfile | null>("get_github_profile", user ?? "", () => (user ? api.githubProfile() : Promise.resolve(null)));
-  const connect = <EmptyState title={t("Conecta GitHub")} text={t("Verás tus contribuciones junto al gasto en IA.")} action={{ label: t("Conectar GitHub"), onClick: () => openSettings("github") }} />;
+/** Perfil de la cuenta conectada: `login` vacío no lo pide (sin cuenta). Comparte caché con Ajustes. */
+export const useGithubProfile = (login: string) => useQuery<GithubProfile | null>("get_github_profile", login, () => (login ? api.githubProfile() : Promise.resolve(null)));
+
+/** Perfil público y contribuciones de la cuenta de GitHub conectada. */
+export function GithubPanel({ openSettings }: { openSettings: (section: string) => void }) {
+  const account = useGithubAccount();
+  const user = account.data?.login ?? "";
+  const q = useGithubProfile(user);
+  const toSettings = () => openSettings("github");
+  const connect = (
+    <EmptyState title={t("Conecta GitHub")} text={t("Verás tus contribuciones junto al gasto en IA.")} action={{ label: t("Conectar GitHub"), onClick: toSettings, icon: <GithubMark /> }} />
+  );
   let body;
-  if (!user) body = connect;
+  if (account.data === undefined && !account.error) body = <Skeleton height={260} />;
+  else if (!user) body = connect;
   else if (q.error && !q.data) {
     const code = errorCode(q.error);
-    body = code === "offline" ? <ErrorState message={errorText(code, user, q.error)} retry={() => retryQuery("get_github_profile", user)} /> : <EmptyState title={errorText(code, user, q.error)} text="" />;
+    const text = errorText(code, user, q.error);
+    body =
+      code === "offline" ? (
+        <ErrorState message={text} retry={() => retryQuery("get_github_profile", user)} />
+      ) : (
+        <EmptyState title={text} text="" action={code === "unauthorized" ? { label: t("Ir a Ajustes"), onClick: toSettings } : undefined} />
+      );
   } else if (q.data === undefined) body = <Skeleton height={260} />;
   else body = q.data ? <Profile p={q.data} /> : connect;
   return (

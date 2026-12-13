@@ -21,11 +21,17 @@ const days = Array.from({ length: 371 }, (_, i) => {
 });
 const profile: GithubProfile = { login: "octocat", name: "The Octocat", bio: "Hola", publicRepos: 8, followers: 1200, days, totalLastYear: 1234, currentStreak: 4, longestStreak: 21, approximate: false, fetchedAt: NOW - 5 * 60_000, stale: false, avatarDataUrl: null };
 
-function mount(reply: () => unknown, user: string | null = "octocat") {
-  mockIPC((cmd) => (cmd === "get_github_profile" ? reply() : null));
+const ACCOUNT = { login: "octocat", emails: ["yo@x.com"] };
+
+function mount(reply: () => unknown, account: typeof ACCOUNT | null = ACCOUNT) {
+  const calls: string[] = [];
+  mockIPC((cmd) => {
+    calls.push(cmd);
+    return cmd === "get_github_profile" ? reply() : cmd === "github_account" ? account : null;
+  });
   const openSettings = vi.fn();
-  render(<GithubPanel user={user} openSettings={openSettings} />);
-  return { openSettings };
+  render(<GithubPanel openSettings={openSettings} />);
+  return { openSettings, calls };
 }
 const panel = () => screen.getByRole("complementary", { name: "GitHub" });
 
@@ -70,12 +76,29 @@ describe("Panel de GitHub", () => {
   });
 
   it.each([
-    ["sin cuenta", null as string | null, () => profile],
-    ["null del backend con usuario guardado", "octocat", () => null],
-  ])("«Conecta GitHub» %s", async (_, user, reply) => {
-    const { openSettings } = mount(reply, user);
-    fireEvent.click(await screen.findByRole("button", { name: "Conectar GitHub" }));
+    ["sin cuenta", null as typeof ACCOUNT | null, () => profile],
+    ["null del backend con cuenta", ACCOUNT, () => null],
+  ])("«Conecta GitHub» %s, con el icono en el botón", async (_, account, reply) => {
+    const { openSettings } = mount(reply, account);
+    const button = await screen.findByRole("button", { name: "Conectar GitHub" });
+    expect(button.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+    fireEvent.click(button);
     expect(screen.getByText("Conecta GitHub")).toBeTruthy();
+    expect(openSettings).toHaveBeenCalledWith("github");
+  });
+
+  it("sin cuenta no se pide el perfil", async () => {
+    const { calls } = mount(() => profile, null);
+    await screen.findByRole("button", { name: "Conectar GitHub" });
+    expect(calls).not.toContain("get_github_profile");
+  });
+
+  it("unauthorized: la conexión rechazada se arregla en Ajustes", async () => {
+    const { openSettings } = mount(() => {
+      throw "unauthorized";
+    });
+    expect(await screen.findByText("GitHub ha rechazado la conexión. Vuelve a conectar tu cuenta.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Ir a Ajustes" }));
     expect(openSettings).toHaveBeenCalledWith("github");
   });
 
@@ -87,7 +110,7 @@ describe("Panel de GitHub", () => {
   it.each([
     ["offline", "Sin conexión con GitHub"],
     ["not_found", "No existe el usuario @octocat en GitHub"],
-    ["unauthorized", "El token de GitHub no es válido"],
+    ["unauthorized", "GitHub ha rechazado la conexión. Vuelve a conectar tu cuenta."],
     ["rate_limited", "GitHub ha limitado las peticiones. Vuelve a intentarlo más tarde."],
   ])("error %s", async (code, text) => {
     mount(() => {
@@ -95,5 +118,6 @@ describe("Panel de GitHub", () => {
     });
     expect(await screen.findByText(text)).toBeTruthy();
     expect(!!screen.queryByRole("button", { name: "Reintentar" })).toBe(code === "offline");
+    expect(!!screen.queryByRole("button", { name: "Ir a Ajustes" })).toBe(code === "unauthorized");
   });
 });

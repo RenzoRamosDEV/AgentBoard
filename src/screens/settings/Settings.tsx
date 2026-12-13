@@ -10,6 +10,7 @@ import { Dialog, Segmented, Switch } from "../../components/controls";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader } from "../common";
 import { Appearance } from "./Appearance";
+import { GithubAccountSection } from "./GithubAccountSection";
 
 const SECTIONS = [
   { id: "apariencia", title: msg("Apariencia") },
@@ -20,8 +21,6 @@ const SECTIONS = [
   { id: "acerca", title: msg("Acerca de") },
 ];
 
-const GITHUB_LOGIN = /^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}$/;
-export const isGithubLogin = (s: string) => GITHUB_LOGIN.test(s) && !s.endsWith("-");
 
 /** Importe en USD: vacío → `null`; no numérico o ≤ 0 → `undefined` (no válido). */
 export function parseUsd(text: string): number | null | undefined {
@@ -129,45 +128,6 @@ function Budget({ settings, save }: { settings: S; save: (p: Partial<S>) => void
   );
 }
 
-function Github({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
-  const [user, setUser] = useState("");
-  const [invalid, setInvalid] = useState(false);
-  if (settings.githubUser)
-    return (
-      <div className="settings-row">
-        <span>{t("Conectado como @{usuario}", { usuario: settings.githubUser })}</span>
-        <button type="button" className="btn" onClick={() => save({ githubUser: null })}>
-          {t("Desconectar")}
-        </button>
-      </div>
-    );
-  return (
-    <div className="settings-stack">
-      <div className="settings-fields">
-        <label className="field">
-          <span>{t("Usuario de GitHub")}</span>
-          <input className={`input ${invalid ? "input-invalid" : ""}`} value={user} onChange={(e) => setUser(e.target.value)} spellCheck={false} />
-          {invalid && <span className="field-error">{t("Usuario de GitHub no válido")}</span>}
-        </label>
-      </div>
-      <div>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() => {
-            const login = user.trim();
-            if (login && !isGithubLogin(login)) return setInvalid(true);
-            setInvalid(false);
-            save({ githubUser: login || null });
-          }}
-        >
-          {t("Guardar")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function About() {
   const version = useQuery<string>("app_version", "", () => getVersion());
   const { state, install } = useUpdater();
@@ -223,7 +183,7 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
             <Data settings={settings} save={save} />
           </Section>
           <Section id="github" title="Cuenta de GitHub">
-            <Github settings={settings} save={save} />
+            <GithubAccountSection />
           </Section>
           <Section id="presupuesto" title="Presupuesto">
             <Budget settings={settings} save={save} />

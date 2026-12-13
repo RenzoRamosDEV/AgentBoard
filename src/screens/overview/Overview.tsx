@@ -267,7 +267,7 @@ export function Overview({ nav, settings }: ScreenProps) {
   const idleToday = today && d?.summary.calls === 0;
   return (
     <div className="overview-layout">
-      <GithubPanel user={settings?.githubUser ?? null} openSettings={nav.openSettings} />
+      <GithubPanel openSettings={nav.openSettings} />
       <div className="overview-main">
         <ScreenHeader id="overview" />
         <Partial unpriced={d?.summary.unpricedModels} nav={nav} />

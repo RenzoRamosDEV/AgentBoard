@@ -5,7 +5,9 @@ import { t } from "../lib/i18n";
 export interface EmptyInfo {
   title: string;
   text: string;
-  action?: { label: string; onClick: () => void };
+  /** Icono delante del título. */
+  icon?: ReactNode;
+  action?: { label: string; onClick: () => void; icon?: ReactNode };
 }
 
 interface Base {
@@ -28,13 +30,17 @@ type Props<T> =
       children: (data: T) => ReactNode;
     });
 
-export function EmptyState({ title, text, action }: EmptyInfo) {
+export function EmptyState({ title, text, icon, action }: EmptyInfo) {
   return (
     <div className="empty-state">
-      <p className="empty-title">{title}</p>
+      <p className={icon ? "empty-title with-icon" : "empty-title"}>
+        {icon}
+        {title}
+      </p>
       <p className="empty-text">{text}</p>
       {action && (
-        <button type="button" className="btn btn-secondary" onClick={action.onClick}>
+        <button type="button" className={action.icon ? "btn btn-secondary with-icon" : "btn btn-secondary"} onClick={action.onClick}>
+          {action.icon}
           {action.label}
         </button>
       )}

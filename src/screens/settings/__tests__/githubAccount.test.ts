@@ -42,6 +42,15 @@ describe("accountReducer", () => {
     expect(accountReducer(disconnected, { type: "failed", error: "expired" })).toBe(disconnected);
     expect(accountReducer(disconnected, { type: "connected", account })).toBe(disconnected);
   });
+
+  it("una recarga de la cuenta durante la espera no la interrumpe", () => {
+    expect(accountReducer(waiting, { type: "loaded", account: null })).toBe(waiting);
+  });
+
+  it("si no se puede pedir el código se muestra el error desde cualquier estado", () => {
+    expect(accountReducer({ kind: "disconnected" }, { type: "startFailed", error: "offline" })).toEqual({ kind: "error", error: "offline" });
+    expect(accountReducer({ kind: "error", error: "expired" }, { type: "startFailed", error: "x" })).toEqual({ kind: "error", error: "unexpected" });
+  });
 });
 
 describe("formatCountdown", () => {

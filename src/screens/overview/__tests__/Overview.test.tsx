@@ -22,8 +22,8 @@ const snapshotWith = (patch: (s: Record<string, unknown>) => void) => (a: Record
 
 describe("Resumen", () => {
   it("panel de GitHub en la columna lateral; «Conectar GitHub» abre su sección de Ajustes", async () => {
-    backend();
-    const { nav } = renderScreen(Overview, { settings: { ...SETTINGS, githubUser: null } });
+    backend({ github_account: () => null });
+    const { nav } = renderScreen(Overview);
     const aside = await screen.findByRole("complementary", { name: "GitHub" });
     expect(aside.closest(".overview-layout")).toBeTruthy();
     fireEvent.click(within(aside).getByRole("button", { name: "Conectar GitHub" }));

@@ -8,6 +8,8 @@ import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Kpi, type Tone } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import { DualAxis } from "../../components/charts";
+import { GithubMark } from "../../components/GithubMark";
+import { useGithubAccount } from "../../lib/githubAccount";
 import type { ScreenProps } from "../../app/App";
 import { periodText, ScreenHeader } from "../common";
 
@@ -136,16 +138,24 @@ function GitData() {
   );
 }
 
-export function Git({ nav, settings }: ScreenProps) {
-  if (!settings) return <Skeleton height={420} />;
-  if (!settings.githubUser?.trim())
+export function Git({ nav }: ScreenProps) {
+  const account = useGithubAccount();
+  if (account.data === undefined && !account.error)
+    return (
+      <>
+        <ScreenHeader id="git" />
+        <Skeleton height={420} />
+      </>
+    );
+  if (!account.data)
     return (
       <>
         <ScreenHeader id="git" />
         <Card>
           <EmptyState
+            icon={<GithubMark />}
             title={t("Conecta tu cuenta de GitHub")}
-            text={t("La sección Git necesita tu usuario de GitHub configurado en Ajustes.")}
+            text={t("La sección Git cuenta los commits hechos con los emails de tu cuenta de GitHub. Conéctala en Ajustes.")}
             action={{ label: t("Ir a Ajustes"), onClick: () => nav.openSettings("github") }}
           />
         </Card>

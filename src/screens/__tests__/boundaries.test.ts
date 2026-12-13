@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorRate, HIGH_ERROR_RATE, pct1 } from "../tools/Tools";
-import { isGithubLogin, parseUsd } from "../settings/Settings";
+import { parseUsd } from "../settings/Settings";
 import { errorCode } from "../overview/GithubPanel";
 
 describe("límites", () => {
@@ -10,18 +10,6 @@ describe("límites", () => {
     expect(errorRate({ calls: 0, errors: 0 })).toBe(0);
     expect(pct1(0.0416)).toBe("4.2%");
   });
-
-  it.each([
-    ["a", true],
-    ["a".repeat(39), true],
-    ["a".repeat(40), false],
-    ["", false],
-    ["-octo", false],
-    ["octo-", false],
-    ["oc--to", false],
-    ["oc-to", true],
-    ["oc_to", false],
-  ])("usuario de GitHub %s → %s", (login, ok) => expect(isGithubLogin(login)).toBe(ok));
 
   it.each([
     ["", null],

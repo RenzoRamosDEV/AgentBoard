@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { Git } from "../Git";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
 import { filterStore } from "../../../lib/filterStore";
+import { queryStore } from "../../../lib/query";
 import { setLang } from "../../../lib/i18n";
 import type { GitOverview } from "../../../lib/api";
 
@@ -43,16 +44,15 @@ const full = (): GitOverview => ({
 });
 
 describe("Git sin cuenta de GitHub", () => {
-  it.each([
-    ["nulo", null],
-    ["vacío", ""],
-    ["solo espacios", "   "],
-  ])("usuario %s: solo cabecera y «Conecta tu cuenta de GitHub», sin pedir datos", async (_, githubUser) => {
-    const calls = backend({ get_git_overview: full });
-    const { nav } = renderScreen(Git, { settings: { ...SETTINGS, githubUser } });
+  const EXPLAIN = "La sección Git cuenta los commits hechos con los emails de tu cuenta de GitHub. Conéctala en Ajustes.";
+
+  it("sin cuenta conectada: solo cabecera y «Conecta tu cuenta de GitHub» con el icono, sin pedir datos", async () => {
+    const calls = backend({ github_account: () => null, get_git_overview: full });
+    const { nav } = renderScreen(Git, { settings: WITH_USER });
     expect(screen.getByRole("heading", { level: 1 })).toBeTruthy();
-    expect(screen.getByText("Conecta tu cuenta de GitHub")).toBeTruthy();
-    expect(screen.getByText("La sección Git necesita tu usuario de GitHub configurado en Ajustes.")).toBeTruthy();
+    const title = await screen.findByText("Conecta tu cuenta de GitHub");
+    expect(title.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+    expect(screen.getByText(EXPLAIN)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Ir a Ajustes" }));
     expect(nav.openSettings).toHaveBeenCalledWith("github");
     await Promise.resolve();
@@ -60,29 +60,43 @@ describe("Git sin cuenta de GitHub", () => {
     expect(screen.queryByText(/repositorios locales/)).toBeNull();
   });
 
-  it("ajustes aún sin cargar: ni datos ni aviso de conexión", async () => {
-    const calls = backend({ get_git_overview: full });
-    const { container } = renderScreen(Git, { settings: null });
+  it("si no se puede consultar la cuenta se ofrece conectarla", async () => {
+    const calls = backend({
+      github_account: () => {
+        throw "boom";
+      },
+      get_git_overview: full,
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText("Conecta tu cuenta de GitHub")).toBeTruthy();
+    expect(calls.some((c) => c.cmd === "get_git_overview")).toBe(false);
+  });
+
+  it("cuenta aún sin consultar: ni datos ni aviso de conexión", async () => {
+    const calls = backend({ github_account: () => new Promise(() => {}), get_git_overview: full });
+    const { container } = renderScreen(Git, { settings: WITH_USER });
     await Promise.resolve();
     expect(container.querySelector(".skeleton")).toBeTruthy();
     expect(screen.queryByText("Conecta tu cuenta de GitHub")).toBeNull();
     expect(calls.some((c) => c.cmd === "get_git_overview")).toBe(false);
   });
 
-  it("al configurar el usuario en Ajustes muestra los datos sin reiniciar", async () => {
-    backend({ get_git_overview: full });
-    const { rerender, nav, saveSettings } = renderScreen(Git, { settings: SETTINGS });
-    expect(screen.getByText("Conecta tu cuenta de GitHub")).toBeTruthy();
-    rerender(<Git nav={nav} saveSettings={saveSettings} settings={WITH_USER} />);
+  it("al conectar la cuenta muestra los datos sin reiniciar", async () => {
+    let account: unknown = null;
+    backend({ github_account: () => account, get_git_overview: full });
+    renderScreen(Git, { settings: SETTINGS });
+    expect(await screen.findByText("Conecta tu cuenta de GitHub")).toBeTruthy();
+    account = { login: "octocat", emails: ["yo@x.com"] };
+    act(() => queryStore.invalidateAll());
     expect(await screen.findByText(/repositorios locales/)).toBeTruthy();
     expect(screen.queryByText("Conecta tu cuenta de GitHub")).toBeNull();
   });
 
-  it("traducido al inglés", () => {
-    backend();
+  it("traducido al inglés", async () => {
+    backend({ github_account: () => null });
     setLang("en");
     renderScreen(Git, { settings: SETTINGS });
-    expect(screen.getByText("Connect your GitHub account")).toBeTruthy();
+    expect(await screen.findByText("Connect your GitHub account")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Go to Settings" })).toBeTruthy();
   });
 });

@@ -157,6 +157,26 @@ pub fn on_path(bin: &str) -> bool {
     })
 }
 
+/// Ruta de una variable de entorno; vacía cuenta como no definida.
+pub fn env_path(name: &str) -> Option<PathBuf> {
+    non_empty_path(std::env::var_os(name))
+}
+
+fn non_empty_path(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Las rutas presentes, sin repetir y en el orden dado.
+pub fn unique_roots(candidates: impl IntoIterator<Item = Option<PathBuf>>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in candidates.into_iter().flatten() {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
+}
+
 /// RFC 3339 → epoch ms UTC.
 pub fn parse_ts(s: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(s)
@@ -270,6 +290,23 @@ pub fn prompt_intent(text: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_de_entorno_vacia_no_es_una_ruta() {
+        assert_eq!(non_empty_path(None), None);
+        assert_eq!(non_empty_path(Some("".into())), None);
+        assert_eq!(non_empty_path(Some("/x".into())), Some(PathBuf::from("/x")));
+    }
+
+    #[test]
+    fn raices_unicas_en_orden_sin_ausentes() {
+        let p = PathBuf::from;
+        assert_eq!(
+            unique_roots([Some(p("/b")), None, Some(p("/a")), Some(p("/b"))]),
+            vec![p("/b"), p("/a")]
+        );
+        assert!(unique_roots([None, None]).is_empty());
+    }
 
     #[test]
     fn intencion_del_prompt() {

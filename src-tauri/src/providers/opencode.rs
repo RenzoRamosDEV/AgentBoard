@@ -24,6 +24,20 @@ impl OpenCode {
     }
 }
 
+/// OpenCode sigue XDG en todas las plataformas (también en Windows); `data_dir` queda como
+/// compatibilidad con instalaciones que usaran la carpeta nativa del sistema.
+fn default_roots(
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    super::unique_roots([
+        xdg_data_home.map(|d| d.join("opencode")),
+        home.map(|h| h.join(".local").join("share").join("opencode")),
+        data_dir.map(|d| d.join("opencode")),
+    ])
+}
+
 /// Nombres de herramienta de OpenCode → los mismos que usa Claude Code, para que la
 /// clasificación de actividad y el 1-shot funcionen igual.
 fn canonical_tool(name: &str) -> String {
@@ -199,9 +213,11 @@ impl Provider for OpenCode {
         if let Some(r) = &self.roots {
             return r.clone();
         }
-        dirs::data_dir()
-            .map(|d| vec![d.join("opencode")])
-            .unwrap_or_default()
+        default_roots(
+            super::env_path("XDG_DATA_HOME"),
+            dirs::home_dir(),
+            dirs::data_dir(),
+        )
     }
 
     fn installed(&self) -> bool {
@@ -421,6 +437,58 @@ mod tests {
         assert_eq!(canonical_tool("edit"), "Edit");
         assert_eq!(canonical_tool("task"), "Agent");
         assert_eq!(canonical_tool("mcp_figma_get_file"), "mcp_figma_get_file");
+    }
+
+    fn p(s: &str) -> PathBuf {
+        PathBuf::from(s)
+    }
+
+    #[test]
+    fn raices_con_xdg_data_home_primero_luego_home_y_data_dir() {
+        assert_eq!(
+            default_roots(Some(p("/xdg")), Some(p("/h")), Some(p("/roaming"))),
+            vec![
+                p("/xdg/opencode"),
+                p("/h/.local/share/opencode"),
+                p("/roaming/opencode")
+            ]
+        );
+    }
+
+    #[test]
+    fn raices_sin_xdg_usan_la_ruta_xdg_por_defecto_del_home() {
+        assert_eq!(
+            default_roots(None, Some(p("/h")), Some(p("/roaming"))),
+            vec![p("/h/.local/share/opencode"), p("/roaming/opencode")]
+        );
+    }
+
+    #[test]
+    fn raices_sin_home() {
+        assert_eq!(
+            default_roots(Some(p("/xdg")), None, Some(p("/roaming"))),
+            vec![p("/xdg/opencode"), p("/roaming/opencode")]
+        );
+        assert!(default_roots(None, None, None).is_empty());
+    }
+
+    #[test]
+    fn raices_sin_duplicados() {
+        assert_eq!(
+            default_roots(
+                Some(p("/h/.local/share")),
+                Some(p("/h")),
+                Some(p("/h/.local/share"))
+            ),
+            vec![p("/h/.local/share/opencode")]
+        );
+    }
+
+    #[test]
+    fn detecta_la_base_en_cualquier_raiz() {
+        let p = OpenCode::with_roots(default_roots(None, Some(p("/h")), Some(p("/roaming"))));
+        assert!(p.matches(Path::new("/h/.local/share/opencode/opencode.db")));
+        assert!(p.matches(Path::new("/roaming/opencode/opencode.db")));
     }
 
     #[test]

@@ -170,7 +170,7 @@ fn is_hex_color(s: &str) -> bool {
 
 /// Reglas de GitHub: 1–39 caracteres alfanuméricos ASCII o guiones, sin guion al principio,
 /// al final ni dos seguidos.
-fn is_github_login(s: &str) -> bool {
+pub(crate) fn is_github_login(s: &str) -> bool {
     (1..=39).contains(&s.len())
         && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
         && !s.starts_with('-')

@@ -237,7 +237,8 @@ fn git_overview_at(
 #[tauri::command]
 #[tracing::instrument(name = "cmd.get_github_profile", level = "info", skip_all)]
 pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::GithubProfile>> {
-    Ok(crate::github::profile(force))
+    let _ = force;
+    Ok(None)
 }
 
 #[tauri::command]

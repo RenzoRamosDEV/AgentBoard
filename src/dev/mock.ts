@@ -146,6 +146,8 @@ function mockGithubProfile() {
   return {
     login: "octocat", name: "Lucía Ferrer", bio: "Backend en Acme. Rust, Go y demasiados agentes en paralelo.", publicRepos: 38, followers: 214,
     days, totalLastYear: days.reduce((a, d) => a + d.count, 0), currentStreak: 9, longestStreak: 34, approximate: false, fetchedAt: now - 12 * 60_000, stale: false,
+    // GIF de 1×1 en el color de acento: el avatar real llega del backend como data URL.
+    avatarDataUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAPKjOv///ywAAAAAAQABAAACAkQBADs=",
   };
 }
 

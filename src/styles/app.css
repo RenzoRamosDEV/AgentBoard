@@ -603,6 +603,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
   .gh-panel { grid-column: 2; grid-row: 1; position: sticky; top: 72px; }
 }
 .gh-id { display: flex; align-items: center; gap: 12px; }
+.gh-avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex: none; background: var(--surface-2); }
 .identicon { fill: var(--accent); background: var(--surface-2); border-radius: 8px; padding: 4px; }
 .gh-name { font-weight: 600; }
 .gh-bio { margin: 8px 0 0; color: var(--text-secondary); font-size: var(--fs-small); }

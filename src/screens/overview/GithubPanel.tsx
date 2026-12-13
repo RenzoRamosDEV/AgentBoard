@@ -56,7 +56,7 @@ function Profile({ p }: { p: GithubProfile }) {
   return (
     <>
       <div className="gh-id">
-        <Identicon login={p.login} />
+        {p.avatarDataUrl ? <img className="gh-avatar" src={p.avatarDataUrl} alt={p.login} width={64} height={64} /> : <Identicon login={p.login} />}
         <div>
           {p.name && <div className="gh-name">{p.name}</div>}
           <div className="mono muted">@{p.login}</div>

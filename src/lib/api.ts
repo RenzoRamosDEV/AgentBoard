@@ -336,6 +336,8 @@ export interface GithubProfile {
   approximate: boolean;
   fetchedAt: number;
   stale: boolean;
+  /** `data:image/…;base64,…`; `null` si no se pudo descargar (se dibuja el identicon). */
+  avatarDataUrl: string | null;
 }
 
 export type GithubErrorCode = "offline" | "not_found" | "unauthorized" | "rate_limited";

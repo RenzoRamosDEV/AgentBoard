@@ -19,7 +19,7 @@ const days = Array.from({ length: 371 }, (_, i) => {
   const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return { date: iso, count: i === 9 ? 12 : i % 3 };
 });
-const profile: GithubProfile = { login: "octocat", name: "The Octocat", bio: "Hola", publicRepos: 8, followers: 1200, days, totalLastYear: 1234, currentStreak: 4, longestStreak: 21, approximate: false, fetchedAt: NOW - 5 * 60_000, stale: false };
+const profile: GithubProfile = { login: "octocat", name: "The Octocat", bio: "Hola", publicRepos: 8, followers: 1200, days, totalLastYear: 1234, currentStreak: 4, longestStreak: 21, approximate: false, fetchedAt: NOW - 5 * 60_000, stale: false, avatarDataUrl: null };
 
 function mount(reply: () => unknown, user: string | null = "octocat") {
   mockIPC((cmd) => (cmd === "get_github_profile" ? reply() : null));
@@ -37,6 +37,22 @@ describe("Panel de GitHub", () => {
     expect(within(p).getByText("@octocat")).toBeTruthy();
     expect(p.querySelectorAll(".identicon rect").length).toBeGreaterThan(0);
     for (const s of ["Hola", "8", "1.2K", "1,234", "4 días", "21 días", "Sincronizado hace 5 min"]) expect(p.textContent).toContain(s);
+  });
+
+  it("avatar de GitHub redondo con el login como texto alternativo", async () => {
+    const avatarDataUrl = "data:image/png;base64,Zm9v";
+    mount(() => ({ ...profile, avatarDataUrl }));
+    const img = await screen.findByRole("img", { name: "octocat" });
+    expect(img.getAttribute("src")).toBe(avatarDataUrl);
+    expect(img.classList.contains("gh-avatar")).toBe(true);
+    expect(panel().querySelector(".identicon")).toBeNull();
+  });
+
+  it("sin avatar se dibuja el identicon y ninguna imagen", async () => {
+    mount(() => profile);
+    await screen.findByText("The Octocat");
+    expect(panel().querySelector("img")).toBeNull();
+    expect(panel().querySelector(".identicon")).not.toBeNull();
   });
 
   it("calendario de 26 semanas y popover «Año» que se cierra con Escape", async () => {

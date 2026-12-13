@@ -21,6 +21,8 @@ import { GithubPanel } from "./GithubPanel";
 import { ModelsShare, Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
 
 const LIVE_TICK_MS = 30_000;
+/** Consulta de «Hoy en vivo»; renombrada al añadir el gasto por hora, para no leer el dato anterior de la caché. */
+const LIVE_QUERY = "today_live_hourly";
 const TOP_PROJECTS = 5;
 
 function Kpis({ d, prev }: { d: Summary; prev: Summary | null }) {
@@ -113,7 +115,7 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
   }, [visible]);
   const scope: Filter = { agents: filter.agents, projects: filter.projects };
   const key = `${filterKey(scope)}|${tick}`;
-  const q = useQuery<Live | null>("today_live", visible ? key : "hidden", async () => {
+  const q = useQuery<Live | null>(LIVE_QUERY, visible ? key : "hidden", async () => {
     if (!visible) return null;
     const at = Date.now();
     const r = todayRanges(at);
@@ -145,7 +147,7 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
       }
     >
       {q.error && !live ? (
-        <ErrorState message={q.error} retry={() => retryQuery("today_live", key)} />
+        <ErrorState message={q.error} retry={() => retryQuery(LIVE_QUERY, key)} />
       ) : !live ? (
         <Skeleton height={90} />
       ) : (

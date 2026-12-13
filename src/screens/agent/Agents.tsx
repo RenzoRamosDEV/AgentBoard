@@ -18,7 +18,7 @@ const share = (cost: number, total: number) => (total > 0 ? cost / total : 0);
 /** Modelos de cada agente (una consulta por agente, en paralelo). */
 function useModelsPerAgent(filter: Filter, ids: string[]) {
   const key = `${filterKey(filter)}|${ids.join(",")}`;
-  return useQuery<Record<string, string[]>>("models_per_agent", key, async () => {
+  return useQuery<Record<string, string[]>>("model_names_per_agent", key, async () => {
     const lists = await Promise.all(ids.map((id) => api.breakdown({ ...filter, agents: [id] }, "model").then((rows) => [id, rows.map((r) => modelName(r.key))] as const)));
     return Object.fromEntries(lists);
   });
@@ -108,6 +108,17 @@ function SpendSplit({ rows, total }: { rows: BreakdownRow[]; total: number }) {
   );
 }
 
+/**
+ * Modelos del agente: ninguno si no figura y desconocidos (`undefined`) mientras cargan o si el
+ * dato no es una lista (p. ej. uno de otra forma que siga en la caché tras recargar en caliente).
+ */
+function modelsOf(models: Record<string, unknown> | undefined, agent: string): string[] | undefined {
+  if (!models) return undefined;
+  const value = models[agent];
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value : undefined;
+}
+
 function ModelList({ names }: { names: string[] | undefined }) {
   const text = names ? names.join(", ") : "…";
   return (
@@ -137,7 +148,7 @@ function comparison(total: number, models: Record<string, string[]> | undefined)
     { key: "perSession", label: t("$/sesión"), align: "right", sortValue: (r) => (r.sessions ? r.costUsd / r.sessions : 0), render: (r) => fmt.usd(r.sessions ? r.costUsd / r.sessions : 0) },
     { key: "cache", label: t("Caché"), align: "right", sortValue: (r) => r.cacheHit, render: (r) => fmt.pct(r.cacheHit) },
     { key: "errors", label: t("Errores"), align: "right", sortValue: rate, render: (r) => fmt.pct(rate(r)) },
-    { key: "models", label: t("Modelos"), sortValue: (r) => models?.[r.key]?.length ?? 0, render: (r) => <ModelList names={models ? (models[r.key] ?? []) : undefined} /> },
+    { key: "models", label: t("Modelos"), sortValue: (r) => modelsOf(models, r.key)?.length ?? 0, render: (r) => <ModelList names={modelsOf(models, r.key)} /> },
   ];
 }
 

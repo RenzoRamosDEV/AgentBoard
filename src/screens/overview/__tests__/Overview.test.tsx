@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Overview } from "../Overview";
-import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
+import { backend, cachedAs, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
 import { filterStore } from "../../../lib/filterStore";
 
 beforeEach(() => resetAll());
 afterEach(() => {
+  vi.restoreAllMocks();
   Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
 });
 
@@ -147,6 +148,13 @@ describe("Resumen", () => {
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     expect(calls.some((c) => c.cmd === "get_timeseries" && c.args.bucket === "hour" && (c.args.filter as { from?: number }).from === today.getTime())).toBe(true);
+  });
+
+  it("Hoy en vivo: un dato anterior sin gasto por hora en la caché no se lee", async () => {
+    backend();
+    cachedAs("today_live", { at: Date.now(), today: 1, yesterday: 1, last: null });
+    renderScreen(Overview);
+    expect(await screen.findByRole("img", { name: "Gasto por hora hoy" })).toBeTruthy();
   });
 
   it("con la ventana oculta, «Hoy en vivo» no pide datos", async () => {

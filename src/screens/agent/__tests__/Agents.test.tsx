@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Agents } from "../Agents";
-import { backend, renderScreen, resetAll } from "../../__tests__/harness";
+import { backend, cachedAs, renderScreen, resetAll } from "../../__tests__/harness";
 import { filterStore } from "../../../lib/filterStore";
 import { agentStyle } from "../../../lib/agents";
 
@@ -107,5 +107,34 @@ describe("Por agente", () => {
     expect(card.querySelector("svg")).toBeNull();
     fireEvent.click(within(card as HTMLElement).getByRole("button", { name: "Incluir" }));
     expect(filterStore.get().hiddenAgents.has("codex")).toBe(false);
+  });
+
+  describe("caché con un dato de otra forma", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const modelsCell = async (name: RegExp) => {
+      const table = (await screen.findByRole("heading", { name: "Comparativa" })).closest("section")!;
+      return () => [...within(table).getByRole("rowheader", { name }).closest("tr")!.querySelectorAll("td")].at(-1)!.textContent;
+    };
+
+    it("los recuentos guardados con la clave antigua no se leen como nombres", async () => {
+      setup();
+      cachedAs("models_per_agent", { "claude-code": 2, codex: 1 });
+      renderScreen(Agents);
+      const cell = await modelsCell(/Codex CLI/);
+      await waitFor(() => expect(cell()).toBe("gpt-5-codex"));
+    });
+
+    it.each([
+      ["un número", 2],
+      ["null", null],
+      ["un texto", "gpt-5-codex"],
+    ])("la columna Modelos con %s en lugar de una lista muestra «…» sin romper", async (_, value) => {
+      setup();
+      cachedAs("model_names_per_agent", { "claude-code": value, codex: value });
+      renderScreen(Agents);
+      const cell = await modelsCell(/Codex CLI/);
+      await waitFor(() => expect(cell()).toBe("…"));
+    });
   });
 });

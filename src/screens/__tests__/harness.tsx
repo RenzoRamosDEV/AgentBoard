@@ -24,6 +24,15 @@ export function backend(over: Record<string, Handler> = {}) {
   return calls;
 }
 
+/**
+ * Hace que las consultas `cmd` respondan `data`, como el dato que una versión anterior dejaría
+ * en la caché al recargar en caliente. Se deshace con `vi.restoreAllMocks()`.
+ */
+export function cachedAs(cmd: string, data: unknown) {
+  const real = queryStore.subscribe;
+  return vi.spyOn(queryStore, "subscribe").mockImplementation((id, fetcher, listener) => real(id, id.startsWith(`${cmd}|`) ? async () => data : fetcher, listener));
+}
+
 export function resetAll() {
   clearMocks();
   queryStore.clear();

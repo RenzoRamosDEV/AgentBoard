@@ -1,5 +1,7 @@
-//! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes. De
-//! momento solo el contrato con la interfaz: sin peticiones a GitHub todavía, no hay perfil.
+//! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
+
+#[allow(dead_code)]
+mod http;
 
 use serde::Serialize;
 
@@ -23,7 +25,7 @@ pub struct GithubProfile {
     pub total_last_year: i64,
     pub current_streak: i64,
     pub longest_streak: i64,
-    /// Calendario reconstruido sin token (eventos públicos): cifras aproximadas.
+    /// Calendario reconstruido a partir de `data-level` sin token: cifras aproximadas.
     pub approximate: bool,
     pub fetched_at: i64,
     /// Datos de la caché porque la última petición falló.

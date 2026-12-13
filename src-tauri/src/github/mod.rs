@@ -1,15 +1,17 @@
 //! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
 
 #[allow(dead_code)]
+mod cache;
+#[allow(dead_code)]
 mod calendar;
 #[allow(dead_code)]
 mod http;
 #[allow(dead_code)]
 mod parse;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContributionDay {
     /// `AAAA-MM-DD`.
@@ -17,7 +19,7 @@ pub struct ContributionDay {
     pub count: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GithubProfile {
     pub login: String,

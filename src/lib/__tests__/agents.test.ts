@@ -3,17 +3,17 @@ import { agentStyle, byStackOrder, STACK_ORDER } from "../agents";
 
 describe("agentStyle", () => {
   it.each([
-    ["claude-code", "CC", "var(--cat-1)"],
-    ["codex", "CX", "var(--cat-2)"],
-    ["copilot", "CP", "var(--cat-3)"],
-    ["gemini", "GM", "var(--cat-4)"],
-    ["opencode", "OC", "var(--cat-5)"],
-    ["cursor", "CR", "var(--cat-6)"],
+    ["claude-code", "CC", "var(--agent-claude-code)"],
+    ["codex", "CX", "var(--agent-codex)"],
+    ["copilot", "CP", "var(--agent-copilot)"],
+    ["gemini", "GM", "var(--agent-gemini)"],
+    ["opencode", "OC", "var(--agent-opencode)"],
+    ["cursor", "CR", "var(--agent-cursor)"],
   ])("%s → %s sobre %s", (id, mono, color) => expect(agentStyle(id)).toEqual({ mono, color }));
 
-  it("desconocido: dos primeras letras en mayúscula sobre --cat-7", () => {
-    expect(agentStyle("aider")).toEqual({ mono: "AI", color: "var(--cat-7)" });
-    expect(agentStyle("x")).toEqual({ mono: "X", color: "var(--cat-7)" });
+  it("desconocido: dos primeras letras en mayúscula sobre --agent-unknown", () => {
+    expect(agentStyle("aider")).toEqual({ mono: "AI", color: "var(--agent-unknown)" });
+    expect(agentStyle("x")).toEqual({ mono: "X", color: "var(--agent-unknown)" });
   });
 });
 

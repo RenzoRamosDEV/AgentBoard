@@ -12,7 +12,7 @@ La interfaz SHALL usar un único tema oscuro con base fija: fondo `#0f0f10`; sup
 - **THEN** la interfaz sigue mostrándose con la base oscura
 
 ### Requirement: Colores categóricos y semánticos fijos
-Los agentes SHALL identificarse con un monograma de 2 letras sobre su color categórico: Claude Code «CC» `#c9a3e6`, Codex «CX» `#7cc4b4`, GitHub Copilot «CP» `#8fb0e8`, Gemini CLI «GM» `#e6c27a`, OpenCode «OC» `#e89a9a`, Cursor «CR» `#a8c97f`; cualquier otro, sus 2 primeras letras sobre `#9aa3ad`. Los colores semánticos SHALL ser éxito `#4cc38a`, aviso `#e5b546`, error `#f07272` e info `#8fb0e8`, independientes del acento.
+Los agentes SHALL identificarse con un monograma de 2 letras sobre el color de su marca, el mismo en toda la interfaz (monogramas, repartos, series, minigráficos, leyendas y filtros): Claude Code «CC» `#d97757`, Codex «CX» `#4c8df6`, GitHub Copilot «CP» `#d96bc0`, Gemini CLI «GM» `#8e7cff`, OpenCode «OC» `#c9c9cf`, Cursor «CR» `#9fb1c7`; cualquier otro, sus 2 primeras letras sobre `#9aa3ad`. Los colores categóricos `#c9a3e6`, `#7cc4b4`, `#8fb0e8`, `#e6c27a`, `#e89a9a`, `#a8c97f`, `#9aa3ad` y `#d4a5c4` SHALL usarse para lo que no son agentes (modelos, proyectos, tipos de subagente). Los colores semánticos SHALL ser éxito `#4cc38a`, aviso `#e5b546`, error `#f07272` e info `#8fb0e8`, independientes del acento.
 
 #### Scenario: Agente desconocido
 - **WHEN** aparece un agente con id `aider`

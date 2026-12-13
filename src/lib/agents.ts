@@ -1,15 +1,15 @@
-/** Monograma y color categórico de cada agente, y su orden al apilar series. */
+/** Monograma y color de marca de cada agente, y su orden al apilar series. */
 
 const KNOWN: Record<string, { mono: string; color: string }> = {
-  "claude-code": { mono: "CC", color: "var(--cat-1)" },
-  codex: { mono: "CX", color: "var(--cat-2)" },
-  copilot: { mono: "CP", color: "var(--cat-3)" },
-  gemini: { mono: "GM", color: "var(--cat-4)" },
-  opencode: { mono: "OC", color: "var(--cat-5)" },
-  cursor: { mono: "CR", color: "var(--cat-6)" },
+  "claude-code": { mono: "CC", color: "var(--agent-claude-code)" },
+  codex: { mono: "CX", color: "var(--agent-codex)" },
+  copilot: { mono: "CP", color: "var(--agent-copilot)" },
+  gemini: { mono: "GM", color: "var(--agent-gemini)" },
+  opencode: { mono: "OC", color: "var(--agent-opencode)" },
+  cursor: { mono: "CR", color: "var(--agent-cursor)" },
 };
 
-export const agentStyle = (id: string) => KNOWN[id] ?? { mono: id.slice(0, 2).toUpperCase(), color: "var(--cat-7)" };
+export const agentStyle = (id: string) => KNOWN[id] ?? { mono: id.slice(0, 2).toUpperCase(), color: "var(--agent-unknown)" };
 
 /** De abajo arriba en las barras apiladas; los demás agentes van después, por id. */
 export const STACK_ORDER = ["claude-code", "codex", "copilot", "gemini", "opencode"];

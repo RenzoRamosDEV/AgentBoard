@@ -41,7 +41,7 @@ Reglas para todo el cambio (no son tareas):
 - [x] 4.3 Rojo→verde→refactor: `src/lib/debounce.ts` con reloj falso (un único guardado 300 ms después del último cambio)
 - [x] 4.4 Rojo→verde→refactor: `src/lib/period.ts` gana `custom` (`from` = inicio local de Desde, `to` = inicio del día siguiente a Hasta; inválido si Desde > Hasta) y `previousRange` nulo para `custom`; `filterStore` sin `compare` (la clave antigua se ignora) y `prevFilter` siempre que haya anterior; ajustar sus tests existentes
 - [x] 4.5 Rojo→verde→refactor: `src/lib/nav.ts` — grupos y orden exactos, «Nuevo» solo en Git, sin «By Project», persistencia de pantalla con storage falso (valor desconocido → Resumen)
-- [x] 4.6 Rojo→verde→refactor: `src/lib/agents.ts` — monograma y color por id (CC, CX, CP, GM, OC, CR; desconocido → 2 letras en mayúscula y `--cat-7`) y orden de apilado
+- [x] 4.6 Rojo→verde→refactor: `src/lib/agents.ts` — monograma y color por id (CC, CX, CP, GM, OC, CR; color de marca `--agent-*`; desconocido → 2 letras en mayúscula y `--agent-unknown` (= `--cat-7`)) y orden de apilado
 - [x] 4.7 Rojo→verde→refactor: `src/lib/chart.ts` — `niceMax`, `barGap` (40/41, 100/101), `heatLevel` (0, 0.19, 0.2, 0.44, 0.45, 0.69, 0.7, 1), `contribLevel` (0, 1, 3, 4, 6, 7, 10, 11), `movingAverage7`
 - [x] 4.8 Rojo→verde→refactor: `src/lib/calendar.ts` — semanas lunes–domingo con la semana actual al final (26 y 53), meses en el cambio de mes, etiquetas de día por idioma, días futuros vacíos; `src/lib/identicon.ts` determinista, simétrico y distinto para `octocat`/`OCTOCAT` iguales (minúsculas)
 - [x] 4.9 Rojo→verde→refactor: `src/lib/palette.ts` — búsqueda sin mayúsculas ni acentos («7 dias» encuentra «7 días»), 8 resultados por grupo, orden de grupos, navegación ↑↓ con límites

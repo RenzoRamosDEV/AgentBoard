@@ -37,7 +37,7 @@ describe("Monogram", () => {
     render(<Monogram agentId="codex" name="Codex CLI" />);
     const m = screen.getByText("CX");
     expect(m.getAttribute("title")).toBe("Codex CLI");
-    expect(m.getAttribute("style")).toContain("var(--cat-2)");
+    expect(m.getAttribute("style")).toContain("var(--agent-codex)");
   });
 });
 

@@ -1,0 +1,17 @@
+{
+  "login": "octocat",
+  "id": 1,
+  "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+  "html_url": "https://github.com/octocat",
+  "type": "User",
+  "name": "The Octocat",
+  "company": null,
+  "blog": "",
+  "location": null,
+  "bio": "Ejemplo",
+  "public_repos": 8,
+  "public_gists": 2,
+  "followers": 3,
+  "following": 0,
+  "created_at": "2011-01-25T18:44:36Z"
+}

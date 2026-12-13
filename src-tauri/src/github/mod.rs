@@ -2,6 +2,8 @@
 
 #[allow(dead_code)]
 mod http;
+#[allow(dead_code)]
+mod parse;
 
 use serde::Serialize;
 

@@ -13,7 +13,7 @@ import { lastUsedSession, todayRanges } from "../../lib/today";
 import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
-import { HBars, ProgressBar, Sparkline, StackedBars } from "../../components/charts";
+import { HBars, ProgressBar, Sparkline, StackedArea } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
 import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
@@ -95,7 +95,7 @@ function SpendOverTime({ data, filter, today, agents }: { data: DashboardData; f
   const legend = bars[0]?.segments ?? [];
   return (
     <>
-      <StackedBars bars={bars} height={220} format={fmt.usd} axisFormat={fmt.usdAxis} ariaLabel={t(today ? "Gasto en el tiempo por hora y agente" : "Gasto en el tiempo por día y agente")} />
+      <StackedArea bars={bars} height={220} format={fmt.usd} axisFormat={fmt.usdAxis} ariaLabel={t(today ? "Gasto en el tiempo por hora y agente" : "Gasto en el tiempo por día y agente")} />
       <div className="legend">
         {legend.map((s) => (
           <span key={s.key} className="legend-item">

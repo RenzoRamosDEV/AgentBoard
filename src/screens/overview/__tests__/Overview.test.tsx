@@ -218,6 +218,18 @@ describe("Resumen", () => {
     expect(calls.some((c) => c.cmd === "list_sessions")).toBe(false);
   });
 
+  it("gasto en el tiempo: un área y una línea por agente de la leyenda, sin barras", async () => {
+    backend();
+    renderScreen(Overview);
+    const chart = await screen.findByRole("img", { name: /Gasto en el tiempo/ });
+    const card = chart.closest(".card") as HTMLElement;
+    const agents = card.querySelectorAll(".legend-item").length;
+    expect(agents).toBeGreaterThan(0);
+    expect(chart.querySelectorAll("path.area").length).toBe(agents);
+    expect(chart.querySelectorAll("path.line").length).toBe(agents);
+    expect(chart.querySelector("rect.seg, path.seg-top")).toBeNull();
+  });
+
   it("gasto en el tiempo: por horas con Hoy y por días en otro caso", async () => {
     backend();
     const { unmount } = renderScreen(Overview);

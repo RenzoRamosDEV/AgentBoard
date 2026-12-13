@@ -55,3 +55,26 @@ export function sparkPaths(values: number[], w: number, h: number): { line: stri
 
 /** Ancho CSS de `part` sobre `whole` con un decimal; 0% si no hay total. */
 export const barWidth = (part: number, whole: number) => `${whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0}%`;
+
+/** La mayor suma de todas las series en un mismo punto (techo de un apilado); 0 sin datos. */
+export const stackedMax = (series: number[][]): number => Math.max(0, ...(series[0] ?? []).map((_, i) => series.reduce((a, s) => a + s[i], 0)));
+
+/**
+ * Área y línea superior de cada banda de un apilado de `w`×`h` con techo `max`, en el orden dado
+ * (la primera, abajo). Con un solo punto la banda es plana de lado a lado.
+ */
+export function stackedAreaPaths(series: number[][], w: number, h: number, max: number): { line: string; area: string }[] {
+  const scale = max > 0 ? max : 1;
+  const n = series[0]?.length ?? 0;
+  const xs = n === 1 ? [0, w] : Array.from({ length: n }, (_, i) => (i / (n - 1)) * w);
+  const at = (values: number[], i: number) => values[n === 1 ? 0 : i];
+  let base = xs.map(() => 0);
+  return series.map((s) => {
+    const top = base.map((b, i) => b + at(s, i));
+    const pts = (ys: number[]) => xs.map((x, i) => `${x.toFixed(1)},${(h - (ys[i] / scale) * h).toFixed(1)}`);
+    const upper = pts(top);
+    const lower = pts(base).reverse();
+    base = top;
+    return { line: `M${upper.join("L")}`, area: `M${upper.join("L")}L${lower.join("L")}Z` };
+  });
+}

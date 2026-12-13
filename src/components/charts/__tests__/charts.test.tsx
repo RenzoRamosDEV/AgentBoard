@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, Sparkline, StackedBars, type StackedBar } from "../index";
+import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, Sparkline, StackedArea, StackedBars, type StackedBar } from "../index";
 import { setLang } from "../../../lib/i18n";
 
 setLang("es");
@@ -211,4 +211,56 @@ describe("ContributionCalendar", () => {
 it("todos los gráficos tienen role img o grid con nombre", () => {
   render(<StackedBars bars={bars} ariaLabel="uno" />);
   expect(imgs().every((x) => x.getAttribute("aria-label"))).toBe(true);
+});
+
+describe("StackedArea", () => {
+  it("un área translúcida y una línea por agente, sin barras", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="Gasto por día" />);
+    expect(screen.getByRole("img", { name: "Gasto por día" })).toBeTruthy();
+    const areas = [...container.querySelectorAll("path.area")];
+    const lines = [...container.querySelectorAll("path.line")];
+    expect(areas.map((a) => a.getAttribute("fill"))).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+    expect(areas.every((a) => Number(a.getAttribute("fill-opacity")) >= 0.18 && Number(a.getAttribute("fill-opacity")) <= 0.25)).toBe(true);
+    expect(lines.map((l) => l.getAttribute("stroke"))).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+    expect(lines.every((l) => l.getAttribute("stroke-width") === "1.5" && l.getAttribute("vector-effect") === "non-scaling-stroke" && l.getAttribute("fill") === "none")).toBe(true);
+    expect(lines.every((l) => !/[CQS]/.test(l.getAttribute("d")!))).toBe(true);
+    expect(container.querySelector(".seg, .seg-top, .bar")).toBeNull();
+  });
+
+  it("eje Y con importes y eje X con las fechas", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" format={(v) => `${v} USD`} axisFormat={(v) => `$${v}`} />);
+    const texts = [...container.querySelectorAll(".axis-text")].map((t) => t.textContent);
+    expect(texts).toEqual(expect.arrayContaining(["$0", "$8", "4 dic", "5 dic"]));
+    expect(container.querySelectorAll(".grid line").length).toBe(5);
+  });
+
+  it("al pasar el ratón: guía vertical, puntos en cada banda y tooltip con cada agente y el total", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" format={(v) => `${v} USD`} />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[0]);
+    expect(container.querySelector("line.guide")).toBeTruthy();
+    expect([...container.querySelectorAll("circle.dot")].map((c) => c.getAttribute("fill"))).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+    const tip = screen.getByRole("tooltip");
+    expect(tip.querySelector(".tip-title")!.textContent).toBe("4 dic");
+    expect([...tip.querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex2 USD", "Claude Code6 USD", "Total8 USD"]);
+    expect(container.querySelectorAll("circle.dot")[1].getAttribute("cy")).toBe("0");
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[1]);
+    expect(screen.getByRole("tooltip").querySelector(".tip-title")!.textContent).toBe("5 dic");
+    expect([...screen.getByRole("tooltip").querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex0 USD", "Claude Code3 USD", "Total3 USD"]);
+    fireEvent.mouseLeave(container.querySelector("svg")!);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("un agente sin gasto ese día sigue en el tooltip a 0 y sin punto", () => {
+    const zero = { ...bars[1], segments: [...bars[1].segments, { key: "codex", label: "Codex", color: "var(--cat-2)", value: 0 }] };
+    const { container } = render(<StackedArea bars={[bars[0], zero]} ariaLabel="x" format={(v) => `${v} USD`} />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[1]);
+    expect(container.querySelectorAll("circle.dot").length).toBe(1);
+    expect([...screen.getByRole("tooltip").querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex0 USD", "Claude Code3 USD", "Total3 USD"]);
+  });
+
+  it("sin datos no pinta bandas", () => {
+    const { container } = render(<StackedArea bars={[]} ariaLabel="x" />);
+    expect(container.querySelectorAll("path.area, path.line").length).toBe(0);
+  });
 });

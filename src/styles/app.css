@@ -373,6 +373,7 @@
 .overlay-line { stroke: var(--text-secondary); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .threshold line { stroke: var(--error); stroke-width: 1; stroke-dasharray: 2 3; }
 .marker { stroke: var(--warning); stroke-width: 1; stroke-dasharray: 3 3; }
+.guide { stroke: var(--text-muted); stroke-width: 1; stroke-dasharray: 3 3; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: var(--fs-label); color: var(--text-secondary); }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .legend-swatch { width: 10px; height: 10px; border-radius: 3px; }

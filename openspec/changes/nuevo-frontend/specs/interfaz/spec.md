@@ -178,7 +178,15 @@ El Resumen SHALL mostrar seis KPIs en una rejilla fija de 3 × 2, cada uno con u
 - **THEN** los KPIs siguen en 3 columnas y 2 filas
 
 ### Requirement: Contenido del Resumen
-Bajo los KPIs, el Resumen SHALL mostrar: «Gasto en el tiempo» apilado por agente (por hora con Hoy, por día en otro caso); «Hoy en vivo» y el presupuesto del mes; y el reparto por agente a todo el ancho. El Resumen SHALL NOT mostrar «Reparto por modelo», «Top proyectos» ni «Insights», ni pedir sus datos.
+Bajo los KPIs, el Resumen SHALL mostrar: «Gasto en el tiempo» como áreas apiladas por agente, sin barras (por hora con Hoy, por día en otro caso); «Hoy en vivo» y el presupuesto del mes; y el reparto por agente a todo el ancho. El Resumen SHALL NOT mostrar «Reparto por modelo», «Top proyectos» ni «Insights», ni pedir sus datos.
+
+#### Scenario: Gasto en el tiempo como áreas apiladas
+- **WHEN** se muestra el Resumen con gasto de varios agentes
+- **THEN** «Gasto en el tiempo» dibuja, por agente de la leyenda y en el orden de apilado, un área de su color de marca translúcido y una línea de 1.5 px en su borde superior, con aristas rectas entre puntos y los días sin gasto a 0, y ninguna barra
+
+#### Scenario: Tooltip de gasto en el tiempo
+- **WHEN** se pasa el cursor por un día de «Gasto en el tiempo»
+- **THEN** aparece una guía vertical con un punto en cada banda con gasto y el tooltip muestra la fecha, el gasto de cada agente (0 si no gastó) y el total
 
 #### Scenario: Sin reparto por modelo, top proyectos ni insights
 - **WHEN** se muestra el Resumen con datos

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barGap, barWidth, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, ticks, topAndRest } from "../chart";
+import { barGap, barWidth, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, stackedAreaPaths, stackedMax, ticks, topAndRest } from "../chart";
 
 describe("niceMax", () => {
   it.each([
@@ -110,4 +110,27 @@ describe("barWidth", () => {
     [1, 3, "33.3%"],
     [4, 4, "100%"],
   ])("%s de %s → %s", (part, whole, out) => expect(barWidth(part, whole)).toBe(out));
+});
+
+describe("stackedMax", () => {
+  it("sin series: 0", () => expect(stackedMax([])).toBe(0));
+  it("una sola serie: su máximo", () => expect(stackedMax([[1, 3]])).toBe(3));
+  it("la mayor suma apilada de un mismo punto, no el mayor valor suelto ni la suma total", () => expect(stackedMax([[2, 1], [0, 3]])).toBe(4));
+});
+
+describe("stackedAreaPaths", () => {
+  it("serie vacía: sin bandas", () => expect(stackedAreaPaths([], 100, 40, 4)).toEqual([]));
+  it("un solo punto: banda plana de lado a lado", () =>
+    expect(stackedAreaPaths([[5]], 100, 40, 10)).toEqual([{ line: "M0.0,20.0L100.0,20.0", area: "M0.0,20.0L100.0,20.0L100.0,40.0L0.0,40.0Z" }]));
+  it("todo ceros y máximo 0: bandas pegadas a la base, sin NaN", () =>
+    expect(stackedAreaPaths([[0, 0], [0, 0]], 100, 40, 0)).toEqual([
+      { line: "M0.0,40.0L100.0,40.0", area: "M0.0,40.0L100.0,40.0L100.0,40.0L0.0,40.0Z" },
+      { line: "M0.0,40.0L100.0,40.0", area: "M0.0,40.0L100.0,40.0L100.0,40.0L0.0,40.0Z" },
+    ]));
+  it("dos agentes, un día solo de uno: cada banda se apoya en la anterior", () =>
+    expect(stackedAreaPaths([[2, 1], [0, 3]], 100, 40, 4)).toEqual([
+      { line: "M0.0,20.0L100.0,30.0", area: "M0.0,20.0L100.0,30.0L100.0,40.0L0.0,40.0Z" },
+      { line: "M0.0,20.0L100.0,0.0", area: "M0.0,20.0L100.0,0.0L100.0,30.0L0.0,20.0Z" },
+    ]));
+  it("puntos repartidos a lo ancho con aristas rectas", () => expect(stackedAreaPaths([[0, 4, 2]], 100, 40, 4)[0].line).toBe("M0.0,40.0L50.0,0.0L100.0,20.0"));
 });

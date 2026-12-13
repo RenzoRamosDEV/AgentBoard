@@ -23,9 +23,9 @@ Reglas para todo el cambio (no son tareas):
 
 ## 3. Reloj cancelable
 
-- [ ] 3.1 Rojo: en `github/clock.rs`, tests de `Cancel` y `FakeLoginClock` — `wait(5000)` avanza `now_ms` 5000 y devuelve `Elapsed`; con `Cancel` ya activado devuelve `Cancelled` sin avanzar; registra las esperas en orden; `SystemLoginClock::wait` con `Cancel` activado desde otro hilo vuelve en < 200 ms aunque pida 10 s
-- [ ] 3.2 Verde: `trait LoginClock`, `Cancel` (`Mutex<bool>` + `Condvar`), `SystemLoginClock` y `FakeLoginClock`; verificar `cargo test github::clock`
-- [ ] 3.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): reloj cancelable para el inicio de sesión`
+- [x] 3.1 Rojo: en `github/clock.rs`, tests de `Cancel` y `FakeLoginClock` — `wait(5000)` avanza `now_ms` 5000 y devuelve `Elapsed`; con `Cancel` ya activado devuelve `Cancelled` sin avanzar; registra las esperas en orden; `SystemLoginClock::wait` con `Cancel` activado desde otro hilo vuelve en < 200 ms aunque pida 10 s
+- [x] 3.2 Verde: `trait LoginClock`, `Cancel` (`Mutex<bool>` + `Condvar`), `SystemLoginClock` y `FakeLoginClock`; verificar `cargo test github::clock`
+- [x] 3.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): reloj cancelable para el inicio de sesión`
 
 ## 4. Device Flow (dominio)
 

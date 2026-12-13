@@ -43,7 +43,7 @@ const memStorage = (init: Record<string, string> = {}) => {
 };
 
 let dataInfo = { firstTs: 1, calls: 10, watchedFiles: 212, lastScan: 1 };
-const baseSettings: Settings = { language: "es", monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, accent: "#3aa0f2", githubUser: null, githubToken: null };
+const baseSettings: Settings = { language: "es", monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, accent: "#3aa0f2", githubUser: null, githubEmails: [] };
 let settings = baseSettings;
 
 beforeEach(() => {

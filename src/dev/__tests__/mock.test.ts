@@ -34,7 +34,17 @@ describe("datos de ejemplo de los contratos nuevos", () => {
     const s = await api.settings();
     expect(s.accent).toMatch(/^#[0-9a-f]{6}$/i);
     expect(s).toHaveProperty("githubUser");
-    expect(s).toHaveProperty("githubToken");
+    expect(s.githubEmails).toEqual(["583231+octocat@users.noreply.github.com"]);
+    expect(s).not.toHaveProperty("githubToken");
+  });
+
+  it("cuenta de GitHub conectada, código de dispositivo y desconexión", async () => {
+    expect(await api.githubAccount()).toEqual({ login: "octocat", emails: ["583231+octocat@users.noreply.github.com"] });
+    const code = await api.githubLoginStart();
+    expect(code).toEqual({ userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: expect.any(Number) });
+    expect(code).not.toHaveProperty("deviceCode");
+    expect(await api.githubLoginWait()).toEqual({ login: "octocat", emails: ["583231+octocat@users.noreply.github.com"] });
+    expect(await api.githubLogout()).toEqual({ revokeUrl: "https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm" });
   });
 });
 

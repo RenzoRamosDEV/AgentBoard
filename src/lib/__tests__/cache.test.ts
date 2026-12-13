@@ -65,7 +65,7 @@ describe("borrador de ajustes", () => {
     memoryOnly: false,
     accent: "#f2a33a",
     githubUser: null,
-    githubToken: null,
+    githubEmails: [],
   };
 
   it("cambiar «Solo memoria» deja algo por aplicar", () => {

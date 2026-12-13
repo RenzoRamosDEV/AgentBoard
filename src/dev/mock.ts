@@ -95,7 +95,7 @@ function sessionDetail(id: string) {
 function mockSettings() {
   return {
     language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false,
-    accent: "#f2a33a", githubUser: "octocat", githubToken: null,
+    accent: "#f2a33a", githubUser: "octocat", githubEmails: [MOCK_NOREPLY],
     budgets: [{ kind: "agent", key: "codex", label: "Codex CLI", monthly: 5 }, { kind: "project", key: "AgentBoard", label: "AgentBoard", monthly: 40 }],
     ...JSON.parse(localStorage.getItem("mockSettings") ?? "{}"),
   };
@@ -135,6 +135,9 @@ function mockGitOverview() {
     skipped: [{ project: "legacy", reason: "no se pudo leer el repositorio" }],
   };
 }
+
+const MOCK_NOREPLY = "583231+octocat@users.noreply.github.com";
+const mockAccount = () => ({ login: "octocat", emails: [MOCK_NOREPLY] });
 
 /** Perfil de GitHub de ejemplo: 371 días hasta hoy. */
 function mockGithubProfile() {
@@ -405,6 +408,17 @@ export function createMockHandler() {
         return mockGitOverview();
       case "get_github_profile":
         return mockGithubProfile();
+      case "github_account":
+        return mockAccount();
+      case "github_login_start":
+        return { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000 };
+      case "github_login_wait":
+        return mockAccount();
+      case "github_login_cancel":
+      case "github_open":
+        return null;
+      case "github_logout":
+        return { revokeUrl: "https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm" };
       case "get_settings":
         return mockSettings();
       case "set_settings":

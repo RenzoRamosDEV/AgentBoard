@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { api, tzName } from "../api";
+import { api, tzName, type DeviceCode, type GithubAccount, type Settings } from "../api";
 
 /** IPC falso: guarda cada comando con sus argumentos y responde lo que diga `reply`. */
 function fakeIpc(reply: (cmd: string) => unknown = () => null) {
@@ -31,6 +31,35 @@ describe("contratos nuevos de api", () => {
     expect(calls).toEqual([
       { cmd: "get_github_profile", args: { force: false } },
       { cmd: "get_github_profile", args: { force: true } },
+    ]);
+  });
+});
+
+describe("cuenta de GitHub", () => {
+  it("los ajustes ya no llevan el token y sí los emails de la cuenta", () => {
+    expectTypeOf<Settings>().not.toHaveProperty("githubToken");
+    expectTypeOf<Settings["githubEmails"]>().toEqualTypeOf<string[]>();
+    expectTypeOf<GithubAccount>().toEqualTypeOf<{ login: string; emails: string[] }>();
+    expectTypeOf<DeviceCode>().toEqualTypeOf<{ userCode: string; verificationUri: string; expiresAt: number }>();
+  });
+
+  it("cada función invoca su comando", async () => {
+    const calls = fakeIpc((cmd) => (cmd === "github_logout" ? { revokeUrl: "r" } : null));
+    await api.githubLoginStart();
+    await api.githubLoginWait();
+    await api.githubLoginCancel();
+    await api.githubAccount();
+    expect(await api.githubLogout()).toEqual({ revokeUrl: "r" });
+    await api.githubOpen("device");
+    await api.githubOpen("revoke");
+    expect(calls).toEqual([
+      { cmd: "github_login_start", args: {} },
+      { cmd: "github_login_wait", args: {} },
+      { cmd: "github_login_cancel", args: {} },
+      { cmd: "github_account", args: {} },
+      { cmd: "github_logout", args: {} },
+      { cmd: "github_open", args: { target: "device" } },
+      { cmd: "github_open", args: { target: "revoke" } },
     ]);
   });
 });

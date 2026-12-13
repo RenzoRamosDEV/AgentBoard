@@ -265,9 +265,27 @@ export interface Settings {
   memoryOnly: boolean;
   /** Color de acento `#RRGGBB` elegido (no el ajustado a contraste). */
   accent: string;
+  /** Login de la cuenta de GitHub conectada; solo lo cambian los comandos de la cuenta. */
   githubUser: string | null;
-  githubToken: string | null;
+  /** Emails verificados y noreply de la cuenta: identifican los commits propios. */
+  githubEmails: string[];
 }
+
+/** Cuenta de GitHub conectada. */
+export interface GithubAccount {
+  login: string;
+  emails: string[];
+}
+
+/** Código del inicio de sesión con GitHub (Device Flow); `expiresAt` en epoch ms. */
+export interface DeviceCode {
+  userCode: string;
+  verificationUri: string;
+  expiresAt: number;
+}
+
+/** Errores del inicio de sesión y de la cuenta. */
+export type LoginErrorCode = "expired" | "denied" | "offline" | "cancelled" | "unauthorized" | "keychain" | "unexpected";
 
 export type BranchStatus = "active" | "merged" | "abandoned";
 
@@ -400,5 +418,15 @@ export const api = {
   gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),
   /** `null` = sin cuenta de GitHub. */
   githubProfile: (force = false) => invoke<GithubProfile | null>("get_github_profile", { force }),
+  /** Pide un código de dispositivo; cancela cualquier inicio anterior. */
+  githubLoginStart: () => invoke<DeviceCode>("github_login_start"),
+  /** Espera a que el usuario autorice; falla con un `LoginErrorCode`. */
+  githubLoginWait: () => invoke<GithubAccount>("github_login_wait"),
+  githubLoginCancel: () => invoke<void>("github_login_cancel"),
+  /** `null` = sin cuenta conectada. */
+  githubAccount: () => invoke<GithubAccount | null>("github_account"),
+  githubLogout: () => invoke<{ revokeUrl: string }>("github_logout"),
+  /** Abre en el navegador del sistema la verificación o la revocación de la app. */
+  githubOpen: (target: "device" | "revoke") => invoke<void>("github_open", { target }),
   exportData: (filter: Filter, format: "csv" | "json") => invoke<string>("export_data", { filter, format }),
 };

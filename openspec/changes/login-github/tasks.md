@@ -82,10 +82,10 @@ Reglas para todo el cambio (no son tareas):
 
 ## 11. Interfaz: API y estados de la cuenta
 
-- [ ] 11.1 Rojo: tests de `src/lib/api.ts` y `src/dev/mock.ts` — tipos `GithubAccount`, `DeviceCode`, `Settings` sin `githubToken` y con `githubEmails`; funciones `githubLoginStart/Wait/Cancel`, `githubAccount`, `githubLogout`, `githubOpen` invocan los comandos correctos; verificar `npx vitest run src/lib` en rojo
-- [ ] 11.2 Rojo: `src/screens/settings/githubAccount.ts` — reductor: desconectado → esperando al recibir código; esperando → conectado; esperando → error por tipo; `cancelled` → desconectado; «Reintentar» → esperando; `formatCountdown` con bordes 0, 59 999, 60 000, 899 000 ms (`00:00`, `00:59`, `01:00`, `14:59`) y negativos → `00:00`
-- [ ] 11.3 Verde: API, mock y reductor; verificar `npx vitest run src/lib src/screens/settings` y `npx tsc -b`
-- [ ] 11.4 Refactor; commit `feat(ui): API y estados de la cuenta de GitHub`
+- [x] 11.1 Rojo: tests de `src/lib/api.ts` y `src/dev/mock.ts` — tipos `GithubAccount`, `DeviceCode`, `Settings` sin `githubToken` y con `githubEmails`; funciones `githubLoginStart/Wait/Cancel`, `githubAccount`, `githubLogout`, `githubOpen` invocan los comandos correctos; verificar `npx vitest run src/lib` en rojo
+- [x] 11.2 Rojo: `src/screens/settings/githubAccount.ts` — reductor: desconectado → esperando al recibir código; esperando → conectado; esperando → error por tipo; `cancelled` → desconectado; «Reintentar» → esperando; `formatCountdown` con bordes 0, 59 999, 60 000, 899 000 ms (`00:00`, `00:59`, `01:00`, `14:59`) y negativos → `00:00`
+- [x] 11.3 Verde: API, mock y reductor; verificar `npx vitest run src/lib src/screens/settings` y `npx tsc -b`
+- [x] 11.4 Refactor; commit `feat(ui): API y estados de la cuenta de GitHub`
 
 ## 12. Interfaz: sección de Ajustes, panel y Git
 

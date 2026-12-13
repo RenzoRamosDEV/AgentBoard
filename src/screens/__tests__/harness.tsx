@@ -54,7 +54,7 @@ export const SETTINGS: Settings = {
   memoryOnly: false,
   accent: "#f2a33a",
   githubUser: null,
-  githubToken: null,
+  githubEmails: [],
 };
 
 export function fakeNav() {

@@ -131,14 +131,12 @@ function Budget({ settings, save }: { settings: S; save: (p: Partial<S>) => void
 
 function Github({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
   const [user, setUser] = useState("");
-  const [token, setToken] = useState("");
   const [invalid, setInvalid] = useState(false);
   if (settings.githubUser)
     return (
       <div className="settings-row">
         <span>{t("Conectado como @{usuario}", { usuario: settings.githubUser })}</span>
-        {settings.githubToken && <span className="mono muted">{"•".repeat(8)}</span>}
-        <button type="button" className="btn" onClick={() => save({ githubUser: null, githubToken: null })}>
+        <button type="button" className="btn" onClick={() => save({ githubUser: null })}>
           {t("Desconectar")}
         </button>
       </div>
@@ -151,12 +149,7 @@ function Github({ settings, save }: { settings: S; save: (p: Partial<S>) => void
           <input className={`input ${invalid ? "input-invalid" : ""}`} value={user} onChange={(e) => setUser(e.target.value)} spellCheck={false} />
           {invalid && <span className="field-error">{t("Usuario de GitHub no válido")}</span>}
         </label>
-        <label className="field">
-          <span>{t("Token personal (opcional)")}</span>
-          <input className="input" type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" />
-        </label>
       </div>
-      <p className="note">{t("Solo para tener más límite de la API y el calendario exacto. Se guarda solo en este equipo, en settings.json.")}</p>
       <div>
         <button
           type="button"
@@ -165,7 +158,7 @@ function Github({ settings, save }: { settings: S; save: (p: Partial<S>) => void
             const login = user.trim();
             if (login && !isGithubLogin(login)) return setInvalid(true);
             setInvalid(false);
-            save({ githubUser: login || null, githubToken: token.trim() || null });
+            save({ githubUser: login || null });
           }}
         >
           {t("Guardar")}

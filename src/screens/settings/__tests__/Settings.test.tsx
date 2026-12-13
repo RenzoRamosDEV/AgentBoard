@@ -153,25 +153,23 @@ describe("Ajustes", () => {
       expect(saveSettings).not.toHaveBeenCalled();
     });
 
-    it("guardar usuario y token (enmascarado)", async () => {
+    it("guardar usuario", async () => {
       backend();
       const { saveSettings } = renderScreen(Settings, { settings: saved });
       const s = section("Cuenta de GitHub");
-      expect((within(s).getByLabelText("Token personal (opcional)") as HTMLInputElement).type).toBe("password");
       fireEvent.change(within(s).getByLabelText("Usuario de GitHub"), { target: { value: "octocat" } });
-      fireEvent.change(within(s).getByLabelText("Token personal (opcional)"), { target: { value: "ghp_x" } });
       fireEvent.click(within(s).getByRole("button", { name: "Guardar" }));
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, githubUser: "octocat", githubToken: "ghp_x" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, githubUser: "octocat" }));
     });
 
-    it("conectado: «Desconectar» borra usuario y token", async () => {
+    it("conectado: «Desconectar» borra el usuario", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, githubUser: "octocat", githubToken: "ghp_x" } });
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, githubUser: "octocat" } });
       const s = section("Cuenta de GitHub");
       expect(within(s).getByText("Conectado como @octocat")).toBeTruthy();
       expect(s.textContent).not.toContain("ghp_x");
       fireEvent.click(within(s).getByRole("button", { name: "Desconectar" }));
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, githubUser: null, githubToken: null }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, githubUser: null }));
     });
   });
 

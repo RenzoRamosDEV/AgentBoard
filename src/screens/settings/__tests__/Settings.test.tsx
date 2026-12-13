@@ -63,6 +63,11 @@ describe("Ajustes", () => {
       for (const token of ["--accent", "--accent-soft", "--accent-muted", "--accent-line", "--accent-ink"]) expect(within(s).getByText(token)).toBeTruthy();
       expect(within(s).getByText("Botón primario")).toBeTruthy();
       expect(within(s).getByText("Presupuesto 37%")).toBeTruthy();
+      const chart = s.querySelector(".preview svg.preview-chart")!;
+      const [area, line] = [...chart.querySelectorAll("path")];
+      expect(line.getAttribute("stroke")).toBe("var(--accent)");
+      expect(area.getAttribute("fill")).toBe("var(--accent-area)");
+      expect(line.getAttribute("d")).toMatch(/^M0\.0,/);
     });
   });
 

@@ -3,9 +3,11 @@ import { accentSet, DEFAULT_ACCENT, parseHex, PRESETS } from "../../lib/accent";
 import { debounce } from "../../lib/debounce";
 import { t } from "../../lib/i18n";
 import { applyAccent } from "../../lib/theme";
+import { Sparkline } from "../../components/charts";
 
 const SAVE_DELAY_MS = 400;
 const DERIVED = ["--accent", "--accent-soft", "--accent-muted", "--accent-line", "--accent-ink"];
+const PREVIEW_SERIES = [18, 22, 16, 30, 26, 40, 34, 46, 38, 50, 44];
 
 const browserStorage = () => {
   try {
@@ -86,6 +88,7 @@ export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: s
             <span className="progress-fill" style={{ width: "37%" }} />
           </span>
         </div>
+        <Sparkline className="preview-chart" values={PREVIEW_SERIES} color="var(--accent)" areaFill="var(--accent-area)" width={300} height={60} />
         <span className="btn btn-primary">{t("Botón primario")}</span>
         <span className="btn preview-focus">{t("Con foco")}</span>
       </div>

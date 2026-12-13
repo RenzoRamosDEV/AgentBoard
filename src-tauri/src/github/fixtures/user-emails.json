@@ -1,0 +1,7 @@
+[
+  {"email": "Octo@X.com", "verified": true, "primary": true, "visibility": "public"},
+  {"email": "otro@x.com", "verified": false, "primary": false, "visibility": null},
+  {"email": "583231+octocat@users.noreply.github.com", "verified": true, "primary": false, "visibility": null},
+  {"email": "octo@x.com", "verified": true, "primary": false, "visibility": null},
+  {"email": "beta@x.com", "verified": true, "primary": false, "visibility": null}
+]

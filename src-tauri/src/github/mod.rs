@@ -6,6 +6,7 @@ mod calendar;
 pub mod clock;
 pub mod device;
 pub(crate) mod http;
+pub mod identity;
 mod parse;
 pub mod secrets;
 

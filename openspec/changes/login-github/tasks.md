@@ -37,9 +37,9 @@ Reglas para todo el cambio (no son tareas):
 
 ## 5. Identidad de la cuenta
 
-- [ ] 5.1 Rojo: `identity::fetch` con golden `user.json` y `user-emails.json` — emails verificados en minúsculas + noreply `583231+octocat@users.noreply.github.com`, sin duplicados, ordenados; no verificados excluidos; `/user/emails` 403 y 404 → `email` público de `/user` + noreply; sin `email` público → solo noreply; `/user` 401 → `unauthorized`; red/5xx → `offline`; login no válido según `is_github_login` → `unexpected`; ambas peticiones llevan `Authorization: Bearer gho_x`
-- [ ] 5.2 Verde: `github/identity.rs`; verificar `cargo test github::identity`
-- [ ] 5.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): identidad y emails verificados de la cuenta`
+- [x] 5.1 Rojo: `identity::fetch` con golden `user.json` y `user-emails.json` — emails verificados en minúsculas + noreply `583231+octocat@users.noreply.github.com`, sin duplicados, ordenados; no verificados excluidos; `/user/emails` 403 y 404 → `email` público de `/user` + noreply; sin `email` público → solo noreply; `/user` 401 → `unauthorized`; red/5xx → `offline`; login no válido según `is_github_login` → `unexpected`; ambas peticiones llevan `Authorization: Bearer gho_x`
+- [x] 5.2 Verde: `github/identity.rs`; verificar `cargo test github::identity`
+- [x] 5.3 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(github): identidad y emails verificados de la cuenta`
 
 ## 6. Ajustes y migración del token
 
@@ -77,6 +77,8 @@ Reglas para todo el cambio (no son tareas):
 - [ ] 10.3 Rojo: en `src-tauri/mcp/` — `get_git_overview` con `githubEmails` en un `settings.json` temporal cuenta solo esos commits; sin emails → error «Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git» sin lanzar git; el crate MCP no referencia `github::secrets` (test de búsqueda en el fuente o revisión en la tarea)
 - [ ] 10.4 Verde: MCP lee los emails de los ajustes; actualizar la descripción de la herramienta y `docs/wiki/Servidor-MCP.md`; verificar `cargo test --workspace`
 - [ ] 10.5 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(git): contar solo los commits de la cuenta de GitHub`
+- [ ] 10.6 Arreglo (petición del usuario): en Git, el nombre del proyecto de la tabla de ramas y de «Últimos commits» es el nombre de la carpeta raíz del repo (`basename` de `git rev-parse --show-toplevel` con su grafía original), no el de la primera subcarpeta/proyecto visto (p. ej. «AgentBoard» y no «src-tauri»); rojo con `FakeGit` (dos proyectos, raíz y subcarpeta, mismo toplevel) → verde; commit `fix(git): nombrar el proyecto por la carpeta raíz del repo`
+- [ ] 10.7 Arreglo (petición del usuario): gráfico «Commits por día y gasto en IA» con un solo día — barra con ancho máximo centrada en su hueco y serie de gasto de un punto visible como marcador; comprobar con 2–3 días; rojo → verde; commit `fix(ui): barras acotadas y punto visible con un solo día en Git`
 
 ## 11. Interfaz: API y estados de la cuenta
 

@@ -77,6 +77,26 @@ Sin cambios: ningún campo nuevo ni renombrado. `src/dev/mock.ts` conserva su fo
 - Rendimiento: test normal con 10 repos × 500 commits (5 000) contra `FakeGit`, límite 500 ms y aserción del número de invocaciones por repo.
 - Adaptador `ProcessGit`: tests mínimos sin repos temporales: binario inexistente (constructor con nombre de programa inyectable, por defecto `"git"`) → `NotInstalled`; subcomando fuera de la lista blanca → `Failed`; recorte de stderr a 200 caracteres como función pura. El timeout se prueba sobre la función de espera con plazo inyectable y un proceso de larga duración del propio sistema solo si es determinista; si no, se justifica como mutante superviviente.
 
+### 7. Decisiones tomadas al implementar
+
+- **Módulos.** `git.rs` (contrato, `overview` y las consultas SQL), `git/cli.rs` (puerto `GitCli`, `GitError` y `FakeGit`), `git/process.rs` (`ProcessGit`), `git/repo.rs` (lectura y parseo de un repo) y `git/report.rs` (tabla de ramas, serie diaria y últimos commits en memoria). Las pruebas de `overview` van en `git/overview_tests.rs`.
+- **Formatos de git.** `for-each-ref --format=%(refname:short)%1f%(committerdate:unix)` (en `for-each-ref` el escape es `%1f`, no `%x1f`; el hash de la punta no hace falta). `log --format=%H%x1f%ct%x1f%P%x1f%ae%x1f%s`, sin `%h`: `shortHash` son los 7 primeros caracteres de `%H`, como pide la spec. `symbolic-ref --quiet --short refs/remotes/origin/HEAD` (devuelve `origin/<rama>`).
+- **`name-rev` sin `--name-only`.** Con hashes completos, la salida `hash nombre` se asocia por hash; con `--name-only` un objeto que git salte desalinearía la salida.
+- **Mismo repo en varias carpetas.** El primer paso es `rev-parse --is-inside-work-tree --show-toplevel` (sigue siendo una invocación). Dos `repo_root` distintos con la misma carpeta raíz de git (p. ej. un proyecto en una subcarpeta del repo) son un solo repo: se lee una vez y las llamadas de las sesiones de todas sus carpetas cuentan para él (también en el coste por rama fusionada). Sin esto, la prueba con datos reales contaba dos veces los commits.
+- **Nombre del repo.** Si varios proyectos comparten `repo_root`, lo representa el proyecto cuya carpeta es la raíz y, si no hay, el de menor id; con carpetas distintas del mismo repo, el primero por orden de `repo_root`.
+- **Periodo exacto.** `--since=@{from/1000}`/`--until=@{to/1000}` acotan el `log` en segundos y después se filtra en ms: `from` incluido, `to` excluido, como en `Filter`.
+- **Fechas de los padres.** Se conocen las de todos los commits listados por `log` (de cualquier autor); solo se leen con `log --no-walk=unsorted` las que faltan de los 50 commits con rama más recientes de cada repo (los únicos que pueden salir en `commitsLatest`), así que es como mucho una invocación por repo.
+- **Ventana de coste de un commit.** Usa las llamadas del periodo (la misma lectura que el resto del resumen); las llamadas anteriores al inicio del periodo no cuentan en el primer commit de la ventana.
+- **Serie diaria.** Va del día local de `from` (o de la primera actividad) al de `to − 1 ms` (o al de `now`). Con 0 repos leídos, `daily` queda vacía.
+- **Coste por rama fusionada.** Una consulta por fila `merged` de la tabla (suma de llamadas sin periodo con `ts ≤` punta, mismo filtro de agentes y proyectos).
+- **`FakeGit`.** Además de las respuestas por `(repo, args)`, admite respuestas por prefijo de argumentos (gana la última configurada) para `name-rev`, `log` y `for-each-ref --merged`, y hace fallar la prueba ante cualquier subcomando que no sea de lectura; así todas las invocaciones de las pruebas pasan por la lista blanca.
+- **Timeout del adaptador.** Se prueba `run_with_timeout` con `ping -n 30 127.0.0.1` (Windows) o `sleep 30` (Unix) y un plazo de 200 ms; la salida normal y la de error se prueban con el `git` del sistema sin repos (`rev-parse --sq-quote` y `-C` a una carpeta inexistente).
+- **Costes a cero.** Las sumas de coste empiezan en `+0.0`: la `Sum` de `f64` de un iterador vacío da `-0.0`, que se serializa como `-0.0` y la interfaz pintaba «-$0.00» en ramas sin llamadas (visto en la prueba con datos reales).
+- **Logs.** El módulo no escribe trazas con datos de git; una prueba comprueba que su código no usa `info!`, `warn!` ni `error!`.
+- **Mutation testing.** `cargo-mutants` no está instalado: muestreo manual de mutantes por grupo sobre el diff con un límite de 3 minutos.
+- **Verificación con datos reales (12.3).** Sin tocar la app del usuario: `get_git_overview` del servidor MCP compilado sobre los logs y repos reales (5 repos, 343 commits en 30 días, sin omitidos, unos 2-7 s con el escaneo) y la pantalla Git del servidor de desarrollo en Chrome sin interfaz con ese resumen inyectado en lugar del mock; también el estado `gitAvailable = false` («No se encontró git en este equipo»).
+- **Commits.** El estado de rama (`Repo::status`) se commitea con la tabla de ramas, su primer uso, para no dejar código sin usar entre commits.
+
 ## Risks / Trade-offs
 
 - [`name-rev` elige el nombre «más cercano» y puede atribuir un commit compartido a otra rama] → aceptado: la spec fija exactamente esa regla; cada commit pertenece a una sola rama.

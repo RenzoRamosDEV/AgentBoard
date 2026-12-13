@@ -93,6 +93,13 @@ describe("Precios", () => {
     expect(nav.openSettings).toHaveBeenCalledWith("presupuesto");
   });
 
+  it("la marca de proyección no pasa del final de la barra", async () => {
+    setup();
+    renderScreen(Pricing, { settings: { ...SETTINGS, monthlyBudget: 50, dailyBudget: null } });
+    const monthly = (await screen.findByRole("heading", { name: "Presupuesto mensual" })).closest("section")!;
+    await waitFor(() => expect(monthly.querySelector<HTMLElement>(".budget-projection")!.style.left).toBe("100%"));
+  });
+
   it("presupuesto diario con los días del mes sobre el límite", async () => {
     setup();
     renderScreen(Pricing, { settings: { ...SETTINGS, monthlyBudget: 250, dailyBudget: 15 } });
@@ -101,5 +108,9 @@ describe("Precios", () => {
     expect(monthly.textContent).toContain("$75.00");
     expect(monthly.textContent).toContain("$250.00");
     expect(monthly.textContent).toContain("Margen: $175.00");
+    const projected = Number(/Proyección: \$([\d.,]+)/.exec(monthly.textContent!)![1].replace(",", ""));
+    const marker = monthly.querySelector<HTMLElement>(".budget-projection")!;
+    expect(marker.style.left).toBe(`${Math.round((Math.min(projected, 250) / 250) * 1000) / 10}%`);
+    expect(marker.getAttribute("title")).toBe(`Proyección: $${projected.toFixed(2)}`);
   });
 });

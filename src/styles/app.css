@@ -237,6 +237,8 @@
 .first-run-box h1 { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.02em; margin: 0 0 6px; }
 .first-run-box p { color: var(--text-label); margin: 0 0 18px; }
 
+.budget-track { position: relative; }
+.budget-projection { position: absolute; top: -4px; bottom: -4px; border-left: 2px dashed var(--text-secondary); transform: translateX(-1px); }
 .progress {
   position: relative;
   height: 6px;

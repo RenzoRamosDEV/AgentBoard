@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type PriceRow, type PriceSource, type PricingStatus } from "../../lib/api";
 import { budgetStatus } from "../../lib/budget";
+import { barWidth } from "../../lib/chart";
 import { useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
 import { msg, t } from "../../lib/i18n";
@@ -101,7 +102,10 @@ function Budgets({ d, monthly, daily, nav }: { d: DashboardData; monthly: number
               <span className="muted">{t("de {x}", { x: fmt.usd(monthly) })}</span>
               <span className="muted">{fmt.pct(m.pct)}</span>
             </div>
-            <ProgressBar value={monthSpent} max={monthly} label={t("Presupuesto mensual")} tone={m.over ? "error" : m.near ? "warning" : "accent"} />
+            <div className="budget-track">
+              <ProgressBar value={monthSpent} max={monthly} label={t("Presupuesto mensual")} tone={m.over ? "error" : m.near ? "warning" : "accent"} />
+              <span className="budget-projection" aria-hidden="true" style={{ left: barWidth(Math.min(m.projected, monthly), monthly) }} title={t("Proyección: {x}", { x: fmt.usd(m.projected) })} />
+            </div>
             <p className="note">
               {t("Proyección: {x}", { x: fmt.usd(m.projected) })} · {t("Margen: {x}", { x: fmt.usd(monthly - monthSpent) })}
             </p>

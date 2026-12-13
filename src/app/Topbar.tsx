@@ -127,7 +127,6 @@ export function TopbarView(p: {
   pending: boolean;
   lastUpdate: number | null;
   onSearch: () => void;
-  onSettings: () => void;
 }) {
   const [query, setQuery] = useState("");
   const hiddenA = p.agents.filter((a) => p.hiddenAgents.has(a.id)).length;
@@ -178,9 +177,6 @@ export function TopbarView(p: {
         <span className={`dot ${p.pending ? "dot-accent pulse" : "dot-idle"}`} />
         {p.pending ? t("Actualizando…") : p.lastUpdate !== null ? <Updated ts={p.lastUpdate} /> : null}
       </span>
-      <button type="button" className="btn btn-ghost icon-btn" aria-label={t("Ajustes")} title={t("Ajustes")} onClick={p.onSettings}>
-        <Icon d="M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
-      </button>
     </header>
   );
 }
@@ -188,7 +184,7 @@ export function TopbarView(p: {
 const subscribePending = (l: () => void) => queryStore.onPending(l);
 
 /** Barra superior conectada al filtro global y a la caché de consultas. */
-export const Topbar = memo(function Topbar({ lastUpdate, onSearch, onSettings }: { lastUpdate: number | null; onSearch: () => void; onSettings: () => void }) {
+export const Topbar = memo(function Topbar({ lastUpdate, onSearch }: { lastUpdate: number | null; onSearch: () => void }) {
   const { agents, projects } = useLists();
   const s = useFilterState((x) => x);
   const pending = useSyncExternalStore(subscribePending, () => queryStore.pending() > 0);
@@ -207,7 +203,6 @@ export const Topbar = memo(function Topbar({ lastUpdate, onSearch, onSettings }:
       pending={pending}
       lastUpdate={lastUpdate}
       onSearch={onSearch}
-      onSettings={onSettings}
     />
   );
 });

@@ -218,7 +218,7 @@ export function AppShell({
           onDismiss={updater.dismiss}
         />
         <div className="main-col">
-          <Topbar lastUpdate={lastUpdate} onSearch={togglePalette} onSettings={() => nav.openSettings()} />
+          <Topbar lastUpdate={lastUpdate} onSearch={togglePalette} />
           <main className="content">
             <Crumbs view={view} nav={nav} onProject={() => view.project && nav.openProject(view.project.key, view.project.name)} />
             <Suspense fallback={<div className="skeleton" style={{ height: 240 }} aria-busy="true" />}>

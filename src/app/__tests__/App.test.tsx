@@ -132,10 +132,13 @@ describe("App", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("el botón de ajustes de la barra superior abre Ajustes", async () => {
+  it("Ajustes solo se abre desde la barra lateral, no desde la barra superior", async () => {
     mount();
     await screen.findByTestId("screen");
-    fireEvent.click(screen.getAllByRole("button", { name: "Ajustes" }).find((b) => b.closest(".topbar"))!);
+    const ajustes = screen.getAllByRole("button", { name: "Ajustes" });
+    expect(ajustes.filter((b) => b.closest(".topbar"))).toHaveLength(0);
+    expect(ajustes).toHaveLength(1);
+    fireEvent.click(ajustes[0]);
     expect((await screen.findByTestId("screen")).textContent).toMatch(/^settings/);
   });
 });

@@ -88,11 +88,15 @@ Si hay una versión nueva, la barra lateral SHALL mostrar encima del pie «Versi
 - **THEN** solo se ve un punto del acento sobre el icono de Ajustes
 
 ### Requirement: Barra superior
-La barra superior SHALL mostrar, en este orden: selector de periodo, filtro de agentes, filtro de proyectos, buscar, estado de actualización y botón de Ajustes, siempre este último a la derecha. Desde 1280 px de ancho SHALL caber en una fila; por debajo puede partirse en dos.
+La barra superior SHALL mostrar, en este orden: selector de periodo, filtro de agentes, filtro de proyectos, buscar y estado de actualización. No SHALL tener botón de Ajustes: a Ajustes se llega solo desde la barra lateral. Desde 1280 px de ancho SHALL caber en una fila; por debajo puede partirse en dos.
 
 #### Scenario: Ventana de 1280 px
 - **WHEN** la ventana mide 1280 px de ancho
 - **THEN** todos los controles de la barra superior están en una sola fila
+
+#### Scenario: Ajustes desde la barra lateral
+- **WHEN** el usuario busca Ajustes
+- **THEN** la barra superior no tiene botón de Ajustes y la entrada «Ajustes» de la barra lateral abre la pantalla de Ajustes
 
 ### Requirement: Estado de actualización de datos
 La barra superior SHALL mostrar «Actualizado hace {tiempo}» con un punto gris en reposo y «Actualizando…» con un punto del acento latiendo mientras se están pidiendo datos, en un hueco de ancho fijo que no mueve los demás controles.

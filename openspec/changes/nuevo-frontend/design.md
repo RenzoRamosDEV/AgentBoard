@@ -86,7 +86,6 @@ Textos de cabecera: Resumen «Todo de un vistazo»; Gasto diario «¿Cuánto gas
 | Menú de filtro | 38 bajo el botón · ancho 240/260 · relleno 6 · radio 10 · filas h34 (casilla 15, badge 18) · búsqueda h34 |
 | Buscar | 150×32 · «Buscar…» + kbd 12 |
 | Estado | ancho 136 · punto 7 · 12 px · gap 6 |
-| Ajustes | 32×32 · radio 8 · engranaje 16 · tooltip 12 abajo a la derecha |
 | Contenido | relleno 24 28 56 · ancho máx. 1680 · gap 20 |
 | Cabecera | h1 22/600 · pregunta 14 `--text-label` · gap 4 · metadatos 12.5 a la derecha |
 | Tarjeta | `--surface-1` · borde 1 · radio 10 · relleno 16 · título 14/600 + subtítulo 12 |

@@ -27,7 +27,6 @@ function props(over: Partial<Parameters<typeof TopbarView>[0]> = {}) {
     pending: false,
     lastUpdate: null,
     onSearch: vi.fn(),
-    onSettings: vi.fn(),
     ...over,
   };
 }
@@ -119,14 +118,17 @@ describe("filtros de agentes y proyectos", () => {
   });
 });
 
-describe("buscar, estado y ajustes", () => {
-  it("botones Buscar y Ajustes", () => {
+describe("buscar y estado", () => {
+  it("botón Buscar", () => {
     const p = props();
     render(<TopbarView {...p} />);
     fireEvent.click(screen.getByRole("button", { name: /Buscar…/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Ajustes" }));
     expect(p.onSearch).toHaveBeenCalled();
-    expect(p.onSettings).toHaveBeenCalled();
+  });
+
+  it("sin botón de Ajustes: se llega desde la barra lateral", () => {
+    render(<TopbarView {...props()} />);
+    expect(screen.queryByRole("button", { name: /Ajustes/ })).toBeNull();
   });
 
   it("«Actualizado hace…» en reposo y «Actualizando…» con peticiones en curso", () => {

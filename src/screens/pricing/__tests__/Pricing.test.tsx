@@ -16,7 +16,7 @@ afterEach(() => vi.useRealTimers());
 
 const P = [3, 15, 0.3, 3.75, 6] as [number, number, number, number, number];
 const price = (model: string, source: PriceRow["source"], calls: number, extra: Partial<PriceRow> = {}): PriceRow => ({ model, prices: source === "missing" ? null : P, source, calls, costUsd: calls / 10, opencode: false, ...extra });
-const inPeriod = [price("gpt-6-luna", "missing", 412), price("claude-opus-5-5", "litellm", 300), price("llama3.1:8b", "local", 20)];
+const inPeriod = [price("gpt-6-luna", "missing", 412), price("claude-opus-5-5", "litellm", 300), price("llama3.1:8b", "local", 20), price("big-pickle", "free", 13, { costUsd: 0, opencode: true })];
 const allTime = [...inPeriod, price("claude-haiku-4-5", "snapshot", 9)];
 const day = (d: number, costUsd: number) => ({ ts: new Date(2026, 11, d).getTime(), costUsd, calls: 1, sessions: 1, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 });
 
@@ -45,6 +45,9 @@ describe("Precios", () => {
     const missing = within(attention).getByText("Falta precio");
     expect(missing.closest(".src-missing")!.querySelector("svg")).toBeTruthy();
     expect(await screen.findByText("Local (gratis)")).toBeTruthy();
+    const free = screen.getByText("Gratis", { selector: ".src-tag span" });
+    expect(free.closest(".src-free")).toBeTruthy();
+    expect(within(attention).queryByText("big-pickle")).toBeNull();
     expect(screen.getByText("LiteLLM", { selector: ".src-tag span, .src-tag" })).toBeTruthy();
   });
 

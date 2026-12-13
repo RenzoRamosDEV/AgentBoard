@@ -323,18 +323,18 @@ export function createMockHandler() {
         const base: [string, number[] | null, number][] = [
           ["modelo-local", null, 12], ["kimi-k2", null, 148], ["claude-fable-5-1", [10, 50, 0.25, 12.5, 20], 742], ["claude-opus-5-5", [4, 20, 0.2, 5, 8], 1840],
           ["claude-sonnet-5", [2, 10, 0.2, 2.5, 4], 1210], ["claude-haiku-4-5", [1, 5, 0.1, 1.25, 2], 410], ["gpt-5-codex", [1.25, 10, 0.125, 0, 0], 320],
-          ["big-pickle", null, 40], ["gemini-3-pro", [2, 12, 0.2, 0, 0], 0], ["o3", [2, 8, 0.5, 0, 0], 0],
+          ["big-pickle", [0, 0, 0, 0, 0], 40], ["gemini-3-pro", [2, 12, 0.2, 0, 0], 0], ["o3", [2, 8, 0.5, 0, 0], 0],
           ["gpt-6.2-sol", [2, 10, 0.1, 2.5, 0], 96], ["gemini-3.8-flash", [0.75, 4.5, 0.075, 0, 0], 55], ["qwen3-coder", [0.3, 1.2, 0.03, 0, 0], 18],
           ["llama3.1:8b", [0, 0, 0, 0, 0], 64],
         ];
-        // Modelos usados alguna vez desde OpenCode; `big-pickle` además trae su coste.
+        // Modelos usados alguna vez desde OpenCode; `big-pickle` es gratuito (OpenCode Zen).
         const fromOpencode = new Set(["big-pickle", "qwen3-coder", "claude-sonnet-5"]);
-        // Origen de algunos modelos (en el catálogo o local, gratis); el resto viene de LiteLLM.
-        const origins: Record<string, string> = { "gpt-6.2-sol": "snapshot", "gemini-3.8-flash": "manual", "qwen3-coder": "modelsdev", "llama3.1:8b": "local" };
+        // Origen de algunos modelos (en el catálogo, local o gratuito); el resto viene de LiteLLM.
+        const origins: Record<string, string> = { "gpt-6.2-sol": "snapshot", "gemini-3.8-flash": "manual", "qwen3-coder": "modelsdev", "llama3.1:8b": "local", "big-pickle": "free" };
         // Solo los modelos usados, como el backend.
         return base.filter(([, , calls]) => calls > 0).map(([model, prices, calls]) => {
-          const source = prices ? (origins[model] ?? "litellm") : model === "big-pickle" ? "reported" : "missing";
-          return { model, prices, source, calls, costUsd: (prices && source !== "local") || source === "reported" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
+          const source = prices ? (origins[model] ?? "litellm") : "missing";
+          return { model, prices, source, calls, costUsd: prices && source !== "local" && source !== "free" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
         }).sort((a, b) => Number(b.source === "missing") - Number(a.source === "missing") || b.calls - a.calls);
       }
       case "pricing_status":

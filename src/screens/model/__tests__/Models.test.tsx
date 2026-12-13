@@ -13,7 +13,7 @@ function setup() {
   backend({
     get_dashboard_snapshot: () => ({
       summary: { costUsd: 50, unpricedModels: ["gpt-6-luna"] },
-      models: [row("claude-opus-5-5", 40, 400, 10), row("claude-sonnet-5", 10, 200, 5), row("llama3.1:8b", 0, 50, 2), row("gpt-6-luna", 0, 412, 3, false)],
+      models: [row("claude-opus-5-5", 40, 400, 10), row("claude-sonnet-5", 10, 200, 5), row("llama3.1:8b", 0, 50, 2), row("gpt-6-luna", 0, 412, 3, false), row("big-pickle", 0, 13, 1)],
       agents: [],
       daily: [],
       dailyByAgent: [],
@@ -22,7 +22,7 @@ function setup() {
       prev: null,
       activity: { activities: [], models: [{ model: "claude-opus-5-5", editTurns: 30, oneShot: 0.82 }, { model: "claude-sonnet-5", editTurns: 0, oneShot: null }] },
     }),
-    list_prices: () => [price("claude-opus-5-5", "litellm", 400), price("llama3.1:8b", "local", 50), price("gpt-6-luna", "missing", 412)],
+    list_prices: () => [price("claude-opus-5-5", "litellm", 400), price("llama3.1:8b", "local", 50), price("gpt-6-luna", "missing", 412), price("big-pickle", "free", 13)],
   });
 }
 
@@ -49,6 +49,7 @@ describe("Por modelo", () => {
     const names = () => within(card).getAllByRole("rowheader").map((c) => c.textContent);
     expect(names()[0]).toContain("claude-opus-5-5");
     await waitFor(() => expect(within(card).getByRole("rowheader", { name: /llama3.1:8b/ }).closest("tr")!.textContent).toContain("Local · gratis"));
+    await waitFor(() => expect(within(card).getByRole("rowheader", { name: /big-pickle/ }).closest("tr")!.textContent).toContain("Gratis"));
     const luna = within(card).getByRole("rowheader", { name: /gpt-6-luna/ }).closest("tr")!;
     expect(luna.textContent).toContain("Sin precio");
     expect(luna.querySelector("[title='No suma al total']")).toBeTruthy();

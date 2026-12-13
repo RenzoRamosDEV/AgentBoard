@@ -24,6 +24,7 @@ const SOURCES: Record<PriceSource, string> = {
   manual: "Manual",
   modelsdev: "models.dev",
   local: msg("Local (gratis)"),
+  free: msg("Gratis"),
   reported: msg("Coste del agente"),
   missing: msg("Falta precio"),
 };

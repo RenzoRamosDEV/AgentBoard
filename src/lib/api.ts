@@ -343,7 +343,7 @@ export interface GithubProfile {
 export type GithubErrorCode = "offline" | "not_found" | "unauthorized" | "rate_limited";
 
 /** Origen de un precio: su entrada en el catálogo, coste del agente o sin precio. */
-export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "local" | "reported" | "missing";
+export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "local" | "free" | "reported" | "missing";
 
 /** Catálogo de precios vigente: descargado en esta sesión, leído de la caché o el integrado. */
 export interface PricingStatus {

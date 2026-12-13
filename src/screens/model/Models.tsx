@@ -13,6 +13,7 @@ type Quality = { editTurns: number; oneShot: number | null };
 
 function CostCell({ row, source, max }: { row: BreakdownRow; source: PriceRow["source"] | undefined; max: number }) {
   if (source === "local") return <Chip tone="success">{t("Local · gratis")}</Chip>;
+  if (source === "free") return <Chip tone="success">{t("Gratis")}</Chip>;
   if (!row.hasPrice || source === "missing")
     return (
       <span title={t("No suma al total")}>

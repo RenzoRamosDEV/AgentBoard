@@ -1047,6 +1047,50 @@ fn dos_carpetas_del_mismo_repo_git_se_leen_una_sola_vez() {
 }
 
 #[test]
+fn el_repo_se_nombra_por_su_carpeta_raiz_con_su_grafia() {
+    let w = World::new();
+    let (top, sub) = (w.root("AgentBoard"), w.root("AgentBoard/src-tauri"));
+    // El proyecto de la raíz con nombre en minúsculas (clave de ruta) y el de la subcarpeta.
+    w.project(1, "agentboard", &top);
+    w.project(2, "src-tauri", &sub);
+    w.session_call("s2", "claude-code", 2, Some("feat/a"), NOW - HOUR, 2.0);
+    let repo = |git: FakeGit| {
+        RepoGit::new(&top)
+            .branch("feat/a", NOW - HOUR)
+            .commit("c1", NOW - HOUR, Some("feat/a"))
+            .fake(git)
+    };
+    // Solo la subcarpeta tiene sesiones: es la primera (y única) carpeta vista del repo.
+    let git = repo(readable(FakeGit::default(), &sub))
+        .with(&sub, IS_REPO, Ok(format!("true\n{top}\n")))
+        .with(
+            &sub,
+            REFS,
+            Ok(format!("feat/a\x1f{}\n", (NOW - HOUR) / 1000)),
+        )
+        .with(
+            &sub,
+            &strs(&log_args(&Filter::default())),
+            Ok(format!(
+                "c1\x1f{}\x1f\x1f{OWN}\x1fasunto c1\n",
+                (NOW - HOUR) / 1000
+            )),
+        )
+        .with_prefix(&sub, &["log", "--branches"], Ok(String::new()))
+        .with_prefix(&sub, NAME_REV, Ok("c1 feat/a\n".into()));
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(o.branches[0].project, "AgentBoard");
+    assert_eq!(o.commits_latest[0].project, "AgentBoard");
+    // Con sesiones también en la raíz manda el nombre de la carpeta, no el del proyecto.
+    w.session_call("s1", "claude-code", 1, Some("feat/a"), NOW - 2 * HOUR, 1.0);
+    let git = repo(FakeGit::default()).with(&sub, IS_REPO, Ok(format!("true\n{top}\n")));
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(o.repos, 1);
+    assert_eq!(o.branches[0].project, "AgentBoard");
+    assert_eq!(o.commits_latest[0].project, "AgentBoard");
+}
+
+#[test]
 fn una_rama_sin_llamadas_cuesta_cero_positivo() {
     let w = World::new();
     let root = w.root("a");

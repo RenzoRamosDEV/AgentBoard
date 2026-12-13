@@ -231,6 +231,14 @@ fn lookup(
     Ok(Lookup::Read(toplevel, repo::read(git, root, filter, own)?))
 }
 
+/// Nombre de la carpeta raíz del repo tal y como lo escribe git (con su grafía), y no el del
+/// primer proyecto visto, que puede ser una subcarpeta o una clave de ruta en minúsculas.
+fn folder_name(toplevel: &str) -> Option<String> {
+    Path::new(toplevel)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
 /// Resumen de Git del filtro con los commits de `own_emails` (los de la cuenta de GitHub): CLI y
 /// reloj inyectados. Sin emails no se lanza git.
 pub fn overview(
@@ -255,11 +263,12 @@ pub fn overview(
         }
         let reason = match lookup(git, root, filter, &own, &by_toplevel) {
             Ok(Lookup::Read(toplevel, repo)) => {
+                let project = folder_name(&toplevel).unwrap_or(candidate.project);
                 by_toplevel.insert(toplevel, repos.len());
                 repos.push(ReadRepo {
                     folders: vec![candidate.root.clone()],
                     root: candidate.root,
-                    project: candidate.project,
+                    project,
                     repo,
                 });
                 continue;

@@ -67,7 +67,25 @@ describe("Gasto diario", () => {
     expect(await legend()).toContain("gpt-5-codex");
   });
 
-  it("tabla de más reciente a más antiguo y filtro por día al pulsar una barra", async () => {
+  it("coste por día como áreas apiladas, sin barras", async () => {
+    await custom();
+    backend({ get_dashboard_snapshot: snapshot });
+    renderScreen(Daily);
+    const card = (await screen.findByRole("img", { name: "Coste por día" })).closest(".card")!;
+    expect(card.querySelectorAll("path.area").length).toBe(2);
+    expect(card.querySelector(".seg, .seg-top")).toBeNull();
+  });
+
+  it("tooltip con la media de 7 días", async () => {
+    await custom();
+    backend({ get_dashboard_snapshot: snapshot });
+    const { container } = renderScreen(Daily);
+    await screen.findByRole("table");
+    fireEvent.mouseEnter(container.querySelector(`[data-bar='${D(5)}'] .hit`)!);
+    expect(screen.getByRole("tooltip").querySelector(".tip-extra")!.textContent).toContain("Media 7 días");
+  });
+
+  it("tabla de más reciente a más antiguo y filtro por día al pulsar un día del gráfico", async () => {
     await custom();
     backend({ get_dashboard_snapshot: snapshot });
     const { container } = renderScreen(Daily);

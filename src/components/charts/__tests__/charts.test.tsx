@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, Sparkline, StackedArea, StackedBars, type StackedBar } from "../index";
+import { AreaLine, ContributionCalendar, Donut, DualAxis, Heatmap, HBars, Meter, ProgressBar, Sparkline, StackedArea, type StackedBar } from "../index";
+import { AXIS_BOTTOM, AXIS_LEFT } from "../frame";
 import { setLang } from "../../../lib/i18n";
 
 setLang("es");
@@ -19,47 +20,6 @@ const bars: StackedBar[] = [
 ];
 
 const imgs = () => screen.getAllByRole("img");
-
-describe("StackedBars", () => {
-  it("descripción accesible y segmentos de abajo arriba en el orden dado", () => {
-    const { container } = render(<StackedBars bars={bars} ariaLabel="Coste por día" format={(v) => `${v} USD`} />);
-    expect(screen.getByRole("img", { name: "Coste por día" })).toBeTruthy();
-    const [cc, cx] = [...container.querySelectorAll("[data-bar='d1'] rect.seg")];
-    expect(cc.getAttribute("fill")).toBe("var(--cat-1)");
-    // El primero (Claude Code) está más abajo: su y es mayor.
-    expect(Number(cc.getAttribute("y"))).toBeGreaterThan(Number(cx.getAttribute("y")));
-  });
-
-  it("hover: atenúa las demás barras y el tooltip muestra fecha, series y total", () => {
-    const { container } = render(<StackedBars bars={bars} ariaLabel="x" format={(v) => `${v} USD`} />);
-    fireEvent.mouseEnter(container.querySelector("[data-bar='d1'] .hit")!);
-    expect(container.querySelector("[data-bar='d2']")!.getAttribute("opacity")).toBe("0.55");
-    expect(container.querySelector("[data-bar='d1']")!.getAttribute("opacity")).toBe("1");
-    const tip = screen.getByRole("tooltip");
-    expect(tip.textContent).toContain("4 dic");
-    expect(tip.textContent).toContain("Claude Code");
-    expect(tip.textContent).toContain("6 USD");
-    expect(tip.querySelector(".tip-total")!.textContent).toContain("8 USD");
-  });
-
-  it("clic en una barra", () => {
-    const onBar = vi.fn();
-    const { container } = render(<StackedBars bars={bars} ariaLabel="x" onBarClick={onBar} />);
-    fireEvent.click(container.querySelector("[data-bar='d2'] .hit")!);
-    expect(onBar).toHaveBeenCalledWith(1);
-  });
-
-  it("líneas de media y presupuesto", () => {
-    const { container } = render(<StackedBars bars={bars} ariaLabel="x" lines={[{ key: "avg", label: "Media móvil 7 días", values: [8, 5.5] }]} threshold={{ value: 5, label: "Presupuesto diario" }} />);
-    expect(container.querySelector("[data-line='avg']")).toBeTruthy();
-    expect(container.querySelector(".threshold")).toBeTruthy();
-  });
-
-  it("sin transiciones de geometría", () => {
-    const { container } = render(<StackedBars bars={bars} ariaLabel="x" />);
-    expect(container.innerHTML).not.toContain("transition");
-  });
-});
 
 describe("AreaLine", () => {
   it("con marcas en los índices pedidos", () => {
@@ -247,7 +207,7 @@ describe("ContributionCalendar", () => {
 });
 
 it("todos los gráficos tienen role img o grid con nombre", () => {
-  render(<StackedBars bars={bars} ariaLabel="uno" />);
+  render(<StackedArea bars={bars} ariaLabel="uno" />);
   expect(imgs().every((x) => x.getAttribute("aria-label"))).toBe(true);
 });
 
@@ -295,6 +255,62 @@ describe("StackedArea", () => {
     fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[1]);
     expect(container.querySelectorAll("circle.dot").length).toBe(1);
     expect([...screen.getByRole("tooltip").querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex0 USD", "Claude Code3 USD", "Total3 USD"]);
+  });
+
+  it("línea superpuesta con un punto por día, alineada con las bandas", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" lines={[{ key: "avg", label: "Media móvil 7 días", values: [8, 4] }]} />);
+    const d = container.querySelector("path.overlay-line[data-line='avg']")!.getAttribute("d")!;
+    const plotH = 260 - AXIS_BOTTOM;
+    expect(d).toBe(`M${AXIS_LEFT},0L800,${plotH / 2}`);
+    expect(container.querySelector("path.overlay-line")!.getAttribute("fill")).toBe("none");
+  });
+
+  it("las líneas y el umbral amplían el eje Y para que se vean", () => {
+    const top = (el: HTMLElement) => Math.max(...[...el.querySelectorAll(".grid .axis-text")].map((t) => Number(t.textContent)));
+    const withLine = render(<StackedArea bars={bars} ariaLabel="x" axisFormat={String} lines={[{ key: "avg", label: "m", values: [20, 1] }]} />);
+    expect(top(withLine.container)).toBeGreaterThanOrEqual(20);
+    withLine.unmount();
+    const withThreshold = render(<StackedArea bars={bars} ariaLabel="x" axisFormat={String} threshold={{ value: 30, label: "Presupuesto diario" }} />);
+    expect(top(withThreshold.container)).toBeGreaterThanOrEqual(30);
+  });
+
+  it("umbral: línea horizontal a su valor con su etiqueta; sin umbral o a 0 no se pinta", () => {
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" threshold={{ value: 5, label: "Presupuesto diario" }} />);
+    const plotH = 260 - AXIS_BOTTOM;
+    const line = container.querySelector(".threshold line")!;
+    expect(Number(line.getAttribute("y1"))).toBeCloseTo(plotH * (3 / 8));
+    expect(line.getAttribute("y2")).toBe(line.getAttribute("y1"));
+    expect(Number(line.getAttribute("x1"))).toBe(AXIS_LEFT);
+    expect(container.querySelector(".threshold")!.textContent).toContain("Presupuesto diario");
+    rerender(<StackedArea bars={bars} ariaLabel="x" threshold={{ value: 0, label: "Presupuesto diario" }} />);
+    expect(container.querySelector(".threshold")).toBeNull();
+    rerender(<StackedArea bars={bars} ariaLabel="x" />);
+    expect(container.querySelector(".threshold")).toBeNull();
+  });
+
+  it("clic en la columna de un día y cursor de enlace solo si hay manejador", () => {
+    const onBar = vi.fn();
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" onBarClick={onBar} />);
+    const hit = container.querySelector("[data-bar='d2'] .hit")!;
+    expect(hit.getAttribute("style")).toContain("cursor: pointer");
+    fireEvent.click(hit);
+    expect(onBar).toHaveBeenCalledWith(1);
+    rerender(<StackedArea bars={bars} ariaLabel="x" />);
+    expect(container.querySelector("[data-bar='d2'] .hit")!.getAttribute("style") ?? "").not.toContain("pointer");
+  });
+
+  it("línea extra en el tooltip solo cuando la hay", () => {
+    const extra = (i: number) => (i === 0 ? "Media 7 días: 8 USD" : null);
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" tooltipExtra={extra} />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d1'] .hit")!);
+    expect(screen.getByRole("tooltip").querySelector(".tip-extra")!.textContent).toBe("Media 7 días: 8 USD");
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d2'] .hit")!);
+    expect(screen.getByRole("tooltip").querySelector(".tip-extra")).toBeNull();
+  });
+
+  it("sin transiciones de geometría", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" lines={[{ key: "avg", label: "m", values: [1, 2] }]} threshold={{ value: 5, label: "p" }} />);
+    expect(container.innerHTML).not.toContain("transition");
   });
 
   it("sin datos no pinta bandas", () => {

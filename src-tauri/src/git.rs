@@ -277,7 +277,7 @@ pub fn overview(
             .then(|| merged_costs.iter().sum::<f64>() / merged_costs.len() as f64),
         daily,
         branches,
-        commits_latest: Vec::new(),
+        commits_latest: report::latest_commits(&repos, &calls),
         skipped,
     })
 }

@@ -1,7 +1,7 @@
 //! Cálculo en memoria del resumen a partir de los repos leídos y de las llamadas de sus sesiones.
 
-use super::repo::Repo;
-use super::{BranchStatus, GitBranchRow, GitDay};
+use super::repo::{newest_first, Repo, LATEST};
+use super::{BranchStatus, GitBranchRow, GitCommitRow, GitDay};
 use crate::tz;
 use chrono_tz::Tz;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -30,15 +30,7 @@ pub(super) fn branch_rows(
     calls: &[Call],
     now: i64,
 ) -> Vec<(GitBranchRow, i64)> {
-    let mut by_branch: HashMap<(&str, &str), Vec<&Call>> = HashMap::new();
-    for call in calls {
-        if let Some(branch) = &call.branch {
-            by_branch
-                .entry((&call.root, branch))
-                .or_default()
-                .push(call);
-        }
-    }
+    let by_branch = by_branch(calls);
     let mut rows = Vec::new();
     for r in repos {
         let mut commits: HashMap<&str, Vec<i64>> = HashMap::new();
@@ -143,4 +135,63 @@ pub(super) fn daily(
 /// `commits / días` con un decimal.
 pub(super) fn per_day(commits: i64, days: usize) -> f64 {
     (commits as f64 / days.max(1) as f64 * 10.0).round() / 10.0
+}
+
+/// Los últimos commits del periodo con el coste de las llamadas de su rama entre la fecha de su
+/// primer padre (excluida) y la suya (incluida).
+pub(super) fn latest_commits(repos: &[ReadRepo], calls: &[Call]) -> Vec<GitCommitRow> {
+    let by_branch = by_branch(calls);
+    let mut all: Vec<_> = repos
+        .iter()
+        .flat_map(|r| r.repo.commits.iter().map(move |c| (r, c)))
+        .collect();
+    all.sort_by(|(_, a), (_, b)| newest_first(a, b));
+    all.into_iter()
+        .take(LATEST)
+        .map(|(r, c)| {
+            let cost_usd = c
+                .branch
+                .as_deref()
+                .and_then(|b| by_branch.get(&(r.root.as_str(), b)))
+                .and_then(|branch_calls| {
+                    let after = c
+                        .first_parent
+                        .as_ref()
+                        .and_then(|p| r.repo.commit_ts.get(p));
+                    window_cost(branch_calls, after.copied(), c.ts)
+                });
+            GitCommitRow {
+                hash: c.hash.clone(),
+                short_hash: c.hash.chars().take(7).collect(),
+                subject: c.subject.clone(),
+                branch: c.branch.clone(),
+                project_key: r.root.clone(),
+                project: r.project.clone(),
+                ts: c.ts,
+                cost_usd,
+            }
+        })
+        .collect()
+}
+
+/// Llamadas con rama por `(repo, rama)`, ordenadas por fecha.
+fn by_branch(calls: &[Call]) -> HashMap<(&str, &str), Vec<&Call>> {
+    let mut index: HashMap<(&str, &str), Vec<&Call>> = HashMap::new();
+    for call in calls {
+        if let Some(branch) = &call.branch {
+            index.entry((&call.root, branch)).or_default().push(call);
+        }
+    }
+    for branch_calls in index.values_mut() {
+        branch_calls.sort_by_key(|c| c.ts);
+    }
+    index
+}
+
+/// Suma de las llamadas (ordenadas por fecha) en `(after, until]`; `None` si no hay ninguna.
+fn window_cost(calls: &[&Call], after: Option<i64>, until: i64) -> Option<f64> {
+    let start = after.map_or(0, |a| calls.partition_point(|c| c.ts <= a));
+    let end = calls.partition_point(|c| c.ts <= until);
+    let window = calls.get(start..end).filter(|w| !w.is_empty())?;
+    Some(window.iter().map(|c| c.cost_usd).sum())
 }

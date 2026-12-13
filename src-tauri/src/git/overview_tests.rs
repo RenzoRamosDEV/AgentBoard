@@ -2,7 +2,7 @@
 
 use super::cli::FakeGit;
 use super::repo::fake::{readable, strs};
-use super::repo::{log_args, merged_args, EMAIL, IS_REPO, NAME_REV, REFS};
+use super::repo::{log_args, merged_args, EMAIL, IS_REPO, NAME_REV, PARENTS, REFS};
 use super::*;
 use crate::queries::Filter;
 use crate::tz;
@@ -807,4 +807,162 @@ fn las_llamadas_de_proyectos_sin_repo_no_cuentan() {
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.cost_per_commit_usd, Some(1.0));
     assert_eq!(o.daily.iter().map(|d| d.cost_usd).sum::<f64>(), 1.0);
+}
+
+impl<'a> RepoGit<'a> {
+    fn commit_after(
+        self,
+        hash: &'a str,
+        ts: i64,
+        parent: &'a str,
+        branch: Option<&'a str>,
+    ) -> Self {
+        self.commit(hash, ts, branch)
+            .set_last(|c| c.parent = Some(parent))
+    }
+
+    fn set_last(mut self, f: impl FnOnce(&mut FakeCommit<'a>)) -> Self {
+        f(self.commits.last_mut().unwrap());
+        self
+    }
+}
+
+/// Respuesta a la lectura de fechas de padres: `hash\x1fsegundos` de cada `(hash, ms)`.
+fn with_parents(git: FakeGit, root: &str, parents: &[(&str, i64)]) -> FakeGit {
+    let out: String = parents
+        .iter()
+        .map(|(h, ts)| format!("{h}\x1f{}\n", ts / 1000))
+        .collect();
+    git.with_prefix(root, PARENTS, Ok(out))
+}
+
+fn parent_lookups(git: &FakeGit) -> Vec<Vec<String>> {
+    git.calls()
+        .into_iter()
+        .map(|(_, args)| args)
+        .filter(|args| args.starts_with(&strs_vec(PARENTS)))
+        .collect()
+}
+
+fn strs_vec(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| a.to_string()).collect()
+}
+
+fn latest_costs(o: &GitOverview) -> Vec<(&str, Option<f64>)> {
+    o.commits_latest
+        .iter()
+        .map(|c| {
+            (
+                c.hash.as_str(),
+                c.cost_usd.map(|v| (v * 100.0).round() / 100.0),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn coste_de_los_commits_de_atlas_api() {
+    let w = World::new();
+    let root = w.root("atlas-api");
+    w.project(1, "atlas-api", &root);
+    let day = tz::day_start(NOW, &chrono_tz::UTC);
+    let at = |h: i64, m: i64| day + h * HOUR + m * MIN;
+    w.session_call("s", "claude-code", 1, Some("feat/a"), at(10, 5), 0.40);
+    w.session_call("s", "claude-code", 1, Some("feat/a"), at(10, 30), 0.60);
+    w.session_call("s", "claude-code", 1, Some("feat/a"), at(11, 10), 1.00);
+    let mut repo = RepoGit::new(&root)
+        .branch("feat/a", at(11, 30))
+        .commit_after("c1", at(10, 20), "p1", Some("feat/a"))
+        .commit_after("c2", at(11, 30), "c1", Some("feat/a"))
+        .commit_after("c3", at(9, 30), "p3", None);
+    repo.email = Some("yo@x.com");
+    let git = with_parents(
+        repo.fake(FakeGit::default()),
+        &root,
+        &[("p1", at(9, 0)), ("p3", at(8, 0))],
+    );
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(
+        latest_costs(&o),
+        vec![("c2", Some(1.60)), ("c1", Some(0.40)), ("c3", None)]
+    );
+    assert_eq!(
+        parent_lookups(&git),
+        vec![[strs_vec(PARENTS), vec!["p1".into()]].concat()]
+    );
+    let c2 = &o.commits_latest[0];
+    assert_eq!(
+        c2,
+        &GitCommitRow {
+            hash: "c2".into(),
+            short_hash: "c2".into(),
+            subject: "asunto c2".into(),
+            branch: Some("feat/a".into()),
+            project_key: root.clone(),
+            project: "atlas-api".into(),
+            ts: at(11, 30),
+            cost_usd: c2.cost_usd,
+        }
+    );
+}
+
+#[test]
+fn ventanas_de_coste_en_sus_limites() {
+    let w = World::new();
+    let root = w.root("atlas");
+    w.project(1, "atlas", &root);
+    let t = NOW - DAY;
+    w.session_call("s", "claude-code", 1, Some("feat/a"), t - 10 * DAY, 1.0);
+    w.session_call("s", "claude-code", 1, Some("feat/a"), t, 2.0);
+    w.session_call("z", "claude-code", 1, Some("feat/cero"), t, 0.0);
+    w.session_call("b", "claude-code", 1, Some("feat/b"), t - HOUR, 4.0);
+    w.session_call("b", "claude-code", 1, Some("feat/b"), t + HOUR, 8.0);
+    let repo = RepoGit::new(&root)
+        .branch("feat/a", t)
+        .branch("feat/cero", t)
+        .branch("feat/b", t + HOUR)
+        .branch("feat/vacia", t)
+        .commit("raiz", t, Some("feat/a"))
+        .commit("cero", t, Some("feat/cero"))
+        .commit_after("b2", t + HOUR, "b1", Some("feat/b"))
+        .commit_after("b1", t - HOUR, "raiz", Some("feat/b"))
+        .commit_after("vacia", t, "raiz", Some("feat/vacia"));
+    let git = repo.fake(FakeGit::default());
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(
+        latest_costs(&o),
+        vec![
+            ("b2", Some(8.0)),
+            ("cero", Some(0.0)),
+            ("raiz", Some(3.0)),
+            ("vacia", None),
+            ("b1", None),
+        ]
+    );
+    assert!(parent_lookups(&git).is_empty());
+}
+
+#[test]
+fn como_mucho_50_commits_por_fecha_y_hash_con_una_sola_lectura_de_padres() {
+    let w = World::new();
+    let root = w.root("atlas");
+    w.active_project(1, "atlas", &root);
+    let hashes: Vec<String> = (0..60).map(|i| format!("{i:040x}")).collect();
+    let parents: Vec<String> = (0..60).map(|i| format!("p{i:039x}")).collect();
+    let mut repo = RepoGit::new(&root).branch("feat/a", NOW);
+    for (i, (h, p)) in hashes.iter().zip(&parents).enumerate() {
+        let ts = NOW - DAY + (i as i64 / 2) * MIN;
+        repo = repo.commit_after(h, ts, p, Some("feat/a"));
+    }
+    let git = repo.fake(FakeGit::default());
+    let git = with_parents(git, &root, &[]);
+    let o = w.overview(&git, &Filter::default());
+    assert_eq!(o.commits, 60);
+    assert_eq!(o.commits_latest.len(), 50);
+    assert_eq!(o.commits_latest[0].hash, hashes[58]);
+    assert_eq!(o.commits_latest[1].hash, hashes[59]);
+    assert_eq!(o.commits_latest[0].short_hash, &hashes[58][..7]);
+    let lookups = parent_lookups(&git);
+    assert_eq!(lookups.len(), 1);
+    assert_eq!(lookups[0].len(), PARENTS.len() + 50);
 }

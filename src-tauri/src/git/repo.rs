@@ -4,6 +4,7 @@
 use super::cli::{GitCli, GitError};
 use super::BranchStatus;
 use crate::queries::Filter;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -11,6 +12,8 @@ const SEP: char = '\x1f';
 /// Hashes por invocación: acota la línea de órdenes (límite de Windows) y el número de procesos.
 pub(super) const BATCH: usize = 200;
 const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
+/// Filas de `commitsLatest`.
+pub(super) const LATEST: usize = 50;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree"];
 pub(super) const EMAIL: &[&str] = &["config", "user.email"];
 pub(super) const ORIGIN_HEAD: &[&str] = &[
@@ -26,6 +29,7 @@ pub(super) const REFS: &[&str] = &[
 ];
 pub(super) const CURRENT: &[&str] = &["rev-parse", "--abbrev-ref", "HEAD"];
 pub(super) const NAME_REV: &[&str] = &["name-rev", "--refs=refs/heads/*"];
+pub(super) const PARENTS: &[&str] = &["log", "--no-walk=unsorted", "--format=%H%x1f%ct"];
 const LOG: &[&str] = &[
     "log",
     "--branches",
@@ -59,6 +63,9 @@ pub(super) struct Repo {
     pub merged: HashSet<String>,
     /// Commits del usuario en el periodo, sin duplicados.
     pub commits: Vec<Commit>,
+    /// Fecha (epoch ms) de los commits leídos de cualquier autor y de los padres que hacen
+    /// falta para las ventanas de coste de los últimos commits.
+    pub commit_ts: HashMap<String, i64>,
 }
 
 /// Datos de git del repo; `None` si `root` no es un árbol de trabajo de git.
@@ -80,8 +87,12 @@ pub(super) fn read(
         Ok(Some(current.trim().to_string()).filter(|c| c != "HEAD"))
     })?;
     let log = git.run(root, &strs(&log_args(filter)))?;
-    let mut commits = own_commits(parse_log(&log), email.as_deref(), filter);
+    let listed = parse_log(&log);
+    let mut commit_ts: HashMap<String, i64> =
+        listed.iter().map(|c| (c.hash.clone(), c.ts)).collect();
+    let mut commits = own_commits(listed, email.as_deref(), filter);
     attribute(git, root, &mut commits)?;
+    read_parent_dates(git, root, &commits, &mut commit_ts)?;
     let merged = match &default_branch {
         Some(default) => git
             .run(root, &strs(&merged_args(default)))?
@@ -95,7 +106,48 @@ pub(super) fn read(
         branches,
         merged,
         commits,
+        commit_ts,
     }))
+}
+
+/// Orden de `commitsLatest`: el más reciente primero y, en empate, por hash.
+pub(super) fn newest_first(a: &Commit, b: &Commit) -> Ordering {
+    b.ts.cmp(&a.ts).then_with(|| a.hash.cmp(&b.hash))
+}
+
+/// Fechas de los primeros padres desconocidos de los últimos commits con rama, los únicos cuyo
+/// coste puede mostrarse.
+fn read_parent_dates(
+    git: &dyn GitCli,
+    root: &Path,
+    commits: &[Commit],
+    known: &mut HashMap<String, i64>,
+) -> Result<(), GitError> {
+    let mut latest: Vec<&Commit> = commits.iter().filter(|c| c.branch.is_some()).collect();
+    latest.sort_by(|a, b| newest_first(a, b));
+    let mut missing: Vec<&str> = Vec::new();
+    for parent in latest
+        .iter()
+        .take(LATEST)
+        .filter_map(|c| c.first_parent.as_deref())
+    {
+        if !known.contains_key(parent) && !missing.contains(&parent) {
+            missing.push(parent);
+        }
+    }
+    for chunk in missing.chunks(BATCH) {
+        let mut args = PARENTS.to_vec();
+        args.extend(chunk);
+        for line in git.run(root, &args)?.lines() {
+            if let Some((hash, ts)) = line
+                .split_once(SEP)
+                .and_then(|(h, s)| Some((h, secs_to_ms(s)?)))
+            {
+                known.insert(hash.to_string(), ts);
+            }
+        }
+    }
+    Ok(())
 }
 
 impl Repo {

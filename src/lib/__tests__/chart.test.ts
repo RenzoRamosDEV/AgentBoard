@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barGap, barWidth, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, stackedAreaPaths, stackedMax, ticks, topAndRest } from "../chart";
+import { barGap, barWidth, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, stackedAreaPaths, stackedMax, ticks, topAndRest, slotBar } from "../chart";
 
 describe("niceMax", () => {
   it.each([
@@ -133,4 +133,20 @@ describe("stackedAreaPaths", () => {
       { line: "M0.0,20.0L100.0,0.0", area: "M0.0,20.0L100.0,0.0L100.0,30.0L0.0,20.0Z" },
     ]));
   it("puntos repartidos a lo ancho con aristas rectas", () => expect(stackedAreaPaths([[0, 4, 2]], 100, 40, 4)[0].line).toBe("M0.0,40.0L50.0,0.0L100.0,20.0"));
+});
+
+describe("slotBar", () => {
+  it("con hueco ancho la barra se limita a 28 px y queda centrada", () => {
+    expect(slotBar(712, 3)).toEqual({ offset: 342, width: 28 });
+    expect(slotBar(31, 3)).toEqual({ offset: 1.5, width: 28 });
+  });
+
+  it("con hueco estrecho ocupa el hueco menos la separación", () => {
+    expect(slotBar(30, 3)).toEqual({ offset: 1.5, width: 27 });
+    expect(slotBar(23.7, 3).width).toBeCloseTo(20.7);
+  });
+
+  it("nunca baja de 1 px", () => {
+    expect(slotBar(1, 3)).toEqual({ offset: 0, width: 1 });
+  });
 });

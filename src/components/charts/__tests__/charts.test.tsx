@@ -40,6 +40,45 @@ describe("DualAxis", () => {
   });
 });
 
+describe("DualAxis con pocos días", () => {
+  /** Inicio y ancho de cada barra a partir de su trazado `M{x},…H{x+w-r}…`. */
+  const barBoxes = (container: HTMLElement) =>
+    [...container.querySelectorAll(".bar")].map((b) => {
+      const nums = (b.getAttribute("d") ?? "").match(/-?\d+(\.\d+)?/g)!.map(Number);
+      const x = nums[0];
+      const right = nums[nums.length - 3];
+      return { x, width: right - x };
+    });
+
+  it("un solo día: barra estrecha centrada y el gasto como punto visible", () => {
+    const { container } = render(<DualAxis labels={["hoy"]} bars={[1]} line={[2.5]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    const [box] = barBoxes(container);
+    expect(box.width).toBe(28);
+    // Ancho de prueba 800: hueco de 712 px desde el eje izquierdo; centro en 44 + 356.
+    expect(box.x + box.width / 2).toBe(AXIS_LEFT + 356);
+    const point = container.querySelector("circle.line-point")!;
+    expect(point.getAttribute("cx")).toBe(String(AXIS_LEFT + 356));
+    expect(point.getAttribute("fill")).toBe("var(--accent)");
+  });
+
+  it("tres días: barras limitadas y centradas en sus huecos, línea sin puntos sueltos", () => {
+    const { container } = render(<DualAxis labels={["a", "b", "c"]} bars={[1, 2, 3]} line={[1, 2, 3]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    const slot = 712 / 3;
+    barBoxes(container).forEach((box, i) => {
+      expect(box.width).toBe(28);
+      expect(box.x + box.width / 2).toBeCloseTo(AXIS_LEFT + i * slot + slot / 2);
+    });
+    expect(container.querySelectorAll("circle.line-point")).toHaveLength(0);
+  });
+
+  it("muchos días: las barras siguen ocupando su hueco", () => {
+    const n = 30;
+    const labels = Array.from({ length: n }, (_, i) => String(i));
+    const { container } = render(<DualAxis labels={labels} bars={labels.map(() => 1)} line={labels.map(() => 1)} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    expect(barBoxes(container)[0].width).toBeCloseTo(712 / n - 3);
+  });
+});
+
 describe("ShareBar", () => {
   const items = [
     { key: "a", label: "alfa", value: 3, color: "var(--cat-1)" },

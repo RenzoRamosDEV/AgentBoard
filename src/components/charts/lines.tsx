@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { barGap, niceMax, sparkPaths, ticks } from "../../lib/chart";
+import { barGap, niceMax, slotBar, sparkPaths, ticks } from "../../lib/chart";
 import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, topRoundedPath, useWidth } from "./frame";
 
 const fmtDefault = (v: number) => v.toFixed(2);
@@ -73,8 +73,7 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
   const top = 16;
   const n = Math.max(1, p.labels.length);
   const slot = plotW / n;
-  const gap = Math.min(barGap(n), slot / 3);
-  const barW = Math.max(1, slot - gap);
+  const bar = slotBar(slot, Math.min(barGap(n), slot / 3));
   const maxBar = niceMax(Math.max(0, ...p.bars));
   const maxLine = niceMax(Math.max(0, ...p.line));
   const yb = (v: number) => top + plotH - (v / maxBar) * plotH;
@@ -107,9 +106,10 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
           ))}
         </g>
         {p.bars.map((v, i) => (
-          <path key={i} className="bar" d={topRoundedPath(AXIS_LEFT + i * slot + gap / 2, yb(v), barW, top + plotH - yb(v), 3)} fill="var(--chart-neutral)" opacity={hover === null || hover === i ? 1 : 0.55} />
+          <path key={i} className="bar" d={topRoundedPath(AXIS_LEFT + i * slot + bar.offset, yb(v), bar.width, top + plotH - yb(v), 3)} fill="var(--chart-neutral)" opacity={hover === null || hover === i ? 1 : 0.55} />
         ))}
         <path className="line" fill="none" stroke="var(--accent)" strokeWidth={2} d={p.line.map((v, i) => `${i ? "L" : "M"}${cx(i)},${yl(v)}`).join("")} />
+        {p.line.length === 1 && <circle className="line-point" cx={cx(0)} cy={yl(p.line[0])} r={3.5} fill="var(--accent)" />}
         {labelIndexes(p.labels.length).map((i) => (
           <text key={i} x={cx(i)} y={height - 6} textAnchor="middle" className="axis-text">
             {p.labels[i]}

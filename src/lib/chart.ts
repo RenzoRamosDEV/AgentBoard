@@ -18,6 +18,15 @@ export const ticks = (max: number, n = 4) => Array.from({ length: n + 1 }, (_, i
 /** Separación entre barras según cuántas hay. */
 export const barGap = (n: number) => (n <= 40 ? 3 : n <= 100 ? 2 : 1);
 
+/** Ancho máximo de una barra: con pocos días no se estira por todo el gráfico. */
+const MAX_BAR = 28;
+
+/** Barra dentro de su hueco: el hueco menos la separación, como mucho `MAX_BAR` y centrada. */
+export function slotBar(slot: number, gap: number): { offset: number; width: number } {
+  const width = Math.max(1, Math.min(MAX_BAR, slot - gap));
+  return { offset: (slot - width) / 2, width };
+}
+
 /** Nivel 0–4 del mapa de calor según la fracción del máximo. */
 export function heatLevel(v: number, max: number): number {
   if (!(v > 0) || !(max > 0)) return 0;

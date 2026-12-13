@@ -78,7 +78,7 @@ Reglas para todo el cambio (no son tareas):
 - [x] 10.4 Verde: MCP lee los emails de los ajustes; actualizar la descripción de la herramienta y `docs/wiki/Servidor-MCP.md`; verificar `cargo test --workspace`
 - [x] 10.5 Refactor + mutantes sobre el diff; `cargo fmt`, clippy; commit `feat(git): contar solo los commits de la cuenta de GitHub`
 - [x] 10.6 Arreglo (petición del usuario): en Git, el nombre del proyecto de la tabla de ramas y de «Últimos commits» es el nombre de la carpeta raíz del repo (`basename` de `git rev-parse --show-toplevel` con su grafía original), no el de la primera subcarpeta/proyecto visto (p. ej. «AgentBoard» y no «src-tauri»); rojo con `FakeGit` (dos proyectos, raíz y subcarpeta, mismo toplevel) → verde; commit `fix(git): nombrar el proyecto por la carpeta raíz del repo`
-- [ ] 10.7 Arreglo (petición del usuario): gráfico «Commits por día y gasto en IA» con un solo día — barra con ancho máximo centrada en su hueco y serie de gasto de un punto visible como marcador; comprobar con 2–3 días; rojo → verde; commit `fix(ui): barras acotadas y punto visible con un solo día en Git`
+- [x] 10.7 Arreglo (petición del usuario): gráfico «Commits por día y gasto en IA» con un solo día — barra con ancho máximo centrada en su hueco y serie de gasto de un punto visible como marcador; comprobar con 2–3 días; rojo → verde; commit `fix(ui): barras acotadas y punto visible con un solo día en Git`
 
 ## 11. Interfaz: API y estados de la cuenta
 

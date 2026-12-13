@@ -33,6 +33,23 @@ impl ClaudeCode {
     }
 }
 
+/// `CLAUDE_CONFIG_DIR` manda; si no, `~/.claude` y la carpeta XDG (`~/.config/claude`) que
+/// usan las versiones recientes en todas las plataformas.
+fn default_roots(
+    config_dir: Option<PathBuf>,
+    xdg_config_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    if let Some(dir) = config_dir {
+        return vec![dir.join("projects")];
+    }
+    let xdg_config = xdg_config_home.or_else(|| home.as_ref().map(|h| h.join(".config")));
+    super::unique_roots([
+        home.map(|h| h.join(".claude").join("projects")),
+        xdg_config.map(|c| c.join("claude").join("projects")),
+    ])
+}
+
 impl Provider for ClaudeCode {
     fn id(&self) -> &'static str {
         "claude-code"
@@ -46,12 +63,11 @@ impl Provider for ClaudeCode {
         if let Some(r) = &self.roots {
             return r.clone();
         }
-        match std::env::var_os("CLAUDE_CONFIG_DIR") {
-            Some(dir) if !dir.is_empty() => vec![PathBuf::from(dir).join("projects")],
-            _ => dirs::home_dir()
-                .map(|h| vec![h.join(".claude").join("projects")])
-                .unwrap_or_default(),
-        }
+        default_roots(
+            super::env_path("CLAUDE_CONFIG_DIR"),
+            super::env_path("XDG_CONFIG_HOME"),
+            dirs::home_dir(),
+        )
     }
 
     fn installed(&self) -> bool {
@@ -684,6 +700,38 @@ mod tests {
             &blocks[0].0.as_ref().unwrap().text.0,
             Some(Cow::Borrowed("hola mundo"))
         ));
+    }
+
+    #[test]
+    fn raices_por_defecto_en_home_y_en_la_config_xdg() {
+        let p = PathBuf::from;
+        assert_eq!(
+            default_roots(None, None, Some(p("/h"))),
+            vec![p("/h/.claude/projects"), p("/h/.config/claude/projects")]
+        );
+        assert_eq!(
+            default_roots(None, Some(p("/xdg")), Some(p("/h"))),
+            vec![p("/h/.claude/projects"), p("/xdg/claude/projects")]
+        );
+    }
+
+    #[test]
+    fn claude_config_dir_sustituye_a_las_demas_raices() {
+        let p = PathBuf::from;
+        assert_eq!(
+            default_roots(Some(p("/opt/claude")), Some(p("/xdg")), Some(p("/h"))),
+            vec![p("/opt/claude/projects")]
+        );
+    }
+
+    #[test]
+    fn raices_sin_home() {
+        let p = PathBuf::from;
+        assert_eq!(
+            default_roots(None, Some(p("/xdg")), None),
+            vec![p("/xdg/claude/projects")]
+        );
+        assert!(default_roots(None, None, None).is_empty());
     }
 
     #[test]

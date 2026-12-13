@@ -5,6 +5,7 @@ pub(crate) mod cache;
 mod calendar;
 pub(crate) mod http;
 mod parse;
+pub mod secrets;
 
 use cache::{CachedProfile, ProfileCache};
 use http::{headers_for, GithubHttp, HttpResponse, NetError};

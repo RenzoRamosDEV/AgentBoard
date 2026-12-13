@@ -1,6 +1,10 @@
 //! Coste en IA por rama y por commit de los repos locales. De momento solo el contrato con la
 //! interfaz: el resumen siempre está vacío hasta que llegue la lectura de los repos.
 
+mod cli;
+
+pub use cli::{GitCli, GitError};
+
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]

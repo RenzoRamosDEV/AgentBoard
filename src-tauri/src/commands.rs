@@ -237,8 +237,57 @@ fn git_overview_at(
 #[tauri::command]
 #[tracing::instrument(name = "cmd.get_github_profile", level = "info", skip_all)]
 pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::GithubProfile>> {
-    let _ = force;
-    Ok(None)
+    use crate::pricing::source::Clock;
+    run_blocking(move || {
+        github_profile_for(
+            &settings::load(),
+            &crate::github::http::ReqwestGithubHttp::new(),
+            crate::db::data_dir().as_deref(),
+            force,
+            crate::pricing::http::SystemClock.now_ms(),
+        )
+        .map_err(anyhow::Error::msg)
+    })
+    .await
+}
+
+/// El perfil con la caché que piden los ajustes: en memoria con «Solo memoria» o sin carpeta
+/// de datos; si no, `github-cache.json` en `data_dir`.
+fn github_profile_for(
+    settings: &Settings,
+    http: &dyn crate::github::http::GithubHttp,
+    data_dir: Option<&std::path::Path>,
+    force: bool,
+    now: i64,
+) -> CmdResult<Option<crate::github::GithubProfile>> {
+    use crate::github::cache::{DiskCache, MemoryCache, ProfileCache};
+    let settings = settings.clone().normalized();
+    let disk;
+    let cache: &dyn ProfileCache = match data_dir {
+        Some(dir) if !settings.memory_only => {
+            disk = DiskCache::new(dir);
+            &disk
+        }
+        _ => MemoryCache::global(),
+    };
+    crate::github::profile(
+        http,
+        cache,
+        settings.github_user.as_deref(),
+        settings.github_token.as_deref(),
+        force,
+        now,
+    )
+    .map_err(|e| e.to_string())
+}
+
+/// Con «Solo memoria» no debe quedar en disco el perfil de GitHub cacheado.
+fn forget_github_disk_cache(mode: &crate::db::CacheMode, data_dir: Option<&std::path::Path>) {
+    if let (crate::db::CacheMode::Memoria, Some(dir)) = (mode, data_dir) {
+        if crate::github::cache::remove_disk_cache(dir).is_err() {
+            tracing::warn!("no se pudo borrar la caché del perfil de GitHub");
+        }
+    }
 }
 
 #[tauri::command]
@@ -417,6 +466,7 @@ pub async fn set_settings(
         saved.memory_only,
         crate::db::default_cache_path(),
     ) {
+        forget_github_disk_cache(&mode, crate::db::data_dir().as_deref());
         let ingest = state.ingest.clone();
         run_blocking(move || ingest.rebuild(Some(mode)).map_err(anyhow::Error::msg)).await?;
     }
@@ -456,6 +506,103 @@ mod tests {
 
     fn block<T>(f: impl std::future::Future<Output = T>) -> T {
         tauri::async_runtime::block_on(f)
+    }
+
+    mod github_profile {
+        use super::*;
+        use crate::github::http::FakeGithubHttp;
+
+        const USER_URL: &str = "https://api.github.com/users/octocat";
+        const HTML_URL: &str = "https://github.com/users/octocat/contributions";
+
+        fn settings(user: Option<&str>, memory_only: bool) -> Settings {
+            Settings {
+                github_user: user.map(str::to_string),
+                memory_only,
+                ..Settings::default()
+            }
+        }
+
+        fn working_http() -> FakeGithubHttp {
+            FakeGithubHttp::default()
+                .on_get(USER_URL, 200, include_str!("github/fixtures/user.json"))
+                .on_get(
+                    HTML_URL,
+                    200,
+                    include_str!("github/fixtures/contributions-exact.html"),
+                )
+        }
+
+        #[test]
+        fn en_disco_guarda_github_cache_json_en_la_carpeta_de_datos() {
+            let dir = tempfile::tempdir().unwrap();
+            let profile = github_profile_for(
+                &settings(Some("octocat"), false),
+                &working_http(),
+                Some(dir.path()),
+                false,
+                7,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!((profile.login.as_str(), profile.fetched_at), ("octocat", 7));
+            assert!(dir.path().join("github-cache.json").is_file());
+        }
+
+        #[test]
+        fn solo_memoria_no_escribe_en_disco() {
+            let dir = tempfile::tempdir().unwrap();
+            let profile = github_profile_for(
+                &settings(Some("octocat"), true),
+                &working_http(),
+                Some(dir.path()),
+                true,
+                7,
+            )
+            .unwrap();
+            assert!(profile.is_some());
+            assert!(!dir.path().join("github-cache.json").exists());
+        }
+
+        #[test]
+        fn sin_usuario_o_con_usuario_en_blanco_no_hay_perfil() {
+            let dir = tempfile::tempdir().unwrap();
+            for user in [None, Some("  ")] {
+                let http = working_http();
+                let result =
+                    github_profile_for(&settings(user, false), &http, Some(dir.path()), false, 7);
+                assert_eq!(result, Ok(None));
+                assert!(http.requests().is_empty());
+            }
+        }
+
+        #[test]
+        fn los_errores_llegan_como_su_codigo() {
+            let dir = tempfile::tempdir().unwrap();
+            let result = github_profile_for(
+                &settings(Some("octocat"), false),
+                &FakeGithubHttp::default(),
+                Some(dir.path()),
+                false,
+                7,
+            );
+            assert_eq!(result, Err("offline".to_string()));
+        }
+
+        #[test]
+        fn al_pasar_a_solo_memoria_se_borra_la_cache_de_github() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("github-cache.json");
+            std::fs::write(&file, "{}").unwrap();
+            forget_github_disk_cache(
+                &crate::db::CacheMode::Disco(dir.path().join("c")),
+                Some(dir.path()),
+            );
+            assert!(file.exists());
+            forget_github_disk_cache(&crate::db::CacheMode::Memoria, Some(dir.path()));
+            assert!(!file.exists());
+            forget_github_disk_cache(&crate::db::CacheMode::Memoria, None);
+        }
     }
 
     #[test]

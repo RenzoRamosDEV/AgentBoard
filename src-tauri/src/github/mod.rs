@@ -1,12 +1,8 @@
 //! Perfil y calendario de contribuciones de GitHub del usuario configurado en los ajustes.
 
-#[allow(dead_code)]
-mod cache;
-#[allow(dead_code)]
+pub(crate) mod cache;
 mod calendar;
-#[allow(dead_code)]
-mod http;
-#[allow(dead_code)]
+pub(crate) mod http;
 mod parse;
 
 use cache::{CachedProfile, ProfileCache};

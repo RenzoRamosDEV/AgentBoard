@@ -2,7 +2,7 @@
 
 use crate::db::ReadPool;
 use crate::ingest::now_ms;
-use crate::ingest_thread::{DataGeneration, IngestHandle};
+use crate::ingest_thread::{DataGeneration, IngestHandle, RebuildStatus};
 use crate::insights::{self, ActivityDay, ActivityReport};
 use crate::queries::{
     self, AgentRow, BreakdownRow, DataInfo, Filter, Point, ProjectRow, SeriesPoint, Summary,
@@ -683,12 +683,18 @@ fn cache_mode_change(
 }
 
 /// Vacía la caché (en disco o en memoria) y vuelve a leer todos los logs; al terminar llega
-/// `ingest://done`.
+/// `ingest://done`. Si ya hay una reconstrucción en curso no lanza otra.
 #[tauri::command]
 #[tracing::instrument(name = "cmd.rebuild_cache", level = "info", skip_all)]
 pub async fn rebuild_cache(state: tauri::State<'_, AppState>) -> CmdResult<()> {
     let ingest = state.ingest.clone();
-    run_blocking(move || ingest.rebuild(None).map_err(anyhow::Error::msg)).await
+    run_blocking(move || ingest.rebuild_cache().map_err(anyhow::Error::msg)).await
+}
+
+/// Estado de la reconstrucción de la caché; cada cambio llega también con `rebuild://status`.
+#[tauri::command]
+pub fn rebuild_status(state: tauri::State<'_, AppState>) -> RebuildStatus {
+    state.ingest.rebuild_status()
 }
 
 #[cfg(test)]

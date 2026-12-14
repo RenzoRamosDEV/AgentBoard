@@ -133,6 +133,10 @@ pub fn run() {
                 },
                 move |generation, touched| changes.send(generation, touched.clone()),
             );
+            let handle = app.handle().clone();
+            ingest.on_rebuild_status(move |status| {
+                handle.emit("rebuild://status", status).ok();
+            });
             ingest.request(Origen::EscaneoInicial);
             app.manage(AppState {
                 readers,
@@ -208,6 +212,7 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::rebuild_cache,
+            commands::rebuild_status,
             tray::show_main,
         ])
         .run(tauri::generate_context!())

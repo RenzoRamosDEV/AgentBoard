@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Quién pide el escaneo: decide qué aviso recibe la interfaz al terminar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,26 +60,107 @@ impl DataGeneration {
     }
 }
 
+/// Estado de la reconstrucción de la caché, para la interfaz.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum RebuildStatus {
+    Idle,
+    Running,
+    Done,
+    Failed { error: String },
+}
+
+type StatusListener = dyn Fn(&RebuildStatus) + Send + Sync;
+
+/// Estado de la reconstrucción en curso (pedida o por una base dañada) y a quién avisar de cada
+/// cambio. El aviso se hace con el estado bloqueado, así llegan en orden; no puede consultarlo.
+pub struct RebuildTracker {
+    status: Mutex<RebuildStatus>,
+    listener: Mutex<Option<Box<StatusListener>>>,
+}
+
+impl Default for RebuildTracker {
+    fn default() -> Self {
+        Self {
+            status: Mutex::new(RebuildStatus::Idle),
+            listener: Mutex::new(None),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl RebuildTracker {
+    pub fn status(&self) -> RebuildStatus {
+        lock(&self.status).clone()
+    }
+
+    pub fn on_change(&self, f: impl Fn(&RebuildStatus) + Send + Sync + 'static) {
+        *lock(&self.listener) = Some(Box::new(f));
+    }
+
+    /// Cambia el estado y avisa, salvo que ya fuera ese.
+    fn set(&self, next: RebuildStatus) {
+        let mut status = lock(&self.status);
+        if *status != next {
+            *status = next;
+            self.notify(&status);
+        }
+    }
+
+    /// Pasa a «en curso» si no lo estaba ya; devuelve si lo hizo.
+    fn try_start(&self) -> bool {
+        let mut status = lock(&self.status);
+        if *status == RebuildStatus::Running {
+            return false;
+        }
+        *status = RebuildStatus::Running;
+        self.notify(&status);
+        true
+    }
+
+    /// Fin de la relectura que sigue a vaciar la caché.
+    fn scan_finished(&self, error: Option<&anyhow::Error>) {
+        self.set(match error {
+            None => RebuildStatus::Done,
+            Some(e) => RebuildStatus::Failed {
+                error: format!("{e:#}"),
+            },
+        });
+    }
+
+    fn notify(&self, status: &RebuildStatus) {
+        if let Some(f) = lock(&self.listener).as_ref() {
+            f(status);
+        }
+    }
+}
+
 /// Para pedir trabajos al hilo de ingesta desde cualquier hebra.
 #[derive(Clone)]
-pub struct IngestHandle(Sender<Job>);
+pub struct IngestHandle {
+    jobs: Sender<Job>,
+    tracker: Arc<RebuildTracker>,
+}
 
 impl IngestHandle {
     /// Encola un escaneo. Si el hilo ya terminó no hay nada que hacer.
     pub fn request(&self, origen: Origen) {
-        let _ = self.0.send(Job::Scan(origen));
+        let _ = self.jobs.send(Job::Scan(origen));
     }
 
     /// Encola la relectura dirigida de `paths` (del vigilante).
     pub fn rescan(&self, paths: BTreeSet<PathBuf>) {
-        let _ = self.0.send(Job::Rescan(paths));
+        let _ = self.jobs.send(Job::Rescan(paths));
     }
 
     /// Sincroniza los precios con el catálogo vigente y espera a que estén confirmados (bloquea:
     /// desde un comando, dentro de `spawn_blocking`).
     pub fn sync_prices(&self) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
-        self.0
+        self.jobs
             .send(Job::SincronizarPrecios(Some(tx)))
             .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
         rx.recv()
@@ -88,18 +169,41 @@ impl IngestHandle {
 
     /// Encola la sincronización de los precios con el catálogo vigente, sin esperar.
     pub fn catalog_changed(&self) {
-        let _ = self.0.send(Job::SincronizarPrecios(None));
+        let _ = self.jobs.send(Job::SincronizarPrecios(None));
     }
 
     /// Reconstruye la caché en `mode` (o en el actual) y espera a que esté vacía y lista; el
     /// escaneo completo sigue después y avisa con `ingest://done`.
     pub fn rebuild(&self, mode: Option<CacheMode>) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
-        self.0
+        self.jobs
             .send(Job::Reconstruir(mode, Some(tx)))
             .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
         rx.recv()
             .map_err(|_| "el hilo de ingesta no respondió".to_string())?
+    }
+
+    /// Reconstrucción pedida por el usuario: como `rebuild(None)`, pero si ya hay una en curso
+    /// no lanza otra.
+    pub fn rebuild_cache(&self) -> Result<(), String> {
+        if !self.tracker.try_start() {
+            return Ok(());
+        }
+        self.rebuild(None).inspect_err(|e| {
+            // Si el hilo no llegó a atenderla, nadie más la da por fallida.
+            if self.tracker.status() == RebuildStatus::Running {
+                self.tracker.set(RebuildStatus::Failed { error: e.clone() });
+            }
+        })
+    }
+
+    pub fn rebuild_status(&self) -> RebuildStatus {
+        self.tracker.status()
+    }
+
+    /// Avisa a `f` de cada cambio del estado de la reconstrucción.
+    pub fn on_rebuild_status(&self, f: impl Fn(&RebuildStatus) + Send + Sync + 'static) {
+        self.tracker.on_change(f);
     }
 
     /// Si `e` es de una base dañada, pide reconstruir la caché (sin esperar).
@@ -108,7 +212,7 @@ impl IngestHandle {
             tracing::warn!(
                 "agentboard: la caché está dañada; se reconstruye desde los logs: {e:#}"
             );
-            let _ = self.0.send(Job::Reconstruir(None, None));
+            let _ = self.jobs.send(Job::Reconstruir(None, None));
         }
     }
 }
@@ -196,8 +300,10 @@ impl IngestThread {
             on_change: Box::new(on_change),
             catalog: CatalogSync::of_current(),
         };
-        std::thread::spawn(move || run(rx, state, &providers, &generation, on_done));
-        IngestHandle(tx)
+        let tracker = Arc::new(RebuildTracker::default());
+        let shared = tracker.clone();
+        std::thread::spawn(move || run(rx, state, &providers, &generation, &shared, on_done));
+        IngestHandle { jobs: tx, tracker }
     }
 }
 
@@ -350,9 +456,12 @@ fn run(
     mut state: WriterState,
     providers: &[Box<dyn Provider>],
     generation: &DataGeneration,
+    tracker: &RebuildTracker,
     mut on_done: impl FnMut(Origen, &ScanStats),
 ) {
     let mut deferred: VecDeque<Job> = VecDeque::new();
+    // Vaciada la caché, la siguiente lectura completa termina la reconstrucción.
+    let mut rebuilding = false;
     loop {
         let job = match deferred.pop_front() {
             Some(job) => job,
@@ -371,11 +480,16 @@ fn run(
                 continue;
             }
             Job::Reconstruir(mode, reply) => {
+                tracker.set(RebuildStatus::Running);
                 let result = rebuild(&mut state, mode, generation);
                 if let Err(e) = &result {
                     tracing::error!("agentboard: no se pudo reconstruir la caché: {e:#}");
+                    tracker.set(RebuildStatus::Failed {
+                        error: format!("{e:#}"),
+                    });
                 }
                 let ok = result.is_ok();
+                rebuilding |= ok;
                 if let Some(reply) = reply {
                     let _ = reply.send(result.map_err(|e| format!("{e:#}")));
                 }
@@ -423,6 +537,9 @@ fn run(
         match result {
             Ok(stats) => {
                 on_done(origen, &stats);
+                if std::mem::take(&mut rebuilding) {
+                    tracker.scan_finished(None);
+                }
                 // Con la cola vacía el escritor queda libre: momento de reiniciar el WAL.
                 match rx.try_recv() {
                     Ok(job) => deferred.push_back(job),
@@ -437,6 +554,8 @@ fn run(
                         "agentboard: la caché está dañada; se reconstruye desde los logs"
                     );
                     deferred.push_front(Job::Reconstruir(None, None));
+                } else if std::mem::take(&mut rebuilding) {
+                    tracker.scan_finished(Some(&e));
                 }
             }
         }
@@ -623,6 +742,7 @@ mod tests {
             writer,
             &fake(&fx),
             &DataGeneration::default(),
+            &RebuildTracker::default(),
             |origen, _| done.push(origen),
         );
         assert_eq!(
@@ -651,6 +771,7 @@ mod tests {
             writer,
             &fake(fx),
             &DataGeneration::default(),
+            &RebuildTracker::default(),
             |origen, stats| done.push((origen, stats.clone())),
         );
         done
@@ -1105,7 +1226,14 @@ mod tests {
                 synced: vigente.status(),
             },
         };
-        run(rx, state, &fake(&fx), &DataGeneration::default(), |_, _| {});
+        run(
+            rx,
+            state,
+            &fake(&fx),
+            &DataGeneration::default(),
+            &RebuildTracker::default(),
+            |_, _| {},
+        );
         assert_eq!(
             *changes.lock().unwrap(),
             vec![true, true],
@@ -1149,5 +1277,180 @@ mod tests {
             before,
             "sin cambios no sube la generación"
         );
+    }
+
+    /// Estados que recibe el aviso de la reconstrucción, en orden.
+    fn recorder(tracker: &RebuildTracker) -> Arc<Mutex<Vec<RebuildStatus>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        tracker.on_change(move |s| sink.lock().unwrap().push(s.clone()));
+        seen
+    }
+
+    fn failed(error: &str) -> RebuildStatus {
+        RebuildStatus::Failed {
+            error: error.into(),
+        }
+    }
+
+    #[test]
+    fn la_reconstruccion_solo_empieza_si_no_hay_otra_en_curso() {
+        let tracker = RebuildTracker::default();
+        let seen = recorder(&tracker);
+        assert_eq!(tracker.status(), RebuildStatus::Idle);
+        assert!(tracker.try_start());
+        assert!(!tracker.try_start(), "ya hay una en curso");
+        assert_eq!(tracker.status(), RebuildStatus::Running);
+        tracker.scan_finished(None);
+        assert_eq!(tracker.status(), RebuildStatus::Done);
+        assert!(tracker.try_start(), "terminada, se puede volver a pedir");
+        tracker.scan_finished(Some(
+            &anyhow::anyhow!("sin disco").context("falló el escaneo"),
+        ));
+        assert_eq!(tracker.status(), failed("falló el escaneo: sin disco"));
+        assert!(tracker.try_start(), "tras un fallo se puede reintentar");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                RebuildStatus::Running,
+                RebuildStatus::Done,
+                RebuildStatus::Running,
+                failed("falló el escaneo: sin disco"),
+                RebuildStatus::Running,
+            ]
+        );
+    }
+
+    #[test]
+    fn el_estado_de_la_reconstruccion_solo_avisa_si_cambia() {
+        let tracker = RebuildTracker::default();
+        let seen = recorder(&tracker);
+        tracker.set(RebuildStatus::Running);
+        tracker.set(RebuildStatus::Running);
+        tracker.set(failed("x"));
+        tracker.set(failed("x"));
+        tracker.set(failed("y"));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [RebuildStatus::Running, failed("x"), failed("y")]
+        );
+    }
+
+    #[test]
+    fn el_estado_de_la_reconstruccion_se_serializa_con_su_etiqueta() {
+        let json = |s: RebuildStatus| serde_json::to_value(s).unwrap();
+        assert_eq!(
+            json(RebuildStatus::Idle),
+            serde_json::json!({ "state": "idle" })
+        );
+        assert_eq!(
+            json(RebuildStatus::Running),
+            serde_json::json!({ "state": "running" })
+        );
+        assert_eq!(
+            json(RebuildStatus::Done),
+            serde_json::json!({ "state": "done" })
+        );
+        assert_eq!(
+            json(failed("sin disco")),
+            serde_json::json!({ "state": "failed", "error": "sin disco" })
+        );
+    }
+
+    #[test]
+    fn reconstruir_la_cache_pasa_por_en_curso_y_termina_tras_releer() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, fake(&fx), Default::default(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            handle.rebuild_status(),
+            RebuildStatus::Idle,
+            "el escaneo inicial no es una reconstrucción"
+        );
+        let (status_tx, status_rx) = mpsc::channel();
+        handle.on_rebuild_status(move |s| status_tx.send(s.clone()).unwrap());
+        handle.rebuild_cache().unwrap();
+        assert_eq!(
+            status_rx.recv_timeout(WAIT).unwrap(),
+            RebuildStatus::Running
+        );
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::EscaneoInicial);
+        assert_eq!(status_rx.recv_timeout(WAIT).unwrap(), RebuildStatus::Done);
+        assert_eq!(handle.rebuild_status(), RebuildStatus::Done);
+        handle.request(Origen::Vigilante);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
+        assert!(
+            status_rx.try_recv().is_err(),
+            "un escaneo normal no toca el estado"
+        );
+    }
+
+    #[test]
+    fn pedir_otra_reconstruccion_en_curso_no_relee_otra_vez() {
+        let (fx, writer) = fixture(&[("a.log", "espera\n")]);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(Fake {
+            root: fx.root.clone(),
+            gate: Some((Mutex::new(started_tx), Mutex::new(proceed_rx))),
+            delay: Duration::ZERO,
+        })];
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, providers, Default::default(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        started_rx.recv_timeout(WAIT).unwrap();
+        proceed_tx.send(()).unwrap();
+        rx.recv_timeout(WAIT).unwrap();
+
+        handle.rebuild_cache().unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        handle.rebuild_cache().unwrap();
+        assert_eq!(handle.rebuild_status(), RebuildStatus::Running);
+        proceed_tx.send(()).unwrap();
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::EscaneoInicial);
+        assert!(
+            started_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "una sola relectura"
+        );
+        assert_eq!(handle.rebuild_status(), RebuildStatus::Done);
+    }
+
+    #[test]
+    fn la_reconstruccion_por_base_danada_tambien_se_ve_en_curso_y_terminada() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, fake(&fx), Default::default(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        rx.recv_timeout(WAIT).unwrap();
+        let (status_tx, status_rx) = mpsc::channel();
+        handle.on_rebuild_status(move |s| status_tx.send(s.clone()).unwrap());
+        handle.report(&corrupt());
+        assert_eq!(
+            status_rx.recv_timeout(WAIT).unwrap(),
+            RebuildStatus::Running
+        );
+        assert_eq!(status_rx.recv_timeout(WAIT).unwrap(), RebuildStatus::Done);
+    }
+
+    #[test]
+    fn si_el_hilo_no_esta_en_marcha_la_reconstruccion_queda_fallida() {
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let handle = IngestHandle {
+            jobs: tx,
+            tracker: Arc::default(),
+        };
+        let err = handle.rebuild_cache().unwrap_err();
+        assert_eq!(err, "el hilo de ingesta no está en marcha");
+        assert_eq!(handle.rebuild_status(), failed(&err));
+        assert!(handle.rebuild_cache().is_err(), "se puede reintentar");
     }
 }

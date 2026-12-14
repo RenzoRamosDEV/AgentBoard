@@ -5,6 +5,7 @@ import { Settings } from "../Settings";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import type { Settings as S } from "../../../lib/api";
 import { accentSet } from "../../../lib/accent";
+import { emit } from "@tauri-apps/api/event";
 import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
 
 const saved: S = { ...SETTINGS, monthlyBudget: 250, budgets: [{ kind: "project", key: "/w/atlas-api", label: "atlas-api", monthly: 40 }], alertAt100: false, trayShowsToday: true };
@@ -168,6 +169,76 @@ describe("Ajustes", () => {
       fireEvent.click(within(s).getByRole("button", { name: "Reconstruir caché…" }));
       fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Reconstruir" }));
       await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_cache")).toBe(true));
+    });
+
+    describe("estado de la reconstrucción", () => {
+      const rebuildButton = () => within(section("Datos y privacidad")).getByRole("button", { name: /^Reconstru/ });
+      const confirmRebuild = async () => {
+        fireEvent.click(rebuildButton());
+        fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Reconstruir" }));
+      };
+
+      it("«Reconstruyendo…» con el botón desactivado hasta que el backend avisa de que terminó", async () => {
+        const calls = backend({ rebuild_status: () => ({ state: "idle" }), rebuild_cache: () => null });
+        renderScreen(Settings, { settings: saved });
+        await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_status")).toBe(true));
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
+        await confirmRebuild();
+        expect(rebuildButton().textContent).toBe("Reconstruyendo…");
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(true);
+        await act(() => emit("rebuild://status", { state: "done" }));
+        expect(rebuildButton().textContent).toBe("Reconstruir caché…");
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
+        expect(calls.filter((c) => c.cmd === "rebuild_cache")).toHaveLength(1);
+      });
+
+      it("la consulta inicial que llega tarde no pisa la reconstrucción ya pedida", async () => {
+        let answer: (s: unknown) => void = () => {};
+        const calls = backend({ rebuild_status: () => new Promise((r) => (answer = r)), rebuild_cache: () => null });
+        renderScreen(Settings, { settings: saved });
+        await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_status")).toBe(true));
+        await confirmRebuild();
+        await act(async () => answer({ state: "idle" }));
+        expect(rebuildButton().textContent).toBe("Reconstruyendo…");
+      });
+
+      it("al abrir Ajustes con una reconstrucción en curso, se ve en curso", async () => {
+        backend({ rebuild_status: () => ({ state: "running" }) });
+        renderScreen(Settings, { settings: saved });
+        await waitFor(() => expect(rebuildButton().textContent).toBe("Reconstruyendo…"));
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(true);
+      });
+
+      it("si el comando falla muestra el error y deja reintentar sin volver a confirmar", async () => {
+        let fail = true;
+        const calls = backend({
+          rebuild_status: () => ({ state: "idle" }),
+          rebuild_cache: () => {
+            if (fail) throw "el hilo de ingesta no está en marcha";
+            return null;
+          },
+        });
+        renderScreen(Settings, { settings: saved });
+        await confirmRebuild();
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toBe("No se pudo reconstruir la caché: el hilo de ingesta no está en marcha");
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
+        fail = false;
+        fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => expect(calls.filter((c) => c.cmd === "rebuild_cache")).toHaveLength(2));
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(rebuildButton().textContent).toBe("Reconstruyendo…");
+      });
+
+      it("si falla la relectura, el aviso del backend trae el error", async () => {
+        backend({ rebuild_status: () => ({ state: "idle" }), rebuild_cache: () => null });
+        renderScreen(Settings, { settings: saved });
+        await confirmRebuild();
+        await act(() => emit("rebuild://status", { state: "failed", error: "falló el escaneo: sin disco" }));
+        expect(screen.getByRole("alert").textContent).toBe("No se pudo reconstruir la caché: falló el escaneo: sin disco");
+        expect(rebuildButton().textContent).toBe("Reconstruir caché…");
+      });
     });
 
     it("modo solo en memoria", async () => {

@@ -110,6 +110,12 @@ export interface DataChanged {
   days: number[];
 }
 
+/** Estado de la reconstrucción de la caché; cada cambio llega también con `REBUILD_STATUS`. */
+export type RebuildStatus = { state: "idle" | "running" | "done" } | { state: "failed"; error: string };
+
+/** Aviso del backend con el `RebuildStatus` nuevo. */
+export const REBUILD_STATUS = "rebuild://status";
+
 export interface DataInfo {
   firstTs: number | null;
   calls: number;
@@ -413,8 +419,9 @@ export const api = {
   dataInfo: () => invoke<DataInfo>("get_data_info"),
   settings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
-  /** Vacía la caché y relee todos los logs; al terminar llega `ingest://done`. */
+  /** Vacía la caché y relee todos los logs; si ya hay una reconstrucción en curso no lanza otra. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
+  rebuildStatus: () => invoke<RebuildStatus>("rebuild_status"),
   gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),
   /** `null` = sin cuenta de GitHub. */
   githubProfile: (force = false) => invoke<GithubProfile | null>("get_github_profile", { force }),

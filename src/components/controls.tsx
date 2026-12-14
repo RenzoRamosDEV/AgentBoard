@@ -84,22 +84,21 @@ export function Switch({ label, checked, onChange, disabled }: { label: ReactNod
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea, [tabindex]:not([tabindex="-1"])';
 
-/** Diálogo modal: Escape cierra y el tabulador no sale de él. */
-export function Dialog({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
+/**
+ * Foco de un modal: mientras `active`, entra en el primer elemento enfocable y el tabulador no
+ * sale; al terminar vuelve a `returnTo()` o, si no da ninguno, a quien lo tenía antes.
+ */
+export function useFocusTrap<T extends HTMLElement>(active: boolean, returnTo?: () => HTMLElement | null) {
+  const ref = useRef<T>(null);
+  const target = useRef(returnTo);
+  target.current = returnTo;
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
     const previous = document.activeElement as HTMLElement | null;
     ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
-    return () => previous?.focus?.();
-  }, [open]);
-  if (!open) return null;
+    return () => (target.current?.() ?? previous)?.focus?.();
+  }, [active]);
   const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === "Escape") {
-      e.stopPropagation();
-      onClose();
-      return;
-    }
     if (e.key !== "Tab" || !ref.current) return;
     const items = [...ref.current.querySelectorAll<HTMLElement>(FOCUSABLE)];
     if (!items.length) return;
@@ -111,6 +110,21 @@ export function Dialog({ open, title, onClose, children }: { open: boolean; titl
       e.preventDefault();
       first.focus();
     }
+  };
+  return { ref, onKeyDown };
+}
+
+/** Diálogo modal: Escape cierra y el tabulador no sale de él. */
+export function Dialog({ open, title, onClose, children }: { open: boolean; title: string; onClose: () => void; children: ReactNode }) {
+  const { ref, onKeyDown: trapTab } = useFocusTrap<HTMLDivElement>(open);
+  if (!open) return null;
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+    trapTab(e);
   };
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

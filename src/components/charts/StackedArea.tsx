@@ -1,7 +1,6 @@
-import { useState } from "react";
 import { niceMax, stackedAreaPaths, stackedMax, ticks } from "../../lib/chart";
 import { t } from "../../lib/i18n";
-import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, useWidth } from "./frame";
+import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, useHoverKey, useWidth } from "./frame";
 
 export interface Segment {
   key: string;
@@ -40,7 +39,7 @@ export function StackedArea(p: {
   tooltipExtra?: (index: number) => string | null;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useHoverKey(p.bars.map((b) => b.key));
   const height = p.height ?? 260;
   const format = p.format ?? fmtDefault;
   const axis = p.axisFormat ?? format;

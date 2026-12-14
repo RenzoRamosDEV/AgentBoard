@@ -1,13 +1,12 @@
-import { useState } from "react";
 import { barGap, niceMax, slotBar, sparkPaths, ticks } from "../../lib/chart";
-import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, topRoundedPath, useWidth } from "./frame";
+import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, topRoundedPath, useHoverKey, useWidth } from "./frame";
 
 const fmtDefault = (v: number) => v.toFixed(2);
 
 /** Área con línea del acento (una sola serie) y marcas opcionales en algunos puntos. */
 export function AreaLine(p: { values: number[]; labels: string[]; ariaLabel: string; height?: number; markers?: number[]; format?: (v: number) => string; markerLabel?: string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useHoverKey(p.labels);
   const height = p.height ?? 220;
   const format = p.format ?? fmtDefault;
   const max = niceMax(Math.max(0, ...p.values));
@@ -64,7 +63,7 @@ export function AreaLine(p: { values: number[]; labels: string[]; ariaLabel: str
  */
 export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; ariaLabel: string; barLabel: string; lineLabel: string; height?: number; lineFormat?: (v: number) => string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  const [hover, setHover] = useHoverKey(p.labels);
   const height = p.height ?? 240;
   const lineFormat = p.lineFormat ?? fmtDefault;
   const right = AXIS_LEFT;

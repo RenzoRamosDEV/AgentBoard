@@ -33,3 +33,13 @@ export function labelIndexes(n: number, max = 8): number[] {
   const step = Math.ceil(n / max);
   return Array.from({ length: n }, (_, i) => i).filter((i) => i % step === 0);
 }
+
+/**
+ * Punto señalado guardado por su clave: si los datos cambian sigue al mismo punto y, si ya no
+ * está, no hay ninguno (un índice viejo podría quedar fuera de la serie).
+ */
+export function useHoverKey(keys: readonly string[]): [number | null, (i: number | null) => void] {
+  const [key, setKey] = useState<string | null>(null);
+  const index = key === null ? -1 : keys.indexOf(key);
+  return [index < 0 ? null : index, (i) => setKey(i === null ? null : (keys[i] ?? null))];
+}

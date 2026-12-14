@@ -4,6 +4,7 @@
  */
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { AgentRow, BreakdownRow, Filter, Point } from "../lib/api";
 
 const DAY = 864e5;
 const now = Date.now();
@@ -197,7 +198,7 @@ export function createMockHandler() {
       };
     }
     // Un filtro con `to` es el periodo anterior (comparación): cifras algo distintas.
-    const f = (a.filter ?? {}) as { from?: number; to?: number };
+    const f = (a.filter ?? {}) as Filter;
     if (f.to != null) {
       if (cmd === "get_summary")
         return {
@@ -241,6 +242,35 @@ export function createMockHandler() {
         }
         const days = Math.floor((now - monthStart) / DAY) + 1;
         return Array.from({ length: days }, (_, i) => pt(monthStart + i * DAY, 1 + ((i * 37) % 11) * 0.6, 100 + (i % 5) * 20)).filter((_, i) => i % 3 !== 1);
+      }
+      case "get_agent_groups": {
+        const agents = (handle("list_agents", {}) as AgentRow[])
+          .filter((agent) => !f.agents || f.agents.includes(agent.id));
+        if (a.group === "hour") {
+          const points = handle("get_timeseries", { ...a, bucket: "hour" }) as Point[];
+          return agents.flatMap(({ id, name }) => points
+            .filter((p) => p.ts >= (f.from ?? -Infinity) && p.ts < (f.to ?? Infinity))
+            .map(({ ts, costUsd, calls, outputTokens }) => ({ ts, costUsd, calls, outputTokens, key: id, label: name })));
+        }
+        return Object.fromEntries(agents.map(({ id }) => {
+          const rows = handle("get_breakdown", { filter: { ...f, agents: [id] }, by: a.group }) as BreakdownRow[];
+          return [id, rows.map((r) => r.key)];
+        }));
+      }
+      case "get_today_live": {
+        const at = Number(a.at);
+        const today = new Date(at).setHours(0, 0, 0, 0);
+        const points = handle("get_timeseries", { filter: f, bucket: "hour" }) as Point[];
+        const hourly = points.filter((p) => p.ts >= today && p.ts <= at).map(({ ts, costUsd }) => ({ ts, costUsd }));
+        const session = sessions.find((s) => s.endedAt >= today && s.endedAt <= at && at - s.endedAt < 15 * 60_000
+          && (!f.agents || f.agents.includes(s.agentId)) && (!f.projects || f.projects.includes(s.projectId)));
+        return {
+          today: hourly.reduce((sum, p) => sum + p.costUsd, 0),
+          lastMinute: hourly.filter((p) => p.ts >= at - 60_000).reduce((sum, p) => sum + p.costUsd, 0),
+          lastHour: points.filter((p) => p.ts >= at - 3_600_000 && p.ts <= at).reduce((sum, p) => sum + p.costUsd, 0),
+          hourly,
+          session: session ?? null,
+        };
       }
       case "get_timeseries_by": {
         const keys: Record<string, [string, string][]> = {

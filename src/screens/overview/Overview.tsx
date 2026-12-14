@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, type AgentRow, type BreakdownRow, type Filter, type SessionRow, type SeriesPoint, type Summary } from "../../lib/api";
+import { api, type AgentRow, type BreakdownRow, type Filter, type Summary, type TodayLiveData } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
 import { budgetStatus } from "../../lib/budget";
 import { signedDelta } from "../../lib/delta";
@@ -9,7 +9,7 @@ import { msg, t } from "../../lib/i18n";
 import { PERIODS, type Period } from "../../lib/period";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets, stackSeries, type Bucket } from "../../lib/series";
-import { lastUsedSession, todayRanges } from "../../lib/today";
+import { todayRanges } from "../../lib/today";
 import type { DashboardData } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
@@ -20,7 +20,7 @@ import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common"
 
 const LIVE_TICK_MS = 30_000;
 /** Consulta de «Hoy en vivo»; se renombra al cambiar la forma del dato, para no leer el anterior de la caché. */
-const LIVE_QUERY = "today_live_minute";
+const LIVE_QUERY = "today_live_scoped";
 
 /** `t(key)` con cada `{var}` sustituido por un nodo (p. ej. un importe con su color). */
 function tNodes(key: string, nodes: Record<string, ReactNode>): ReactNode[] {
@@ -69,15 +69,13 @@ function Kpis({ d, prev, period }: { d: Summary; prev: Summary | null; period: P
   );
 }
 
-/** Con Hoy, gasto por hora de cada agente visible (una consulta por agente, en paralelo). */
+/** Con Hoy, gasto por hora de los agentes visibles. */
 function useHourlyByAgent(filter: Filter, agents: AgentRow[], enabled: boolean) {
-  const visible = filter.agents ? agents.filter((a) => filter.agents!.includes(a.id)) : agents;
-  const key = `${filterKey(filter)}|${visible.map((a) => a.id).join(",")}`;
-  return useQuery<SeriesPoint[]>("hourly_by_agent", enabled ? key : "-", async () => {
-    if (!enabled) return [];
-    const series = await Promise.all(visible.map((a) => api.timeseries({ ...filter, agents: [a.id] }, "hour").then((pts) => pts.map((p) => ({ ts: p.ts, key: a.id, label: a.name, costUsd: p.costUsd, calls: p.calls, outputTokens: p.outputTokens })))));
-    return series.flat();
-  });
+  const ids = agents.filter((a) => !filter.agents || filter.agents.includes(a.id)).map((a) => a.id);
+  const scope = { ...filter, agents: ids };
+  return useQuery("hourly_by_agent", enabled ? filterKey(scope) : "-", async () =>
+    enabled && ids.length ? api.hourlyByAgent(scope) : [],
+  );
 }
 
 function SpendOverTime({ data, filter, today, agents }: { data: DashboardData; filter: Filter; today: boolean; agents: AgentRow[] }) {
@@ -108,13 +106,8 @@ function SpendOverTime({ data, filter, today, agents }: { data: DashboardData; f
   );
 }
 
-interface Live {
-  at: number;
-  today: number;
-  lastMinute: number;
-  lastHour: number;
+interface Live extends Omit<TodayLiveData, "hourly"> {
   hourly: number[];
-  last: { session: SessionRow; active: boolean } | null;
 }
 
 /** Visibilidad de la ventana: oculta no se piden datos en vivo. */
@@ -130,33 +123,27 @@ function useVisible() {
 
 function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
   const visible = useVisible();
-  const [tick, setTick] = useState(0);
+  const [tick, setTick] = useState(Date.now);
   useEffect(() => {
     if (!visible) return;
-    const id = setInterval(() => setTick((n) => n + 1), LIVE_TICK_MS);
+    const id = setInterval(() => setTick(Date.now()), LIVE_TICK_MS);
     return () => clearInterval(id);
   }, [visible]);
   const scope: Filter = { agents: filter.agents, projects: filter.projects };
-  const key = `${filterKey(scope)}|${tick}`;
+  const scopeKey = `${filterKey(scope)}|${todayRanges(Date.now()).today}`;
+  const key = `${scopeKey}|${tick}`;
   const q = useQuery<Live | null>(LIVE_QUERY, visible ? key : "hidden", async () => {
     if (!visible) return null;
     const at = Date.now();
-    const r = todayRanges(at);
-    const [today, lastMinute, lastHour, sessions, hourly] = await Promise.all([
-      api.summary({ ...scope, from: r.today }),
-      api.summary({ ...scope, from: at - 60_000 }),
-      api.summary({ ...scope, from: at - 3_600_000 }),
-      api.sessions({ ...scope, from: r.today }, { limit: 200 }),
-      api.timeseries({ ...scope, from: r.today }, "hour"),
-    ]);
-    const byHour = new Map(hourly.map((p) => [p.ts, p.costUsd]));
-    const hours = buckets({ from: r.today }, "hour", [], at).map((ts) => byHour.get(ts) ?? 0);
-    return { at, today: today.costUsd, lastMinute: lastMinute.costUsd, lastHour: lastHour.costUsd, hourly: hours, last: lastUsedSession(sessions.rows, at) };
+    const data = await api.todayLive(scope, at);
+    const byHour = new Map(data.hourly.map((p) => [p.ts, p.costUsd]));
+    const hourly = buckets({ from: todayRanges(at).today }, "hour", [], at).map((ts) => byHour.get(ts) ?? 0);
+    return { ...data, hourly };
   });
-  const shown = useRef<Live | null>(null);
-  if (q.data) shown.current = q.data;
-  const live = shown.current;
-  const s = live?.last?.active ? live.last.session : null;
+  const shown = useRef<{ scope: string; data: Live } | null>(null);
+  if (q.data) shown.current = { scope: scopeKey, data: q.data };
+  const live = shown.current?.scope === scopeKey ? shown.current.data : null;
+  const s = live?.session;
   return (
     <Card
       title={t("Hoy en vivo")}

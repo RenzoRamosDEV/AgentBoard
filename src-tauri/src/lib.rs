@@ -179,6 +179,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_summary,
             commands::get_dashboard_snapshot,
+            commands::get_agent_groups,
+            commands::get_today_live,
             commands::get_timeseries,
             commands::get_timeseries_by,
             commands::get_breakdown,

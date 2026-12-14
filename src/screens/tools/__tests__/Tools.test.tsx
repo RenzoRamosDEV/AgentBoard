@@ -10,13 +10,13 @@ beforeEach(() => resetAll());
 const tools = [br("Bash", 100, 18), br("Read", 300, 3), br("Edit", 100, 0)];
 
 function setup() {
-  backend({
+  return backend({
     get_dashboard_snapshot: snapshotWith({ tools, summary: { costUsd: 10, sessions: 10, unpricedModels: [] } }),
     list_agents: () => [
       { id: "claude-code", name: "Claude Code", logRoot: "", costUsd: 1, calls: 1 },
       { id: "codex", name: "Codex", logRoot: "", costUsd: 1, calls: 1 },
     ],
-    get_breakdown: (a) => ((a.filter as { agents?: string[] }).agents?.[0] === "codex" ? [br("Bash", 10)] : tools),
+    get_agent_groups: () => ({ "claude-code": ["Bash", "Read", "Edit"], codex: ["Bash"] }),
   });
 }
 
@@ -33,7 +33,7 @@ describe("Herramientas", () => {
   });
 
   it("tasa > 10 % en color de error, barra correctas/errores y agentes por herramienta", async () => {
-    setup();
+    const calls = setup();
     renderScreen(Tools);
     const bash = (await screen.findByRole("rowheader", { name: "Bash" })).closest("tr")!;
     expect(bash.querySelector(".text-error")!.textContent).toBe("18.0%");
@@ -41,5 +41,6 @@ describe("Herramientas", () => {
     await waitFor(() => expect(within(bash).getAllByTitle(/Claude Code|Codex/)).toHaveLength(2));
     const edit = screen.getByRole("rowheader", { name: "Edit" }).closest("tr")!;
     await waitFor(() => expect(within(edit).getAllByTitle(/Claude Code|Codex/)).toHaveLength(1));
+    expect(calls.filter((c) => c.cmd === "get_agent_groups").map((c) => c.args.group)).toEqual(["tool"]);
   });
 });

@@ -123,7 +123,7 @@ pub fn scan_paths(
     providers: &[Box<dyn Provider>],
     paths: &BTreeSet<PathBuf>,
 ) -> Result<ScanStats> {
-    scan_given(&mut Sink { conn, hooks: None }, providers, paths)
+    scan_given(&mut Sink { conn, hooks: None }, providers, paths, &is_file)
 }
 
 /// `scan_paths` avisando a `hooks` entre lotes, como `scan_with_hooks`.
@@ -140,6 +140,7 @@ pub fn scan_paths_with_hooks(
         },
         providers,
         paths,
+        &is_file,
     )
 }
 
@@ -274,9 +275,11 @@ fn scan_given(
     db: &mut Sink,
     providers: &[Box<dyn Provider>],
     paths: &BTreeSet<PathBuf>,
+    probe: &dyn Fn(&Path) -> std::io::Result<bool>,
 ) -> Result<ScanStats> {
+    let is_file = |p: &PathBuf| probe(p).unwrap_or(false);
     let roots: Vec<Vec<PathBuf>> = providers.iter().map(|p| p.log_roots()).collect();
-    let mut found = plan_paths(providers, &roots, paths.iter().filter(|p| p.is_file()));
+    let mut found = plan_paths(providers, &roots, paths.iter().filter(|p| is_file(p)));
     let mut seen = identities(providers, &found);
     let forgot = {
         let conn = &mut *db.conn;
@@ -286,13 +289,13 @@ fn scan_given(
             let extra: Vec<PathBuf> = related
                 .into_iter()
                 .map(PathBuf::from)
-                .filter(|p| !paths.contains(p) && p.is_file())
+                .filter(|p| !paths.contains(p) && is_file(p))
                 .collect();
             if !extra.is_empty() {
                 found = plan_paths(
                     providers,
                     &roots,
-                    paths.iter().filter(|p| p.is_file()).chain(&extra),
+                    paths.iter().filter(|p| is_file(p)).chain(&extra),
                 );
                 seen = identities(providers, &found);
             }
@@ -610,6 +613,11 @@ type Entries = std::io::Result<Vec<std::io::Result<(PathBuf, Kind)>>>;
 struct Walk {
     files: Vec<PathBuf>,
     unreadable: Vec<PathBuf>,
+}
+
+/// ¿Es `path` un archivo? `Err` si no se pudo comprobar (también si no existe).
+fn is_file(path: &Path) -> std::io::Result<bool> {
+    fs::metadata(path).map(|m| m.is_file())
 }
 
 /// Lista `dir` en el sistema de archivos, sin seguir enlaces.
@@ -3471,6 +3479,152 @@ mod tests {
         assert!(out.contains("claude-code"), "{out}");
         assert!(out.contains("carpetas=2"), "{out}");
         assert!(!out.contains(&root.display().to_string()), "{out}");
+    }
+
+    // ---------------------------------------------------------------- relectura dirigida ilegible
+
+    /// Comprueba de verdad salvo las rutas de `fail`, que fallan con `kind`.
+    fn probing(
+        fail: Vec<PathBuf>,
+        kind: std::io::ErrorKind,
+    ) -> impl Fn(&Path) -> std::io::Result<bool> {
+        move |path| {
+            if fail.iter().any(|f| f == path) {
+                Err(std::io::Error::from(kind))
+            } else {
+                is_file(path)
+            }
+        }
+    }
+
+    fn rescan_probing(
+        conn: &mut Connection,
+        root: &Path,
+        given: &[&Path],
+        probe: &dyn Fn(&Path) -> std::io::Result<bool>,
+    ) -> ScanStats {
+        let providers: Vec<Box<dyn Provider>> =
+            vec![Box::new(ClaudeCode::with_roots(vec![root.to_path_buf()]))];
+        scan_given(
+            &mut Sink { conn, hooks: None },
+            &providers,
+            &paths(given),
+            probe,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn la_relectura_dirigida_no_retira_un_log_que_no_pudo_comprobar() {
+        for kind in [
+            std::io::ErrorKind::PermissionDenied,
+            std::io::ErrorKind::Other,
+        ] {
+            let (dir, a, _b) = two_dirs();
+            let root = dir.path();
+            let mut conn = db::open_in_memory().unwrap();
+            scan_dir(&mut conn, root);
+            let before = dump(&conn);
+            // Aunque ya no esté, si no se pudo comprobar no se sabe: se conserva.
+            fs::remove_file(&a).unwrap();
+            let stats = rescan_probing(&mut conn, root, &[&a], &probing(vec![a.clone()], kind));
+            assert_eq!(dump(&conn), before, "{kind:?}");
+            assert_eq!(
+                (stats.unreadable, stats.errors, stats.files),
+                (1, 0, 0),
+                "{kind:?}"
+            );
+
+            // Comprobable otra vez: se retira como cualquier log borrado.
+            let stats = rescan_probing(&mut conn, root, &[&a], &is_file);
+            assert_eq!(stats.unreadable, 0);
+            assert_eq!(dump(&conn), from_scratch(root), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn la_relectura_dirigida_retira_un_log_que_no_existe() {
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::NotADirectory,
+        ] {
+            let (dir, a, _b) = two_dirs();
+            let root = dir.path();
+            let mut conn = db::open_in_memory().unwrap();
+            scan_dir(&mut conn, root);
+            fs::remove_file(&a).unwrap();
+            let stats = rescan_probing(&mut conn, root, &[&a], &probing(vec![a.clone()], kind));
+            assert_eq!((stats.unreadable, stats.errors), (0, 0), "{kind:?}");
+            assert_eq!(dump(&conn), from_scratch(root), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn la_relectura_dirigida_retira_un_log_que_ya_no_es_un_archivo() {
+        let (dir, a, _b) = two_dirs();
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        scan_dir(&mut conn, root);
+        fs::remove_file(&a).unwrap();
+        fs::create_dir(&a).unwrap();
+        let stats = rescan_probing(&mut conn, root, &[&a], &is_file);
+        assert_eq!((stats.unreadable, stats.errors, stats.files), (0, 0, 0));
+        assert_eq!(dump(&conn), from_scratch(root));
+    }
+
+    #[test]
+    fn la_relectura_dirigida_no_cuenta_lo_que_ningun_proveedor_reconoce() {
+        let (dir, a, _b) = two_dirs();
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        scan_dir(&mut conn, root);
+        let before = dump(&conn);
+        let other = root.join("p/notas.txt");
+        let probe = probing(vec![other.clone()], std::io::ErrorKind::PermissionDenied);
+        let stats = rescan_probing(&mut conn, root, &[&other, &a], &probe);
+        assert_eq!((stats.unreadable, stats.files), (0, 1));
+        assert_eq!(dump(&conn), before);
+    }
+
+    #[test]
+    fn un_archivo_relacionado_que_no_se_pudo_comprobar_se_relee_despues() {
+        let (dir, a, b) = two_files(true);
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        scan_dir(&mut conn, root);
+        // `a` encoge: su sesión se rehace y `b`, que la comparte, tendría que releerse.
+        fs::write(
+            &a,
+            session_line("s1", "a1", "2026-09-25T10:00:00Z", "/h/uno"),
+        )
+        .unwrap();
+        let probe = probing(vec![b.clone()], std::io::ErrorKind::PermissionDenied);
+        let stats = rescan_probing(&mut conn, root, &[&a], &probe);
+        assert_eq!((stats.unreadable, stats.errors), (1, 0));
+        rescan_probing(&mut conn, root, &[&b], &is_file);
+        assert_eq!(dump(&conn), from_scratch(root));
+    }
+
+    #[test]
+    fn la_relectura_dirigida_avisa_de_lo_que_no_pudo_comprobar_sin_la_ruta() {
+        let (dir, a, b) = two_dirs();
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        scan_dir(&mut conn, root);
+        let probe = probing(
+            vec![a.clone(), b.clone()],
+            std::io::ErrorKind::PermissionDenied,
+        );
+        let out = crate::telemetry::tests::captured(None, || {
+            rescan_probing(&mut conn, root, &[&a, &b], &probe);
+        });
+        assert!(out.contains("WARN"), "{out}");
+        assert!(out.contains("archivos=2"), "{out}");
+        assert!(!out.contains(&root.display().to_string()), "{out}");
+        let out = crate::telemetry::tests::captured(None, || {
+            rescan_probing(&mut conn, root, &[&a, &b], &is_file);
+        });
+        assert!(!out.contains("WARN"), "{out}");
     }
 
     // ---------------------------------------------------------------- sustitución sin identidad

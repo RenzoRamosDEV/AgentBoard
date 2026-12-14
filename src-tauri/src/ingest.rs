@@ -596,24 +596,24 @@ fn write_batch(
 
 /// Qué es una entrada de carpeta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+enum Kind {
     Dir,
     File,
     Other,
 }
 
 /// Lo que da listar una carpeta: la carpeta entera puede fallar, o solo alguna entrada.
-pub type Entries = std::io::Result<Vec<std::io::Result<(PathBuf, Kind)>>>;
+type Entries = std::io::Result<Vec<std::io::Result<(PathBuf, Kind)>>>;
 
 /// Archivos encontrados y carpetas que no se pudieron leer enteras.
 #[derive(Debug, Default, PartialEq)]
-pub struct Walk {
-    pub files: Vec<PathBuf>,
-    pub unreadable: Vec<PathBuf>,
+struct Walk {
+    files: Vec<PathBuf>,
+    unreadable: Vec<PathBuf>,
 }
 
 /// Lista `dir` en el sistema de archivos, sin seguir enlaces.
-pub fn list_dir(dir: &Path) -> Entries {
+fn list_dir(dir: &Path) -> Entries {
     Ok(fs::read_dir(dir)?
         .map(|e| {
             let e = e?;
@@ -637,7 +637,7 @@ pub fn walk(root: &Path) -> Vec<PathBuf> {
 
 /// Recorre `root` listando con `list`.
 #[tracing::instrument(name = "walk", level = "debug", skip_all, fields(raiz = %root.display(), files = Empty))]
-pub fn walk_with(root: &Path, list: &dyn Fn(&Path) -> Entries) -> Walk {
+fn walk_with(root: &Path, list: &dyn Fn(&Path) -> Entries) -> Walk {
     let mut out = Walk::default();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -3458,6 +3458,11 @@ mod tests {
         let root = dir.path();
         let mut conn = db::open_in_memory().unwrap();
         scan_listing(&mut conn, root, &list_dir);
+        let one = failing(vec![root.join("p")]);
+        let out = crate::telemetry::tests::captured(None, || {
+            scan_listing(&mut conn, root, &one);
+        });
+        assert!(out.contains("carpetas=1"), "{out}");
         let fail = failing(vec![root.join("p"), root.join("q")]);
         let out = crate::telemetry::tests::captured(None, || {
             scan_listing(&mut conn, root, &fail);
@@ -3531,6 +3536,38 @@ mod tests {
         assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 3);
         assert_eq!(call_ids(&conn), ["m3", "m4", "m5"]);
         assert_eq!(dump(&conn), from_scratch(&p.log_roots()[0]));
+    }
+
+    /// Impide abrir `path` mientras viva lo devuelto; `None` si el sistema no deja provocarlo.
+    #[cfg(windows)]
+    fn unopenable(path: &Path) -> Option<Box<dyn std::any::Any>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = File::options().read(true).share_mode(0).open(path).unwrap();
+        Some(Box::new(held))
+    }
+
+    #[cfg(unix)]
+    fn unopenable(path: &Path) -> Option<Box<dyn std::any::Any>> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        // root ignora los permisos: no hay forma de provocar el error.
+        File::open(path)
+            .is_err()
+            .then(|| Box::new(()) as Box<dyn std::any::Any>)
+    }
+
+    #[test]
+    fn un_log_que_no_se_puede_abrir_no_se_da_por_sustituido() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        overwrite(&file, &lines(&["m1"]), 0);
+        scan_all(&mut conn, &providers).unwrap();
+        overwrite(&file, &lines(&["m1", "m2"]), 60);
+        let Some(_held) = unopenable(&file) else {
+            return;
+        };
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().errors, 1);
+        assert_eq!(call_ids(&conn), ["m1"]);
     }
 
     #[test]

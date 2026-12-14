@@ -1,7 +1,7 @@
 //! Avatar del perfil: URL permitida, validación de la respuesta y data URL en base64.
 
 const AVATAR_PREFIX: &str = "https://avatars.githubusercontent.com/";
-const MAX_AVATAR_BYTES: usize = 262_144;
+pub(super) const MAX_AVATAR_BYTES: usize = 256 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /// URL de la versión pequeña del avatar, solo si es del host de avatares de GitHub.

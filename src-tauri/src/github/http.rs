@@ -1,5 +1,9 @@
 //! Puerto HTTP hacia GitHub y cabeceras por host.
 
+use super::avatar::MAX_AVATAR_BYTES;
+use crate::pricing::http::read_limited;
+use std::time::Duration;
+
 pub type Headers = [(&'static str, String)];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +34,9 @@ pub trait GithubHttp: Send + Sync {
 const API_PREFIX: &str = "https://api.github.com/";
 /// Device Flow: responde JSON con este `Accept` y nunca recibe el token.
 const LOGIN_PREFIX: &str = "https://github.com/login/";
+const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CONTRIBUTIONS_BYTES: usize = 4 * 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(8);
 
 pub fn headers_for(url: &str, token: Option<&str>) -> Vec<(&'static str, String)> {
     let mut headers = vec![("User-Agent", "AgentBoard".to_string())];
@@ -54,7 +61,6 @@ impl ReqwestGithubHttp {
     pub fn new() -> Self {
         crate::pricing::http::install_crypto_provider();
         let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(8))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .ok();
@@ -69,7 +75,9 @@ impl ReqwestGithubHttp {
         let client = self.client.as_ref().ok_or(NetError)?;
         let request = headers
             .iter()
-            .fold(request(client), |r, (name, value)| r.header(*name, value));
+            .fold(request(client).timeout(TIMEOUT), |r, (name, value)| {
+                r.header(*name, value)
+            });
         request.send().map_err(|_| NetError)
     }
 
@@ -77,17 +85,25 @@ impl ReqwestGithubHttp {
         &self,
         request: impl FnOnce(&reqwest::blocking::Client) -> reqwest::blocking::RequestBuilder,
         headers: &Headers,
+        limit: usize,
     ) -> Result<HttpResponse, NetError> {
         let response = self.send(request, headers)?;
         let status = response.status().as_u16();
-        let body = response.text().map_err(|_| NetError)?;
+        let bytes = read_limited(response, limit).map_err(|_| NetError)?;
+        let body = String::from_utf8_lossy(&bytes).into_owned();
         Ok(HttpResponse { status, body })
     }
 }
 
 impl GithubHttp for ReqwestGithubHttp {
     fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
-        self.send_text(|c| c.get(url), headers)
+        let path = url.split_once('?').map_or(url, |(path, _)| path);
+        let limit = if path.ends_with("/contributions") {
+            MAX_CONTRIBUTIONS_BYTES
+        } else {
+            MAX_JSON_BYTES
+        };
+        self.send_text(|c| c.get(url), headers, limit)
     }
 
     fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
@@ -98,7 +114,7 @@ impl GithubHttp for ReqwestGithubHttp {
             .get(reqwest::header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
-        let body = response.bytes().map_err(|_| NetError)?.to_vec();
+        let body = read_limited(response, MAX_AVATAR_BYTES).map_err(|_| NetError)?;
         Ok(BinaryResponse {
             status,
             content_type,
@@ -119,6 +135,7 @@ impl GithubHttp for ReqwestGithubHttp {
                     .body(body.to_string())
             },
             headers,
+            MAX_JSON_BYTES,
         )
     }
 }
@@ -443,7 +460,8 @@ mod tests {
         use std::sync::mpsc;
 
         /// Servidor local de una respuesta; devuelve su URL y la petición recibida en crudo.
-        fn serve_once(response: &'static str) -> (String, mpsc::Receiver<String>) {
+        fn serve_once(response: impl Into<String>) -> (String, mpsc::Receiver<String>) {
+            let response = response.into();
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}/ruta", listener.local_addr().unwrap());
             let (tx, rx) = mpsc::channel();
@@ -474,10 +492,60 @@ mod tests {
                         }
                     }
                 }
-                stream.write_all(response.as_bytes()).unwrap();
+                let _ = stream.write_all(response.as_bytes());
                 let _ = tx.send(String::from_utf8_lossy(&request).into_owned());
             });
             (url, rx)
+        }
+
+        fn serve_body(size: usize) -> String {
+            serve_once(format!(
+                "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{}",
+                "x".repeat(size)
+            ))
+            .0
+        }
+
+        #[test]
+        fn el_avatar_se_limita_durante_la_lectura() {
+            let client = ReqwestGithubHttp::new();
+            let limit = 256 * 1024;
+            assert_eq!(
+                client
+                    .get_bytes(&serve_body(limit), &[])
+                    .unwrap()
+                    .body
+                    .len(),
+                limit
+            );
+            assert!(client.get_bytes(&serve_body(limit + 1), &[]).is_err());
+        }
+
+        #[test]
+        fn json_y_calendario_tienen_topes_distintos() {
+            let client = ReqwestGithubHttp::new();
+            let json_limit = 2 * 1024 * 1024;
+            let calendar_limit = 4 * 1024 * 1024;
+            assert_eq!(
+                client.get(&serve_body(json_limit), &[]).unwrap().body.len(),
+                json_limit
+            );
+            assert!(client.get(&serve_body(json_limit + 1), &[]).is_err());
+            assert!(client
+                .post_json(&serve_body(json_limit + 1), &[], "{}")
+                .is_err());
+            let calendar_url = |size| {
+                serve_body(size).replace("/ruta", "/users/octocat/contributions?from=2025-01-01")
+            };
+            assert_eq!(
+                client
+                    .get(&calendar_url(calendar_limit), &[])
+                    .unwrap()
+                    .body
+                    .len(),
+                calendar_limit
+            );
+            assert!(client.get(&calendar_url(calendar_limit + 1), &[]).is_err());
         }
 
         #[test]

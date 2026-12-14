@@ -123,8 +123,10 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filte
           axisFormat={fmt.usdAxis}
           lines={[{ key: "avg", label: t("Media móvil 7 días"), values: avg }]}
           threshold={dailyBudget ? { value: dailyBudget, label: t("Presupuesto diario") } : undefined}
-          onBarClick={(i) => setDay(days[i].ts)}
-          tooltipExtra={(i) => t("Media 7 días: {x} · Clic para filtrar", { x: fmt.usd(avg[i] ?? 0) })}
+          onBarClick={(i) => setDay((d) => (d === days[i].ts ? null : days[i].ts))}
+          selected={day === null ? null : days.findIndex((x) => x.ts === day)}
+          keyHint={t("Flechas para cambiar de día; Intro o Espacio para filtrar")}
+          tooltipExtra={(i) => t("Media 7 días: {x} · Clic o Intro para filtrar", { x: fmt.usd(avg[i] ?? 0) })}
         />
         <div className="legend">
           {(bars[0]?.segments ?? []).map((s) => (

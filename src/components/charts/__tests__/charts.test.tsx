@@ -420,3 +420,89 @@ describe("el hover sobrevive a datos nuevos", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 });
+
+describe("StackedArea con el teclado", () => {
+  const three: StackedBar[] = [...bars, { key: "d3", label: "6 dic", segments: [{ key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 1 }] }];
+  const chart = () => screen.getByRole("group", { name: "Gasto" });
+  const tipTitle = () => screen.queryByRole("tooltip")?.querySelector(".tip-title")?.textContent ?? null;
+  const live = () => document.querySelector(".chart [aria-live='polite']")!.textContent;
+
+  it("un único punto de tabulación; los días no son tabulables", () => {
+    const { container } = render(<StackedArea bars={three} ariaLabel="Gasto" onBarClick={vi.fn()} />);
+    expect(chart().getAttribute("tabindex")).toBe("0");
+    expect(container.querySelectorAll("[tabindex]")).toHaveLength(1);
+  });
+
+  it("sin datos no es tabulable", () => {
+    const { container } = render(<StackedArea bars={[]} ariaLabel="Gasto" />);
+    expect(container.querySelector("[tabindex]")).toBeNull();
+  });
+
+  it("al enfocar muestra y anuncia el último día; al salir lo quita", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" format={(v) => `${v} USD`} />);
+    fireEvent.focus(chart());
+    expect(tipTitle()).toBe("6 dic");
+    expect(live()).toBe("6 dic: 1 USD");
+    fireEvent.blur(chart());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(live()).toBe("");
+  });
+
+  it("flechas, Inicio y Fin recorren los días sin salirse", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" format={(v) => `${v} USD`} />);
+    const c = chart();
+    fireEvent.focus(c);
+    expect(fireEvent.keyDown(c, { key: "ArrowRight" })).toBe(false);
+    expect(tipTitle()).toBe("6 dic");
+    fireEvent.keyDown(c, { key: "ArrowLeft" });
+    expect(tipTitle()).toBe("5 dic");
+    expect(live()).toBe("5 dic: 3 USD");
+    fireEvent.keyDown(c, { key: "Home" });
+    expect(tipTitle()).toBe("4 dic");
+    expect(fireEvent.keyDown(c, { key: "ArrowLeft" })).toBe(false);
+    expect(tipTitle()).toBe("4 dic");
+    fireEvent.keyDown(c, { key: "ArrowRight" });
+    expect(tipTitle()).toBe("5 dic");
+    fireEvent.keyDown(c, { key: "End" });
+    expect(tipTitle()).toBe("6 dic");
+    expect(fireEvent.keyDown(c, { key: "a" })).toBe(true);
+    expect(fireEvent.keyDown(c, { key: "Tab" })).toBe(true);
+  });
+
+  it("Intro y Espacio eligen el día enfocado", () => {
+    const onBar = vi.fn();
+    render(<StackedArea bars={three} ariaLabel="Gasto" onBarClick={onBar} />);
+    const c = chart();
+    fireEvent.focus(c);
+    fireEvent.keyDown(c, { key: "ArrowLeft" });
+    expect(fireEvent.keyDown(c, { key: "Enter" })).toBe(false);
+    expect(onBar).toHaveBeenLastCalledWith(1);
+    fireEvent.keyDown(c, { key: "Home" });
+    expect(fireEvent.keyDown(c, { key: " " })).toBe(false);
+    expect(onBar).toHaveBeenLastCalledWith(0);
+    expect(onBar).toHaveBeenCalledTimes(2);
+  });
+
+  it("sin manejador Intro no hace nada", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" />);
+    fireEvent.focus(chart());
+    expect(fireEvent.keyDown(chart(), { key: "Enter" })).toBe(true);
+  });
+
+  it("con un día elegido empieza en él y lo anuncia como seleccionado", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" format={(v) => `${v} USD`} onBarClick={vi.fn()} selected={0} />);
+    fireEvent.focus(chart());
+    expect(tipTitle()).toBe("4 dic");
+    expect(live()).toBe("4 dic: 8 USD, seleccionado");
+    fireEvent.keyDown(chart(), { key: "ArrowRight" });
+    expect(live()).toBe("5 dic: 3 USD");
+  });
+
+  it("describe el uso del teclado: por defecto o el texto dado", () => {
+    const { rerender } = render(<StackedArea bars={three} ariaLabel="Gasto" />);
+    const hint = () => document.getElementById(chart().getAttribute("aria-describedby")!)!.textContent;
+    expect(hint()).toBe("Usa las flechas para recorrer el gráfico");
+    rerender(<StackedArea bars={three} ariaLabel="Gasto" keyHint="Flechas para cambiar de día" />);
+    expect(hint()).toBe("Flechas para cambiar de día");
+  });
+});

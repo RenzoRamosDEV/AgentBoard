@@ -101,6 +101,25 @@ describe("Gasto diario", () => {
     expect(firstCells().length).toBe(3);
   });
 
+  it("con el teclado: flechas para elegir día, Intro filtra y otra vez Intro quita el filtro", async () => {
+    await custom();
+    backend({ get_dashboard_snapshot: snapshot });
+    renderScreen(Daily);
+    const table = await screen.findByRole("table");
+    const chart = screen.getByRole("group", { name: "Coste por día" });
+    expect(document.getElementById(chart.getAttribute("aria-describedby")!)!.textContent).toBe("Flechas para cambiar de día; Intro o Espacio para filtrar");
+    fireEvent.focus(chart);
+    expect(screen.getByRole("tooltip").querySelector(".tip-extra")!.textContent).toContain("Clic o Intro para filtrar");
+    fireEvent.keyDown(chart, { key: "ArrowLeft" });
+    fireEvent.keyDown(chart, { key: "Enter" });
+    expect(screen.getByText("Filtrado por día: 4 dic")).toBeTruthy();
+    expect(within(table).getAllByRole("rowheader")).toHaveLength(1);
+    expect(chart.querySelector("[aria-live]")!.textContent).toContain("seleccionado");
+    fireEvent.keyDown(chart, { key: "Enter" });
+    expect(screen.queryByText("Filtrado por día: 4 dic")).toBeNull();
+    expect(within(table).getAllByRole("rowheader").length).toBe(3);
+  });
+
   it("fila de una línea: «5 dic · sáb» con el día de la semana atenuado y en el idioma de la interfaz", async () => {
     await custom();
     backend({ get_dashboard_snapshot: snapshot });

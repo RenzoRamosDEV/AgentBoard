@@ -1,3 +1,4 @@
+import { useId, useState, type KeyboardEvent } from "react";
 import { niceMax, stackedAreaPaths, stackedMax, ticks } from "../../lib/chart";
 import { t } from "../../lib/i18n";
 import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, useHoverKey, useWidth } from "./frame";
@@ -37,9 +38,15 @@ export function StackedArea(p: {
   threshold?: { value: number; label: string };
   /** Línea extra en el tooltip de cada día. */
   tooltipExtra?: (index: number) => string | null;
+  /** Día elegido (se anuncia como seleccionado). */
+  selected?: number | null;
+  /** Cómo se usa con el teclado. */
+  keyHint?: string;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useHoverKey(p.bars.map((b) => b.key));
+  const [focused, setFocused] = useState(false);
+  const hintId = useId();
   const height = p.height ?? 260;
   const format = p.format ?? fmtDefault;
   const axis = p.axisFormat ?? format;
@@ -56,9 +63,39 @@ export function StackedArea(p: {
   const hovered = hover === null ? null : { label: p.bars[hover].label, x: x(hover), values: series.map((s) => s[hover]) };
   const extra = hover === null ? null : (p.tooltipExtra?.(hover) ?? null);
   const tops = hovered?.values.map((_, k, all) => all.slice(0, k + 1).reduce((a, v) => a + v, 0)) ?? [];
+  const total = tops[tops.length - 1] ?? 0;
+  const announce = focused && hovered ? `${hovered.label}: ${format(total)}${hover === p.selected ? `, ${t("seleccionado")}` : ""}` : "";
+  const onKeyDown = (e: KeyboardEvent) => {
+    const at = hover ?? n - 1;
+    const moves: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1 };
+    if (e.key in moves) {
+      e.preventDefault();
+      setHover(Math.min(n - 1, Math.max(0, moves[e.key])));
+    } else if ((e.key === "Enter" || e.key === " ") && p.onBarClick && hover !== null) {
+      e.preventDefault();
+      p.onBarClick(hover);
+    }
+  };
+  const keyboard = n
+    ? {
+        tabIndex: 0,
+        role: "group",
+        "aria-label": p.ariaLabel,
+        "aria-describedby": hintId,
+        onKeyDown,
+        onFocus: () => {
+          setFocused(true);
+          setHover(p.selected ?? n - 1);
+        },
+        onBlur: () => {
+          setFocused(false);
+          setHover(null);
+        },
+      }
+    : {};
 
   return (
-    <div className="chart" ref={ref}>
+    <div className="chart" ref={ref} {...keyboard}>
       <svg role="img" aria-label={p.ariaLabel} width="100%" height={height} viewBox={`0 0 ${width} ${height}`} className="chart-svg" onMouseLeave={() => setHover(null)}>
         {ticks(max).map((v) => (
           <g key={v} className="grid">
@@ -130,10 +167,20 @@ export function StackedArea(p: {
             .reverse()}
           <div className="tip-row tip-total">
             <span className="tip-label">{t("Total")}</span>
-            <span className="tip-value">{format(tops[tops.length - 1] ?? 0)}</span>
+            <span className="tip-value">{format(total)}</span>
           </div>
           {extra && <div className="tip-extra">{extra}</div>}
         </div>
+      )}
+      {n > 0 && (
+        <>
+          <span id={hintId} className="sr-only">
+            {p.keyHint ?? t("Usa las flechas para recorrer el gráfico")}
+          </span>
+          <span aria-live="polite" className="sr-only">
+            {announce}
+          </span>
+        </>
       )}
     </div>
   );

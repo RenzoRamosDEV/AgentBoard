@@ -104,7 +104,9 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   el gasto de hoy al tooltip de la bandeja.
 - **Panel colapsable.** El panel lateral se pliega a solo iconos para ganar espacio.
 - **Datos (Ajustes → Datos).** **«Solo memoria»** (desactivado por defecto) deja de guardar la
-  caché en disco y la borra: al abrir la app se vuelven a leer todos los logs. **«Reconstruir
+  caché y el perfil de GitHub en disco y los borra: al abrir la app se vuelven a leer todos los
+  logs. Solo quedan en disco los ajustes y la copia del catálogo público de precios, sin datos
+  del usuario. **«Reconstruir
   caché»** borra los datos guardados y relee todos los logs; el botón queda deshabilitado hasta
   que termina y el panel se actualiza solo. Ambas cosas se aplican sin reiniciar la app.
 

@@ -46,7 +46,8 @@ ocurre en la máquina:
   carpeta de datos del usuario, solo legible por él, para que el arranque lea solo lo nuevo. Solo
   contiene lo que ya está en los logs (nunca el texto de prompts ni respuestas) y puede borrarse
   en cualquier momento: se reconstruye leyendo los logs. Con **«Solo memoria»** (Ajustes → Datos)
-  no se guarda nada en disco salvo los ajustes.
+  no se guarda en disco nada tuyo salvo los ajustes: solo queda además la copia del catálogo
+  público de precios (`pricing-cache.json`), que no contiene datos del usuario.
 
 ## Para qué sirve
 
@@ -215,11 +216,13 @@ lo indica. Solo cuenta los commits cuyo email de autor es uno de los emails veri
 | macOS | `~/Library/Application Support/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
 | Windows | `%APPDATA%\agentboard\cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
 
-Junto a ella pueden aparecer `cache.sqlite-wal` y `cache.sqlite-shm`. `pricing-cache.json` es la
+Junto a ella pueden aparecer `cache.sqlite-wal`, `cache.sqlite-shm` y `cache.sqlite-journal`. `pricing-cache.json` es la
 copia del catálogo de precios de LiteLLM (se descarga como mucho una vez cada 24 h; si se borra,
 se usa el catálogo integrado hasta la siguiente descarga). En Unix la carpeta es `0700`
 y los archivos `0600`. Para borrarla: **Ajustes → Datos → Reconstruir caché**, activar **«Solo
-memoria»** (la borra y deja de guardarla) o, con la app cerrada, borrar esos tres archivos. Si la
+memoria»** (borra `cache.sqlite` y `github-cache.json` y deja de guardarlos; si una consulta en
+curso la tiene abierta, la borra al terminar esta o, como tarde, en el siguiente arranque; el
+catálogo de precios, que es público, se sigue guardando) o, con la app cerrada, borrar esos tres archivos. Si la
 caché está dañada o es de otra versión, la app la borra y la reconstruye sola. Si se vuelve a una
 versión de AgentBoard sin caché, esta la ignora y el archivo puede borrarse a mano.
 

@@ -5,7 +5,7 @@
 use crate::pricing::catalog::Catalog;
 use crate::pricing::{CallCost, PriceBook};
 use crate::project_path;
-use crate::providers::{CallRec, Provider, Record, Source};
+use crate::providers::{CallRec, DbInventory, Provider, Record, Source};
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -237,15 +237,7 @@ fn scan(
         let conn = &mut *db.conn;
         register_agents(conn, providers)?;
         let tracked = load_tracked(conn)?;
-        let forgot = forget_stale_files(
-            conn,
-            providers,
-            &found,
-            &seen,
-            &index,
-            &unreadable,
-            &tracked,
-        )?;
+        let forgot = forget_stale_files(conn, providers, &seen, &index, &unreadable, &tracked)?;
         let states = if forgot.is_some() {
             load_file_states(conn)?
         } else {
@@ -290,9 +282,7 @@ fn scan_given(
         let conn = &mut *db.conn;
         let tracked = load_tracked_paths(conn, paths.iter())?;
         let index = path_index(&found);
-        if let Some(related) =
-            forget_stale_files(conn, providers, &found, &seen, &index, &[], &tracked)?
-        {
+        if let Some(related) = forget_stale_files(conn, providers, &seen, &index, &[], &tracked)? {
             let extra: Vec<PathBuf> = related
                 .into_iter()
                 .map(PathBuf::from)
@@ -352,21 +342,28 @@ fn plan_paths<'a>(
     planned.into_iter().map(|(i, _, path)| (i, path)).collect()
 }
 
-/// Identidad, tamaño y fecha de un archivo JSONL.
-type Seen = (String, i64, i64);
+/// Lo que se ve de un archivo antes de leerlo.
+enum Seen {
+    /// Log: identidad, tamaño y fecha.
+    Log(String, i64, i64),
+    /// Base SQLite: sesiones presentes y marca más reciente.
+    Db(DbInventory),
+}
 
-/// Identidad, tamaño y fecha de cada archivo JSONL, una sola vez: los usan la limpieza y el plan.
+/// Lo que se ve de cada archivo, una sola vez: lo usan la limpieza y el plan. `None` si no se pudo
+/// consultar (la lectura dirá el error).
 fn identities(providers: &[Box<dyn Provider>], found: &[(usize, PathBuf)]) -> Vec<Option<Seen>> {
     found
         .iter()
-        .map(|(i, path)| {
-            (providers[*i].source() == Source::Jsonl)
-                .then(|| {
-                    fs::metadata(path)
-                        .ok()
-                        .map(|m| (file_identity(&m), m.len() as i64, mtime_ms(&m)))
-                })
+        .map(|(i, path)| match providers[*i].source() {
+            Source::Jsonl => fs::metadata(path)
+                .ok()
+                .map(|m| Seen::Log(file_identity(&m), m.len() as i64, mtime_ms(&m))),
+            Source::Sqlite => providers[*i]
+                .db_inventory(path)
+                .ok()
                 .flatten()
+                .map(Seen::Db),
         })
         .collect()
 }
@@ -599,24 +596,24 @@ fn write_batch(
 
 /// Qué es una entrada de carpeta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
+enum Kind {
     Dir,
     File,
     Other,
 }
 
 /// Lo que da listar una carpeta: la carpeta entera puede fallar, o solo alguna entrada.
-pub type Entries = std::io::Result<Vec<std::io::Result<(PathBuf, Kind)>>>;
+type Entries = std::io::Result<Vec<std::io::Result<(PathBuf, Kind)>>>;
 
 /// Archivos encontrados y carpetas que no se pudieron leer enteras.
 #[derive(Debug, Default, PartialEq)]
-pub struct Walk {
-    pub files: Vec<PathBuf>,
-    pub unreadable: Vec<PathBuf>,
+struct Walk {
+    files: Vec<PathBuf>,
+    unreadable: Vec<PathBuf>,
 }
 
 /// Lista `dir` en el sistema de archivos, sin seguir enlaces.
-pub fn list_dir(dir: &Path) -> Entries {
+fn list_dir(dir: &Path) -> Entries {
     Ok(fs::read_dir(dir)?
         .map(|e| {
             let e = e?;
@@ -640,7 +637,7 @@ pub fn walk(root: &Path) -> Vec<PathBuf> {
 
 /// Recorre `root` listando con `list`.
 #[tracing::instrument(name = "walk", level = "debug", skip_all, fields(raiz = %root.display(), files = Empty))]
-pub fn walk_with(root: &Path, list: &dyn Fn(&Path) -> Entries) -> Walk {
+fn walk_with(root: &Path, list: &dyn Fn(&Path) -> Entries) -> Walk {
     let mut out = Walk::default();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
@@ -765,7 +762,6 @@ fn load_tracked(conn: &Connection) -> Result<Vec<Tracked>> {
 fn forget_stale_files(
     conn: &mut Connection,
     providers: &[Box<dyn Provider>],
-    found: &[(usize, PathBuf)],
     seen: &[Option<Seen>],
     index: &HashMap<&std::ffi::OsStr, usize>,
     unreadable: &[PathBuf],
@@ -777,21 +773,29 @@ fn forget_stale_files(
         if !agents.contains(&t.agent.as_str()) {
             continue;
         }
-        match index.get(std::ffi::OsStr::new(&t.path)) {
+        let replaced = match index.get(std::ffi::OsStr::new(&t.path)) {
             // Bajo una carpeta que no se pudo leer no se sabe si sigue: se conserva.
-            None if unreadable.iter().any(|d| Path::new(&t.path).starts_with(d)) => {}
-            None => gone.push(t.id),
-            Some(k) if providers[found[*k].0].source() == Source::Jsonl => {
-                let replaced = seen[*k].as_ref().is_some_and(|(identity, len, mtime)| {
+            None if unreadable.iter().any(|d| Path::new(&t.path).starts_with(d)) => false,
+            None => {
+                gone.push(t.id);
+                false
+            }
+            Some(k) => match &seen[*k] {
+                Some(Seen::Log(identity, len, mtime)) => {
                     (!t.file_id.is_empty() && *identity != t.file_id)
                         || *len < t.offset
                         || ((*len != t.offset || *mtime != t.mtime) && !same_content(t))
-                });
-                if replaced {
-                    changed.push(t.id);
                 }
-            }
-            Some(_) => {}
+                // Base restaurada (el cursor va por delante de todo lo que hay) o con sesiones
+                // borradas: se relee de cero.
+                Some(Seen::Db(inventory)) => {
+                    inventory.newest < t.offset || lost_sessions(conn, t.id, inventory)?
+                }
+                None => false,
+            },
+        };
+        if replaced {
+            changed.push(t.id);
         }
     }
     if gone.is_empty() && changed.is_empty() {
@@ -848,6 +852,18 @@ fn forget_stale_files(
     Ok(Some(related))
 }
 
+/// ¿Aportó el archivo `file` alguna sesión que ya no está en su base?
+fn lost_sessions(conn: &Connection, file: i64, inventory: &DbInventory) -> Result<bool> {
+    let mut stmt = conn.prepare_cached("SELECT session_id FROM session_files WHERE file = ?1")?;
+    let mut rows = stmt.query([file])?;
+    while let Some(row) = rows.next()? {
+        if !inventory.sessions.contains(&row.get::<_, String>(0)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// ¿Sigue el archivo empezando por lo que se leyó? Sin huella, o si no se puede leer, no se da por
 /// sustituido: la lectura dirá el error.
 fn same_content(t: &Tracked) -> bool {
@@ -893,7 +909,9 @@ pub fn load_file_states(conn: &Connection) -> Result<HashMap<String, FileState>>
 /// igual: la lectura dirá el error.
 fn is_unchanged(seen: Option<&Seen>, prev: Option<&FileState>) -> bool {
     match (seen, prev) {
-        (Some((identity, len, _)), Some(prev)) => *identity == prev.file_id && *len == prev.offset,
+        (Some(Seen::Log(identity, len, _)), Some(prev)) => {
+            *identity == prev.file_id && *len == prev.offset
+        }
         _ => false,
     }
 }
@@ -3440,6 +3458,11 @@ mod tests {
         let root = dir.path();
         let mut conn = db::open_in_memory().unwrap();
         scan_listing(&mut conn, root, &list_dir);
+        let one = failing(vec![root.join("p")]);
+        let out = crate::telemetry::tests::captured(None, || {
+            scan_listing(&mut conn, root, &one);
+        });
+        assert!(out.contains("carpetas=1"), "{out}");
         let fail = failing(vec![root.join("p"), root.join("q")]);
         let out = crate::telemetry::tests::captured(None, || {
             scan_listing(&mut conn, root, &fail);
@@ -3515,6 +3538,38 @@ mod tests {
         assert_eq!(dump(&conn), from_scratch(&p.log_roots()[0]));
     }
 
+    /// Impide abrir `path` mientras viva lo devuelto; `None` si el sistema no deja provocarlo.
+    #[cfg(windows)]
+    fn unopenable(path: &Path) -> Option<Box<dyn std::any::Any>> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = File::options().read(true).share_mode(0).open(path).unwrap();
+        Some(Box::new(held))
+    }
+
+    #[cfg(unix)]
+    fn unopenable(path: &Path) -> Option<Box<dyn std::any::Any>> {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        // root ignora los permisos: no hay forma de provocar el error.
+        File::open(path)
+            .is_err()
+            .then(|| Box::new(()) as Box<dyn std::any::Any>)
+    }
+
+    #[test]
+    fn un_log_que_no_se_puede_abrir_no_se_da_por_sustituido() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        overwrite(&file, &lines(&["m1"]), 0);
+        scan_all(&mut conn, &providers).unwrap();
+        overwrite(&file, &lines(&["m1", "m2"]), 60);
+        let Some(_held) = unopenable(&file) else {
+            return;
+        };
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().errors, 1);
+        assert_eq!(call_ids(&conn), ["m1"]);
+    }
+
     #[test]
     fn la_escritura_incremental_sigue_desde_el_cursor() {
         let (_d, file, p, mut conn) = setup();
@@ -3531,6 +3586,133 @@ mod tests {
         // Solo cambia la fecha: ni se relee ni se retira nada.
         set_mtime(&file, 120);
         assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 0);
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+    }
+
+    // ---------------------------------------------------------------- bajas en OpenCode
+
+    const OC_SCHEMA: &str = "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT,
+          directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+        CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+          time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL,
+          session_id TEXT NOT NULL, time_created INTEGER NOT NULL,
+          time_updated INTEGER NOT NULL, data TEXT NOT NULL);";
+
+    /// Base sintética de OpenCode en `root` con una llamada por sesión: `(sesión, mensaje,
+    /// tokens de salida, time_updated)`.
+    fn opencode_db(root: &Path, rows: &[(&str, &str, i64, i64)]) {
+        let path = root.join("opencode.db");
+        let _ = fs::remove_file(&path);
+        let oc = Connection::open(&path).unwrap();
+        oc.execute_batch(OC_SCHEMA).unwrap();
+        for (session, msg, out, updated) in rows {
+            oc.execute(
+                "INSERT OR REPLACE INTO session VALUES (?1, NULL, '/p', 1790000000000, ?2)",
+                params![session, updated],
+            )
+            .unwrap();
+            let data = format!(
+                r#"{{"role":"assistant","providerID":"anthropic","modelID":"claude-sonnet-4-5",
+                    "tokens":{{"input":10,"output":{out},"reasoning":0,"cache":{{"read":0,"write":0}}}},
+                    "time":{{"created":1790000000500}}}}"#
+            );
+            oc.execute(
+                "INSERT INTO message VALUES (?1, ?2, 1790000000500, ?3, ?4)",
+                params![msg, session, updated, data],
+            )
+            .unwrap();
+        }
+    }
+
+    fn opencode_at(root: &Path) -> Vec<Box<dyn Provider>> {
+        vec![Box::new(crate::providers::opencode::OpenCode::with_roots(
+            vec![root.to_path_buf()],
+        ))]
+    }
+
+    fn opencode_from_scratch(root: &Path) -> String {
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &opencode_at(root)).unwrap();
+        dump(&conn)
+    }
+
+    #[test]
+    fn una_sesion_borrada_en_opencode_se_retira() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(
+            &root,
+            &[
+                ("s1", "m1", 5, 1790000009000),
+                ("s2", "m2", 5, 1790000005000),
+            ],
+        );
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+        let oc = Connection::open(root.join("opencode.db")).unwrap();
+        oc.execute_batch(
+            "DELETE FROM message WHERE session_id = 's2'; DELETE FROM session WHERE id = 's2';",
+        )
+        .unwrap();
+        drop(oc);
+        scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(call_ids(&conn), ["m1"]);
+        assert_eq!(dump(&conn), opencode_from_scratch(&root));
+    }
+
+    #[test]
+    fn una_base_de_opencode_restaurada_con_marcas_anteriores_se_relee_de_cero() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(&root, &[("s1", "m1", 80, 1790000009000)]);
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        // Copia anterior: la misma sesión y el mismo mensaje, con otros tokens y marcas antiguas.
+        opencode_db(&root, &[("s1", "m1", 40, 1790000003000)]);
+        scan_all(&mut conn, &providers).unwrap();
+        let out: i64 = conn
+            .query_row("SELECT output_tokens FROM calls", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(out, 40);
+        assert_eq!(dump(&conn), opencode_from_scratch(&root));
+    }
+
+    #[test]
+    fn una_base_de_opencode_ilegible_no_retira_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(&root, &[("s1", "m1", 5, 1790000009000)]);
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        let before = dump(&conn);
+        fs::write(root.join("opencode.db"), "no es una base SQLite").unwrap();
+        let stats = scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(stats.errors, 1);
+        assert_eq!(dump(&conn), before);
+    }
+
+    #[test]
+    fn opencode_sin_bajas_sigue_desde_el_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(
+            &root,
+            &[
+                ("s1", "m1", 5, 1790000001000),
+                ("s2", "m2", 5, 1790000009000),
+            ],
+        );
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        let again = scan_all(&mut conn, &providers).unwrap();
+        // Solo la ventana de solape (la sesión y el mensaje más recientes), no la base entera.
+        assert_eq!(again.records, 3, "{again:?}");
         assert_eq!(call_ids(&conn), ["m1", "m2"]);
     }
 }

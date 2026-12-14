@@ -3,7 +3,9 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use super::{prompt_intent, CallRec, Provider, Record, SessionRec, Source, ToolUseRec, TurnRec};
+use super::{
+    prompt_intent, CallRec, DbInventory, Provider, Record, SessionRec, Source, ToolUseRec, TurnRec,
+};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::Value;
@@ -196,6 +198,15 @@ fn strip_trailing_commas(src: &str) -> String {
     out
 }
 
+/// La base de OpenCode, solo para leer.
+fn open_read_only(path: &Path) -> Result<Connection> {
+    Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("no se pudo abrir {}", path.display()))
+}
+
 impl Provider for OpenCode {
     fn id(&self) -> &'static str {
         "opencode"
@@ -234,11 +245,7 @@ impl Provider for OpenCode {
     }
 
     fn read_db(&self, path: &Path, since: i64) -> Result<(Vec<Record>, i64)> {
-        let conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-        )
-        .with_context(|| format!("no se pudo abrir {}", path.display()))?;
+        let conn = open_read_only(path)?;
         let mut out = Vec::new();
         let mut cursor = since;
         // Se relee un poco antes del cursor: OpenCode puede escribir otra fila con el mismo
@@ -425,11 +432,66 @@ impl Provider for OpenCode {
         }
         Ok((out, cursor))
     }
+
+    fn db_inventory(&self, path: &Path) -> Result<Option<DbInventory>> {
+        let conn = open_read_only(path)?;
+        let sessions = conn
+            .prepare("SELECT id FROM session")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        let newest: Option<i64> = conn.query_row(
+            "SELECT MAX(t) FROM (SELECT MAX(time_updated) AS t FROM session
+               UNION ALL SELECT MAX(time_updated) FROM message
+               UNION ALL SELECT MAX(time_updated) FROM part)",
+            [],
+            |r| r.get(0),
+        )?;
+        Ok(Some(DbInventory {
+            sessions,
+            newest: newest.unwrap_or(0),
+        }))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn inventory_of(sql: &str) -> DbInventory {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("opencode.db");
+        let oc = Connection::open(&path).unwrap();
+        oc.execute_batch(
+            "CREATE TABLE session (id TEXT PRIMARY KEY, time_updated INTEGER NOT NULL);
+             CREATE TABLE message (id TEXT PRIMARY KEY, time_updated INTEGER NOT NULL);
+             CREATE TABLE part (id TEXT PRIMARY KEY, time_updated INTEGER NOT NULL);",
+        )
+        .unwrap();
+        oc.execute_batch(sql).unwrap();
+        drop(oc);
+        OpenCode::default().db_inventory(&path).unwrap().unwrap()
+    }
+
+    #[test]
+    fn el_inventario_toma_la_marca_mas_reciente_de_cualquier_tabla() {
+        for (newest, sql) in [
+            (3, "INSERT INTO session VALUES ('a', 3); INSERT INTO message VALUES ('m', 2); INSERT INTO part VALUES ('p', 1);"),
+            (3, "INSERT INTO session VALUES ('a', 1); INSERT INTO message VALUES ('m', 3); INSERT INTO part VALUES ('p', 2);"),
+            (3, "INSERT INTO session VALUES ('a', 1); INSERT INTO message VALUES ('m', 2); INSERT INTO part VALUES ('p', 3);"),
+        ] {
+            assert_eq!(inventory_of(sql).newest, newest, "{sql}");
+        }
+    }
+
+    #[test]
+    fn el_inventario_lista_las_sesiones_y_una_base_vacia_no_tiene_marca() {
+        let inv = inventory_of("INSERT INTO session VALUES ('a', 1), ('b', 2);");
+        assert_eq!(
+            inv.sessions,
+            ["a", "b"].map(String::from).into_iter().collect()
+        );
+        assert_eq!(inventory_of(""), DbInventory::default());
+    }
 
     #[test]
     fn normaliza_herramientas() {

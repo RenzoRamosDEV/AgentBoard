@@ -327,14 +327,8 @@ mod tests {
         let providers: Providers = Arc::new(move || {
             vec![Box::new(ClaudeCode::with_roots(vec![root2.clone()])) as Box<dyn Provider>]
         });
-        let ingest = IngestThread::spawn(
-            storage,
-            shared,
-            Vec::new,
-            providers(),
-            Default::default(),
-            |_, _| {},
-        );
+        let ingest =
+            IngestThread::spawn(storage, shared, providers(), Default::default(), |_, _| {});
         let providers2 = providers.clone();
         std::thread::spawn(move || {
             let _ = run(providers2, ingest);
@@ -399,7 +393,6 @@ mod tests {
         let ingest = IngestThread::spawn(
             storage,
             shared,
-            Vec::new,
             providers(),
             Default::default(),
             move |origen, stats| {
@@ -477,7 +470,6 @@ mod tests {
         let ingest = IngestThread::spawn(
             storage,
             shared,
-            Vec::new,
             providers(),
             Default::default(),
             move |_, _| {

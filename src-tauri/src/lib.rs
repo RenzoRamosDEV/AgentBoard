@@ -19,6 +19,7 @@ pub mod result_cache;
 pub mod sessions;
 pub mod settings;
 pub mod snapshot;
+pub mod sources;
 pub mod startup;
 pub mod telemetry;
 pub mod tray;
@@ -35,6 +36,9 @@ use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use visibility::{webview_visibility, WindowChange};
+
+/// Evento con el estado nuevo de las fuentes (tras cada escaneo o cambio del vigilante).
+const SOURCES_STATUS: &str = "sources://status";
 
 pub fn run() {
     telemetry::init();
@@ -119,12 +123,17 @@ pub fn run() {
             // Hilo de ingesta: escaneo inicial y relecturas del vigilante, fuera de la interfaz.
             // `ingest://done` solo marca el fin del escaneo inicial (o del de una reconstrucción).
             let handle = app.handle().clone();
+            let sources = Arc::new(sources::SourcesMonitor::new(&providers::all()));
+            let on_sources = sources.clone();
             let ingest = IngestThread::spawn_with_changes(
                 storage,
                 readers.clone(),
                 providers::all(),
                 generation.clone(),
                 move |origen, stats| {
+                    if let Some(status) = on_sources.record(stats, ingest::now_ms()) {
+                        handle.emit(SOURCES_STATUS, status).ok();
+                    }
                     if origen == Origen::EscaneoInicial {
                         tracing::debug_span!("emit.ingest_done", origen = "escaneo_inicial")
                             .in_scope(|| handle.emit("ingest://done", stats))
@@ -145,11 +154,13 @@ pub fn run() {
                 results: Arc::new(result_cache::ResultCache::default()),
                 alerts,
                 login: Arc::default(),
+                sources: sources.clone(),
             });
 
             // Precios y escaneo inicial, fuera del camino de la ventana. Mismo catálogo que el
             // servidor MCP (la caché sea cual sea su edad o el embebido); el escaneo inicial se
             // pide cuando la ingesta ya ha aplicado los precios.
+            let handle = app.handle().clone();
             startup::in_background("startup-prices", move || {
                 startup::prices_then_scan(
                     || pricing::source::startup_catalog(db::data_dir().as_deref()),
@@ -158,7 +169,9 @@ pub fn run() {
                 // Catálogo de precios: caché o descarga en segundo plano y comprobación cada 24 h.
                 pricing::source::spawn_refresh_loop(ingest.clone());
                 // Vigilante en vivo: pide relecturas cuando los agentes escriben en sus logs.
-                watcher::spawn(Arc::new(providers::all), ingest);
+                watcher::spawn(Arc::new(providers::all), ingest, move |w| {
+                    handle.emit(SOURCES_STATUS, sources.set_watcher(w)).ok();
+                });
             });
             Ok(())
         })
@@ -218,6 +231,8 @@ pub fn run() {
             commands::set_settings,
             commands::rebuild_cache,
             commands::rebuild_status,
+            commands::sources_status,
+            commands::rescan_sources,
             tray::show_main,
         ])
         .run(tauri::generate_context!());

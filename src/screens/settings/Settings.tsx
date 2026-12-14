@@ -12,11 +12,13 @@ import type { ScreenProps } from "../../app/App";
 import { ScreenHeader } from "../common";
 import { Appearance } from "./Appearance";
 import { GithubAccountSection } from "./GithubAccountSection";
+import { SourcesStatusSection } from "./SourcesStatusSection";
 
 const SECTIONS = [
   { id: "apariencia", title: msg("Apariencia") },
   { id: "general", title: msg("General") },
   { id: "datos", title: msg("Datos y privacidad") },
+  { id: "fuentes", title: msg("Estado de las fuentes") },
   { id: "github", title: msg("Cuenta de GitHub") },
   { id: "presupuesto", title: msg("Presupuesto") },
   { id: "acerca", title: msg("Acerca de") },
@@ -217,6 +219,9 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
           </Section>
           <Section id="datos" title="Datos y privacidad">
             <Data settings={settings} save={save} />
+          </Section>
+          <Section id="fuentes" title="Estado de las fuentes">
+            <SourcesStatusSection />
           </Section>
           <Section id="github" title="Cuenta de GitHub">
             <GithubAccountSection />

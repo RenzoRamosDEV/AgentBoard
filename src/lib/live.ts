@@ -6,6 +6,10 @@ import type { QueryStore } from "./query";
 export const DATA_CHANGED = "data:changed";
 /** Terminó el escaneo inicial o el de una reconstrucción de la caché. */
 export const INGEST_DONE = "ingest://done";
+/** Cambió el estado de las fuentes (tras cada escaneo completo o un cambio del vigilante). */
+export const SOURCES_STATUS = "sources://status";
+/** Consulta del estado de las fuentes en la caché de consultas (comando y clave vacía). */
+const SOURCES_QUERY = "sources_status|";
 /** Se abrió el panel de la bandeja. */
 export const PANEL_SHOWN = "panel://shown";
 
@@ -23,7 +27,7 @@ const releaseAll = (offs: Promise<() => void>[]) => () => {
  */
 export function subscribeApp(
   listen: Listen,
-  store: Pick<QueryStore, "generation" | "setGeneration">,
+  store: Pick<QueryStore, "generation" | "setGeneration" | "invalidate">,
   h: { changed: () => void; live: () => void },
 ): () => void {
   let initialDone = false;
@@ -38,6 +42,7 @@ export function subscribeApp(
       h.changed();
       if (initialDone) h.live();
     }),
+    listen(SOURCES_STATUS, () => store.invalidate(SOURCES_QUERY)),
   ]);
 }
 

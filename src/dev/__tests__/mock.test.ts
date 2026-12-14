@@ -57,6 +57,27 @@ describe("datos de ejemplo de los contratos nuevos", () => {
   });
 });
 
+describe("estado de las fuentes de ejemplo", () => {
+  it("varios proveedores, uno con avisos, el vigilante activo y sin rutas", async () => {
+    const s = await api.sourcesStatus();
+    expect(s.sources.length).toBeGreaterThanOrEqual(3);
+    expect(new Set(s.sources.map((x) => x.health))).toEqual(new Set(["ok", "warning", "empty"]));
+    expect(s.watcher).toEqual({ state: "active" });
+    expect(JSON.stringify(s)).not.toMatch(/[/\\]/);
+  });
+
+  it("volver a escanear avisa con el estado nuevo", async () => {
+    const before = (await api.sourcesStatus()).sources[0].lastScan ?? 0;
+    const seen: unknown[] = [];
+    const { listen } = await import("@tauri-apps/api/event");
+    await listen("sources://status", (e) => seen.push(e.payload));
+    await api.rescanSources();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(seen).toHaveLength(1);
+    expect((seen[0] as { sources: { lastScan: number }[] }).sources[0].lastScan).toBeGreaterThan(before);
+  });
+});
+
 describe("createMockHandler", () => {
   it.each(["dailyByProject", "dailyByTool", "branches", "sumary"])("rechaza el apartado desconocido %s", (section) => {
     const handle = createMockHandler();

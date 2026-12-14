@@ -131,6 +131,26 @@ export interface DataInfo {
   lastScan: number | null;
 }
 
+/** Tipo genérico de un error de lectura (sin su mensaje, que podría llevar rutas). */
+export type ErrorKind = "notFound" | "permissionDenied" | "invalidData" | "database" | "io" | "other";
+
+/** Estado de una fuente de datos tras el último escaneo completo. */
+export interface SourceHealth {
+  id: string;
+  name: string;
+  health: "pending" | "ok" | "warning" | "empty";
+  lastScan: number | null;
+  files: number;
+  errors: number;
+  unreadable: number;
+  lastError: ErrorKind | null;
+}
+
+export interface SourcesStatus {
+  sources: SourceHealth[];
+  watcher: { state: "starting" | "active" | "stopped" } | { state: "failed"; error: ErrorKind };
+}
+
 export interface SessionRow {
   id: string;
   agentId: string;
@@ -433,6 +453,9 @@ export const api = {
   dataInfo: () => invoke<DataInfo>("get_data_info"),
   settings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: SettingsPatch) => invoke<Settings>("set_settings", { settings }),
+  sourcesStatus: () => invoke<SourcesStatus>("sources_status"),
+  /** Escaneo completo de las fuentes (sin vaciar la caché); al terminar llega `sources://status`. */
+  rescanSources: () => invoke<void>("rescan_sources"),
   /** Vacía la caché y relee todos los logs; si ya hay una reconstrucción en curso no lanza otra. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
   rebuildStatus: () => invoke<RebuildStatus>("rebuild_status"),

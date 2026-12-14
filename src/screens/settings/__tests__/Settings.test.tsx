@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Settings } from "../Settings";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
-import type { Settings as S } from "../../../lib/api";
+import type { ErrorKind, Settings as S, SourceHealth, SourcesStatus } from "../../../lib/api";
+import { setLang } from "../../../lib/i18n";
+import { queryStore } from "../../../lib/query";
 import { accentSet } from "../../../lib/accent";
 import { emit } from "@tauri-apps/api/event";
 import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
@@ -19,11 +21,11 @@ afterEach(() => {
 const section = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
 
 describe("Ajustes", () => {
-  it("índice con las seis secciones", () => {
+  it("índice con las siete secciones", () => {
     backend();
     renderScreen(Settings, { settings: saved });
     const index = screen.getByRole("navigation", { name: "Secciones de ajustes" });
-    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Cuenta de GitHub", "Presupuesto", "Acerca de"]);
+    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Acerca de"]);
   });
 
   describe("Apariencia", () => {
@@ -420,6 +422,126 @@ describe("Ajustes", () => {
       fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
       expect((await within(gh()).findByRole("alert")).textContent).toContain("No se pudo acceder al almacén de credenciales del sistema");
       expect(within(gh()).getByText("@octocat")).toBeTruthy();
+    });
+  });
+
+  describe("Estado de las fuentes", () => {
+    const src = (over: Partial<SourceHealth>): SourceHealth => ({
+      id: "claude-code", name: "Claude Code", health: "ok", lastScan: Date.now() - 120_000, files: 184, errors: 0, unreadable: 0, lastError: null, ...over,
+    });
+    const status = (sources: SourceHealth[], watcher: SourcesStatus["watcher"] = { state: "active" }): SourcesStatus => ({ sources, watcher });
+    const fuentes = () => section("Estado de las fuentes");
+    const rowOf = async (name: string) => (await within(fuentes()).findByRole("cell", { name })).closest("tr")!;
+    const cells = (tr: HTMLElement) => within(tr).getAllByRole("cell").map((c) => c.textContent);
+
+    it("una fila por proveedor con estado, última lectura, archivos y errores", async () => {
+      backend({
+        sources_status: () =>
+          status([
+            src({}),
+            src({ id: "opencode", name: "OpenCode", health: "warning", files: 3, errors: 2, unreadable: 1, lastError: "database" }),
+            src({ id: "gemini", name: "Gemini CLI", health: "empty", files: 0 }),
+          ]),
+      });
+      renderScreen(Settings, { settings: saved });
+      expect(cells(await rowOf("Claude Code"))).toEqual(["Claude Code", "OK", "hace 2 min", "184", "0"]);
+      expect(within(fuentes()).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Fuente", "Estado", "Última lectura", "Archivos", "Errores"]);
+      expect(cells(await rowOf("OpenCode"))).toEqual(["OpenCode", "Con avisos", "hace 2 min", "3", "2"]);
+      expect(cells(await rowOf("Gemini CLI"))).toEqual(["Gemini CLI", "Sin datos", "hace 2 min", "0", "0"]);
+    });
+
+    it("los avisos dicen qué pasó con mensajes genéricos", async () => {
+      backend({ sources_status: () => status([src({ health: "warning", errors: 1, unreadable: 2, lastError: "permissionDenied" })]) });
+      renderScreen(Settings, { settings: saved });
+      const warn = within(await rowOf("Claude Code")).getByText("Con avisos");
+      expect(warn.className).toContain("warn-text");
+      expect(warn.getAttribute("title")).toBe("2 carpetas no se pudieron leer · Último error: permiso denegado");
+    });
+
+    it("cada tipo de error tiene su mensaje y una sola carpeta va en singular", async () => {
+      const kinds = { notFound: "archivo no encontrado", permissionDenied: "permiso denegado", invalidData: "datos no válidos", database: "base de datos ilegible", io: "error de lectura", other: "error desconocido" } as const;
+      backend({
+        sources_status: () => status(Object.keys(kinds).map((k) => src({ id: k, name: k, health: "warning", errors: 1, lastError: k as ErrorKind }))),
+      });
+      renderScreen(Settings, { settings: saved });
+      for (const [k, text] of Object.entries(kinds)) {
+        expect(within(await rowOf(k)).getByText("Con avisos").getAttribute("title")).toBe(`Último error: ${text}`);
+      }
+      cleanup();
+      queryStore.clear();
+      backend({ sources_status: () => status([src({ health: "warning", unreadable: 1 })]) });
+      renderScreen(Settings, { settings: saved });
+      expect(within(await rowOf("Claude Code")).getByText("Con avisos").getAttribute("title")).toBe("1 carpeta no se pudo leer");
+    });
+
+    it("sin escaneo completo aún: «Leyendo…» y última lectura vacía", async () => {
+      backend({ sources_status: () => status([src({ health: "pending", lastScan: null, files: 0 })]) });
+      renderScreen(Settings, { settings: saved });
+      expect(cells(await rowOf("Claude Code"))).toEqual(["Claude Code", "Leyendo…", "—", "0", "0"]);
+    });
+
+    it("estado del vigilante: activo, arrancando, detenido o con fallo", async () => {
+      const cases: [SourcesStatus["watcher"], string, boolean][] = [
+        [{ state: "active" }, "Vigilante en vivo: activo", false],
+        [{ state: "starting" }, "Vigilante en vivo: arrancando…", false],
+        [{ state: "stopped" }, "Vigilante en vivo: detenido; los cambios se verán al volver a escanear", true],
+        [{ state: "failed", error: "permissionDenied" }, "Vigilante en vivo: no se pudo iniciar (permiso denegado); los cambios se verán al volver a escanear", true],
+      ];
+      for (const [watcher, text, warn] of cases) {
+        cleanup();
+        queryStore.clear();
+        backend({ sources_status: () => status([src({})], watcher) });
+        renderScreen(Settings, { settings: saved });
+        const el = await within(fuentes()).findByText(text);
+        expect(el.className.includes("warn-text")).toBe(warn);
+      }
+    });
+
+    it("cargando y sin fuentes", async () => {
+      let answer: (s: SourcesStatus) => void = () => undefined;
+      backend({ sources_status: () => new Promise<SourcesStatus>((r) => (answer = r)) });
+      renderScreen(Settings, { settings: saved });
+      expect(within(fuentes()).getByText("Cargando…")).toBeTruthy();
+      act(() => answer(status([])));
+      expect(await within(fuentes()).findByText("No hay fuentes de datos configuradas.")).toBeTruthy();
+      expect(within(fuentes()).queryByRole("table")).toBeNull();
+    });
+
+    it("«Volver a escanear» lanza un escaneo completo, no una reconstrucción", async () => {
+      const calls = backend({ sources_status: () => status([src({})]) });
+      renderScreen(Settings, { settings: saved });
+      await rowOf("Claude Code");
+      fireEvent.click(within(fuentes()).getByRole("button", { name: "Volver a escanear" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "rescan_sources")).toBe(true));
+      expect(calls.some((c) => c.cmd === "rebuild_cache")).toBe(false);
+    });
+
+    it("el botón queda desactivado mientras se encola el escaneo", async () => {
+      let done: () => void = () => undefined;
+      backend({ sources_status: () => status([src({})]), rescan_sources: () => new Promise<null>((r) => (done = () => r(null))) });
+      renderScreen(Settings, { settings: saved });
+      await rowOf("Claude Code");
+      const button = within(fuentes()).getByRole("button", { name: "Volver a escanear" }) as HTMLButtonElement;
+      fireEvent.click(button);
+      expect(button.disabled).toBe(true);
+      await act(async () => done());
+      await waitFor(() => expect(button.disabled).toBe(false));
+    });
+
+    it("no muestra rutas ni carpetas de logs, solo nombres y cifras", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      await rowOf("Claude Code");
+      expect(fuentes().textContent).not.toMatch(/[/\\]/);
+    });
+
+    it("en inglés", async () => {
+      setLang("en");
+      backend({ sources_status: () => status([src({ health: "warning", errors: 1, lastError: "notFound" })]) });
+      renderScreen(Settings, { settings: { ...saved, language: "en" } });
+      const s = screen.getByRole("heading", { level: 2, name: "Source status" }).closest("section")!;
+      expect(await within(s).findByText("With warnings")).toBeTruthy();
+      expect(within(s).getByRole("button", { name: "Scan again" })).toBeTruthy();
     });
   });
 

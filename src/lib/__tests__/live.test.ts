@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, reflectVisibility, subscribeApp, subscribeTray, type Listen } from "../live";
+import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, SOURCES_STATUS, reflectVisibility, subscribeApp, subscribeTray, type Listen } from "../live";
 import { readFileSync } from "node:fs";
 import { createQueryStore } from "../query";
 
@@ -44,6 +44,22 @@ describe("suscripción de la ventana principal", () => {
     expect(store.generation()).toBe(5);
     expect(h.changed).toHaveBeenCalledTimes(3);
     expect(h.live).toHaveBeenCalledTimes(1);
+  });
+
+  it("un cambio en el estado de las fuentes vuelve a pedir solo ese estado, sin cambiar la generación", () => {
+    const bus = fakeBus();
+    const store = createQueryStore({ now: () => 0 });
+    const sources = vi.fn(async () => ({ sources: [] }));
+    const other = vi.fn(async () => 1);
+    store.subscribe("sources_status|", sources, () => undefined);
+    store.subscribe("get_summary|{}", other, () => undefined);
+    const h = { changed: vi.fn(), live: vi.fn() };
+    subscribeApp(bus.listen, store, h);
+    bus.emit(SOURCES_STATUS, { sources: [] });
+    expect(sources).toHaveBeenCalledTimes(2);
+    expect(other).toHaveBeenCalledTimes(1);
+    expect(store.generation()).toBe(0);
+    expect(h.changed).not.toHaveBeenCalled();
   });
 
   it("deja de escuchar al soltarse", async () => {

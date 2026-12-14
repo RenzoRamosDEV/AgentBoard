@@ -8,10 +8,10 @@ o «¿qué modelo sale más caro?».
 ## Cómo funciona
 
 `agentboard-mcp` es un binario aparte que reutiliza la misma lógica que la app (providers,
-ingesta y consultas). Al arrancar escanea los logs del disco a una base **en memoria** —no necesita
-que la aplicación esté abierta, no usa la caché de la app ni escribe nada en disco— y habla MCP
-por **stdio** (JSON-RPC 2.0):
-responde a `initialize`, `tools/list` y `tools/call`.
+ingesta y consultas). Responde a `initialize` y `tools/list` por **stdio** (JSON-RPC 2.0) de
+inmediato. La primera consulta de datos carga los logs del disco en SQLite **en memoria** y
+espera a que termine el escaneo. El servidor funciona con la aplicación cerrada y mantiene su
+propia copia del historial en memoria.
 
 Es un servidor MCP estándar, así que **cualquier cliente compatible con MCP** puede usarlo
 (Claude Code, Codex, Gemini, Cursor, OpenCode…), registrándolo en cada uno con su propio método.
@@ -56,7 +56,8 @@ Casi todas aceptan un filtro opcional: `period` (`today`, `7d`, `30d`, `60d`, `9
 | `get_daily` / `get_hourly` | Serie por día o por hora local (coste, llamadas, sesiones, tokens). |
 | `get_prices` | `{catalog, updatedAt, prices}`: el catálogo vigente (`cache` o `snapshot`, nunca descarga) con su fecha en epoch ms y, por cada modelo usado en el periodo (primero los que no tienen precio), sus cinco precios, su origen (`litellm`, `snapshot`, `manual`, `modelsdev`, `local`, `reported` o `missing`), llamadas y coste. |
 | `list_agents` / `list_projects` | Detectados en la máquina, con su coste. |
-| `get_data_info` | Rango de fechas y totales del historial. |
+| `get_data_info` | Rango de fechas, totales del historial y `lastScanCompletedAt` (fecha del último escaneo completado en milisegundos desde el epoch). |
+| `refresh` | Relee los cambios del historial de forma incremental, sin argumentos. Devuelve `refreshed` y `lastScanCompletedAt`. Si han pasado menos de 30 segundos desde el último intento, devuelve `refreshed: false` cuando ya hay una copia cargada. Si el escaneo falla, devuelve un error y conserva la copia anterior. |
 | `get_projects` | Proyectos del periodo (agrupados por repo), del más caro al más barato: agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste. |
 | `get_project_detail` | Detalle de un proyecto por `key` (de `get_projects`): serie diaria, actividades, modelos, ramas, sesiones y latencia p50/p95 por herramienta. |
 | `get_sessions` | Sesiones del periodo (más recientes primero) con agente, proyecto, rama, modelo principal, coste, turnos, compactaciones y errores. Acepta `limit` (1–500, por defecto 50). |

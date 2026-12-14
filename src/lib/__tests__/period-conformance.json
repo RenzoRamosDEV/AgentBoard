@@ -1,0 +1,12 @@
+[
+  { "zone": "Europe/Madrid", "period": "today", "now": "2026-03-29T01:30:00Z", "from": "2026-03-28T23:00:00Z" },
+  { "zone": "Europe/Madrid", "period": "7d", "now": "2026-04-01T12:00:00Z", "from": "2026-03-25T23:00:00Z" },
+  { "zone": "Europe/Madrid", "period": "30d", "now": "2026-10-28T12:00:00Z", "from": "2026-09-28T22:00:00Z" },
+  { "zone": "Europe/Madrid", "period": "60d", "now": "2026-10-28T12:00:00Z", "from": "2026-08-29T22:00:00Z" },
+  { "zone": "Europe/Madrid", "period": "90d", "now": "2026-10-28T12:00:00Z", "from": "2026-07-30T22:00:00Z" },
+  { "zone": "Europe/Madrid", "period": "all", "now": "2026-10-28T12:00:00Z", "from": null },
+  { "zone": "America/Sao_Paulo", "period": "today", "now": "2018-11-04T12:00:00Z", "from": "2018-11-04T03:00:00Z" },
+  { "zone": "Asia/Kathmandu", "period": "today", "now": "1986-01-01T12:00:00Z", "from": "1985-12-31T18:30:00Z" },
+  { "zone": "America/Havana", "period": "today", "now": "2020-11-01T12:00:00Z", "from": "2020-11-01T04:00:00Z" },
+  { "zone": "Pacific/Apia", "period": "7d", "now": "2012-01-04T12:00:00Z", "from": "2011-12-30T10:00:00Z" }
+]

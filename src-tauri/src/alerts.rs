@@ -87,19 +87,18 @@ pub fn pending(
 
 /// Inicio del día local en curso (epoch ms).
 pub fn today_start() -> i64 {
-    use chrono::{Local, TimeZone};
-    Local::now()
-        .date_naive()
-        .and_hms_opt(0, 0, 0)
-        .and_then(|midnight| Local.from_local_datetime(&midnight).earliest())
-        .map(|d| d.timestamp_millis())
-        .unwrap_or(0)
+    let zone = crate::tz::parse(&crate::tz::system_name());
+    crate::tz::day_start(crate::ingest::now_ms(), &zone)
 }
 
 /// Gasto del día local en curso, de todos los agentes y proyectos.
 pub fn today_spent(conn: &Connection) -> Result<f64> {
+    spent_since(conn, today_start())
+}
+
+fn spent_since(conn: &Connection, start: i64) -> Result<f64> {
     let today = queries::Filter {
-        from: Some(today_start()),
+        from: Some(start),
         ..Default::default()
     };
     let (w, args) = today.sql("c.ts");
@@ -114,8 +113,8 @@ pub fn today_spent(conn: &Connection) -> Result<f64> {
 pub fn checks(conn: &Connection, s: &settings::Settings) -> Result<Vec<Check>> {
     let mut out = Vec::new();
     // El periodo forma parte de la identidad del aviso (ver `Check::id`).
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    let month_key = &today[..7];
+    let now = chrono::Local::now();
+    let month_key = now.format("%Y-%m");
     let (_, projection) = queries::month_progress(conn, &queries::Filter::default())?;
     if let Some(b) = s.monthly_budget {
         out.push(Check {
@@ -127,7 +126,9 @@ pub fn checks(conn: &Connection, s: &settings::Settings) -> Result<Vec<Check>> {
         });
     }
     if let Some(b) = s.daily_budget {
-        let spent = today_spent(conn)?;
+        let zone = crate::tz::parse(&crate::tz::system_name());
+        let today = now.with_timezone(&zone).format("%Y-%m-%d");
+        let spent = spent_since(conn, crate::tz::day_start(now.timestamp_millis(), &zone))?;
         out.push(Check {
             id: format!("day:{today}"),
             name: "tu presupuesto diario".into(),

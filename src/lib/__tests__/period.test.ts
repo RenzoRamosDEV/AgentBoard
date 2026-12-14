@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { customRange, periodRange, previousRange, projectMonth, PERIODS } from "../period";
+import conformance from "./period-conformance.json";
+
+it.each(conformance)("calcula $period en $zone desde $now", ({ zone, period, now, from }) => {
+  const previousZone = process.env.TZ;
+  try {
+    process.env.TZ = zone;
+    const preset = PERIODS.find(({ kind }) => kind === period)!;
+    expect(periodRange({ kind: preset.kind }, new Date(now))).toEqual(
+      from === null ? {} : { from: Date.parse(from) },
+    );
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});
 
 describe("periodRange", () => {
   const now = new Date(2026, 8, 25, 15, 0, 0); // 25 sep 2026, hora local

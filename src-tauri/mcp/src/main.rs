@@ -1,37 +1,41 @@
 //! Servidor MCP de AgentBoard (transporte stdio, JSON-RPC 2.0).
 //!
-//! Escanea los logs de todos los agentes a una base SQLite en memoria al arrancar (reutilizando
-//! `providers` + `ingest`) y expone por MCP las mismas consultas que muestra el dashboard. No
-//! necesita que la app esté abierta ni escribe nada en disco.
+//! Escanea los logs de los agentes a SQLite en memoria con la primera consulta de datos
+//! y expone por MCP las mismas consultas que muestra el dashboard.
 //!
 //! Registro (ejemplo Claude Code):
 //!   claude mcp add agentboard -- /ruta/a/agentboard-mcp
 
-use agentboard_lib::{db, findings, git, ingest, pricing, providers, queries, sessions, telemetry};
+mod history;
+
+use agentboard_lib::{findings, git, ingest, pricing, queries, sessions, telemetry, tz};
 use anyhow::{anyhow, bail, Result};
-use chrono::TimeZone;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
+use std::time::Instant;
 
 const PROTOCOL: &str = "2025-06-18";
 
 fn main() {
     telemetry::init();
-    let conn = match scan() {
-        Ok(c) => c,
-        Err(e) => {
-            tracing::error!("agentboard-mcp: no se pudo leer el historial: {e:#}");
-            std::process::exit(1);
-        }
-    };
+    serve(
+        std::io::stdin().lock(),
+        std::io::stdout().lock(),
+        history::local_scanner(),
+    );
+}
 
-    let stdin = std::io::stdin();
-    let mut out = std::io::stdout();
+fn serve(
+    mut input: impl BufRead,
+    mut out: impl Write,
+    mut scan: impl FnMut(&mut Connection, bool) -> Result<()>,
+) {
+    let mut history = history::History::default();
     let mut line = String::new();
     loop {
         line.clear();
-        match stdin.lock().read_line(&mut line) {
+        match input.read_line(&mut line) {
             Ok(0) => break, // EOF: el cliente cerró
             Ok(_) => {}
             Err(_) => break,
@@ -40,24 +44,15 @@ fn main() {
             continue;
         }
         let resp = match serde_json::from_str::<Value>(&line) {
-            Ok(req) => handle(&conn, &req),
+            Ok(req) => handle(&req, |name, args| {
+                history.call(name, args, Instant::now(), &mut scan)
+            }),
             Err(_) => Some(error(Value::Null, -32700, "Parse error")),
         };
         if let Some(resp) = resp {
             write_msg(&mut out, &resp);
         }
     }
-}
-
-/// Lee el historial del disco a una base en memoria (una sola vez, al arrancar).
-fn scan() -> Result<Connection> {
-    // Nunca descarga: la caché de la app, sea cual sea su edad, o el catálogo embebido.
-    pricing::source::set_current(pricing::source::startup_catalog(db::data_dir().as_deref()));
-    let mut conn = db::open_in_memory()?;
-    // Mismos precios que la app: los del catálogo vigente.
-    pricing::sync_prices(&conn, &pricing::source::current().catalog)?;
-    ingest::scan_all(&mut conn, &providers::all())?;
-    Ok(conn)
 }
 
 /// `get_prices`: el catálogo vigente, su fecha y el mismo listado que la vista Precios.
@@ -75,7 +70,7 @@ fn prices_response(
 }
 
 /// Enruta un mensaje JSON-RPC. Devuelve `None` para notificaciones (sin `id`, sin respuesta).
-fn handle(conn: &Connection, req: &Value) -> Option<Value> {
+fn handle(req: &Value, run: impl FnOnce(&str, &Value) -> Result<Value>) -> Option<Value> {
     // Sin `id` (o con id null) es una notificación: JSON-RPC 2.0 prohíbe responderla,
     // sea cual sea el método (también un `ping` enviado como notificación).
     let id = req.get("id").filter(|v| !v.is_null()).cloned()?;
@@ -84,7 +79,7 @@ fn handle(conn: &Connection, req: &Value) -> Option<Value> {
         "initialize" => Some(result(Some(id), initialize(req))),
         "ping" => Some(result(Some(id), json!({}))),
         "tools/list" => Some(result(Some(id), json!({ "tools": tools_list() }))),
-        "tools/call" => Some(tools_call(conn, Some(id), req)),
+        "tools/call" => Some(tools_call(Some(id), req, run)),
         // Método desconocido con id: error JSON-RPC.
         _ => Some(error(id, -32601, "Method not found")),
     }
@@ -108,10 +103,14 @@ fn initialize(req: &Value) -> Value {
     })
 }
 
-fn tools_call(conn: &Connection, id: Option<Value>, req: &Value) -> Value {
+fn tools_call(
+    id: Option<Value>,
+    req: &Value,
+    run: impl FnOnce(&str, &Value) -> Result<Value>,
+) -> Value {
     let name = req["params"]["name"].as_str().unwrap_or("");
     let args = &req["params"]["arguments"];
-    match run_tool(conn, name, args) {
+    match run(name, args) {
         // Éxito: el resultado va como texto JSON dentro de `content`.
         Ok(v) => result(
             id,
@@ -120,23 +119,21 @@ fn tools_call(conn: &Connection, id: Option<Value>, req: &Value) -> Value {
         // Error de herramienta: resultado con isError, sin cerrar la conexión.
         Err(e) => result(
             id,
-            json!({ "content": [{ "type": "text", "text": format!("Error: {e}") }], "isError": true }),
+            json!({ "content": [{ "type": "text", "text": format!("Error: {e:#}") }], "isError": true }),
         ),
     }
 }
 
 /// Ejecuta una herramienta y devuelve su JSON de resultado.
 fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
-    let f = || filter_from(args);
+    let zone = tz::system_name();
+    let now = ingest::now_ms();
+    let f = || filter_from(args, now, &zone);
     let by = |g: &str| -> Result<Value> {
         Ok(serde_json::to_value(queries::breakdown(conn, &f()?, g)?)?)
     };
     match name {
-        "get_summary" => Ok(serde_json::to_value(queries::summary(
-            conn,
-            &f()?,
-            ingest::now_ms(),
-        )?)?),
+        "get_summary" => Ok(serde_json::to_value(queries::summary(conn, &f()?, now)?)?),
         "get_cost_by_agent" => by("agent"),
         "get_cost_by_model" => by("model"),
         "get_cost_by_project" => by("project"),
@@ -155,30 +152,30 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
             conn,
             &f()?,
             "day",
-            &tz_name(),
+            &zone,
         )?)?),
         "get_hourly" => Ok(serde_json::to_value(queries::timeseries(
             conn,
             &f()?,
             "hour",
-            &tz_name(),
+            &zone,
         )?)?),
         "list_agents" => Ok(serde_json::to_value(queries::list_agents(conn, &f()?)?)?),
         "list_projects" => Ok(serde_json::to_value(queries::list_projects(conn, &f()?)?)?),
         "get_prices" => prices_response(conn, &f()?, &pricing::source::current()),
-        "get_data_info" => Ok(serde_json::to_value(queries::data_info(conn)?)?),
         "get_insights" => Ok(serde_json::to_value(findings::compute(
             conn,
             &f()?,
-            ingest::now_ms(),
-            &tz_name(),
+            now,
+            &zone,
         )?)?),
         "get_git_overview" => git_overview_tool(
             conn,
             &git::ProcessGit::default(),
             &f()?,
             agentboard_lib::settings::default_path().as_deref(),
-            ingest::now_ms(),
+            now,
+            &zone,
         ),
         "get_projects" => Ok(serde_json::to_value(sessions::list_projects(conn, &f()?)?)?),
         "get_project_detail" => {
@@ -189,7 +186,7 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
                 conn,
                 key,
                 &f()?,
-                &tz_name(),
+                &zone,
             )?)?)
         }
         "get_sessions" => {
@@ -215,12 +212,14 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
 
 /// Construye el `Filter` a partir de los argumentos de la herramienta. Los tipos se
 /// validan: un filtro mal escrito devuelve error, nunca amplía la consulta en silencio.
-fn filter_from(args: &Value) -> Result<queries::Filter> {
+fn filter_from(args: &Value, now: i64, zone: &str) -> Result<queries::Filter> {
     let (from, to) = match args.get("period") {
         None | Some(Value::Null) => (None, None),
         Some(p) => period_range(
             p.as_str()
                 .ok_or_else(|| anyhow!("period debe ser texto: today, 7d, 30d, 60d, 90d o all"))?,
+            now,
+            zone,
         )?,
     };
     let agents = match args.get("agents") {
@@ -266,7 +265,7 @@ fn filter_from(args: &Value) -> Result<queries::Filter> {
 }
 
 /// Traduce un periodo a rango `[from, to)` en epoch ms (últimos N días incluido hoy, hora local).
-fn period_range(p: &str) -> Result<(Option<i64>, Option<i64>)> {
+fn period_range(p: &str, now: i64, zone: &str) -> Result<(Option<i64>, Option<i64>)> {
     let days = match p {
         "today" => 1,
         "7d" => 7,
@@ -276,18 +275,9 @@ fn period_range(p: &str) -> Result<(Option<i64>, Option<i64>)> {
         "all" => return Ok((None, None)),
         other => bail!("periodo desconocido: {other} (usa today, 7d, 30d, 60d, 90d o all)"),
     };
-    // Días de calendario locales: restar múltiplos fijos de 24 h se desalinea al cambiar la hora.
-    let start_day = chrono::Local::now().date_naive() - chrono::Days::new((days - 1) as u64);
-    let start = chrono::Local
-        .from_local_datetime(&start_day.and_hms_opt(0, 0, 0).expect("medianoche válida"))
-        .earliest()
+    let start = tz::period_start(now, days - 1, &tz::parse(zone))
         .ok_or_else(|| anyhow!("no se pudo calcular el inicio del periodo"))?;
-    Ok((Some(start.timestamp_millis()), None))
-}
-
-/// Zona IANA del sistema: agrupa las series por el día local histórico de cada fecha.
-fn tz_name() -> String {
-    agentboard_lib::tz::system_name()
+    Ok((Some(start), None))
 }
 
 /// Esquema del filtro común a casi todas las herramientas.
@@ -295,7 +285,7 @@ fn filter_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "period": { "type": "string", "enum": ["today", "7d", "30d", "60d", "90d", "all"], "description": "Periodo: hoy (desde las 00:00 locales), últimos N días o todo; por defecto, todo." },
+            "period": { "type": "string", "enum": ["today", "7d", "30d", "60d", "90d", "all"], "description": "Periodo: hoy (desde el inicio del día local), últimos N días o todo; por defecto, todo." },
             "agents": { "type": "array", "items": { "type": "string" }, "description": "IDs de agente a incluir; por defecto, todos." },
             "projects": { "type": "array", "items": { "type": "integer" }, "description": "IDs de proyecto a incluir; por defecto, todos." },
             "no_project": { "type": "boolean", "description": "true = solo las sesiones sin proyecto detectado; por defecto, false (todas)." }
@@ -324,7 +314,8 @@ fn tools_list() -> Vec<Value> {
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
         f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, free (gratuito del proveedor), reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
-        json!({ "name": "get_data_info", "description": "Rango de fechas y totales del historial cargado.", "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "get_data_info", "description": "Rango de fechas, totales del historial cargado y hora del último escaneo completado (lastScanCompletedAt, en epoch ms).", "inputSchema": { "type": "object", "properties": {} } }),
+        json!({ "name": "refresh", "description": "Relee los cambios del historial de forma incremental, con un mínimo de 30 segundos entre intentos. Devuelve si se actualizó y la hora del último escaneo completado.", "inputSchema": { "type": "object", "properties": {} } }),
         {
             let mut schema = filter_schema();
             schema["properties"]["limit"] = json!({ "type": "integer", "minimum": 1, "maximum": 500, "description": "Máximo de sesiones (las más recientes); por defecto, 50." });
@@ -349,6 +340,7 @@ fn git_overview_tool(
     filter: &queries::Filter,
     settings_path: Option<&std::path::Path>,
     now: i64,
+    zone: &str,
 ) -> Result<Value> {
     let emails = settings_path
         .map(agentboard_lib::settings::load_from)
@@ -358,12 +350,7 @@ fn git_overview_tool(
         bail!("Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git");
     }
     Ok(serde_json::to_value(git::overview(
-        conn,
-        git,
-        filter,
-        &emails,
-        &tz_name(),
-        now,
+        conn, git, filter, &emails, zone, now,
     )?)?)
 }
 
@@ -387,19 +374,44 @@ fn write_msg(out: &mut impl Write, msg: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agentboard_lib::db;
+    use chrono::TimeZone;
 
-    const DAY_MS: i64 = 86_400_000;
+    fn handle(conn: &Connection, req: &Value) -> Option<Value> {
+        super::handle(req, |name, args| run_tool(conn, name, args))
+    }
+
+    fn tools_call(conn: &Connection, id: Option<Value>, req: &Value) -> Value {
+        super::tools_call(id, req, |name, args| run_tool(conn, name, args))
+    }
+
+    fn filter_from(args: &Value) -> Result<queries::Filter> {
+        super::filter_from(args, ingest::now_ms(), "UTC")
+    }
 
     #[test]
-    fn periodo_se_traduce() {
-        assert_eq!(period_range("all").unwrap(), (None, None));
-        let (from, to) = period_range("7d").unwrap();
-        assert!(from.is_some() && to.is_none());
-        assert!(period_range("xx").is_err());
-        // «Hoy» empieza a las 00:00 locales: como mucho, 24 h antes de ahora.
-        let (today, _) = period_range("today").unwrap();
-        let ahora = chrono::Local::now().timestamp_millis();
-        assert!(today.unwrap() <= ahora && ahora - today.unwrap() < DAY_MS);
+    fn periodos_conformes_con_la_ui_en_cambios_de_hora() {
+        let vectors: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../src/lib/__tests__/period-conformance.json"
+        ))
+        .unwrap();
+        let ms = |date: &str| {
+            chrono::DateTime::parse_from_rfc3339(date)
+                .unwrap()
+                .timestamp_millis()
+        };
+        for case in vectors {
+            let now = ms(case["now"].as_str().unwrap());
+            let period = case["period"].as_str().unwrap();
+            let zone = case["zone"].as_str().unwrap();
+            let from = case["from"].as_str().map(ms);
+            assert_eq!(
+                period_range(period, now, zone).unwrap(),
+                (from, None),
+                "{case}"
+            );
+        }
+        assert!(period_range("xx", 0, "UTC").is_err());
     }
 
     #[test]
@@ -412,6 +424,8 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "get_hourly"));
         assert!(tools.iter().any(|t| t["name"] == "get_prices"));
         assert!(tools.iter().any(|t| t["name"] == "get_git_overview"));
+        let refresh = tools.iter().find(|t| t["name"] == "refresh").unwrap();
+        assert_eq!(refresh["inputSchema"]["properties"], json!({}));
         assert!(tools.iter().all(|t| t["inputSchema"].is_object()));
         // El filtro común anuncia el campo no_project.
         let resumen = tools.iter().find(|t| t["name"] == "get_summary").unwrap();
@@ -706,8 +720,15 @@ mod tests {
         for content in ["{}", r#"{"githubUser":"octocat","githubEmails":[]}"#] {
             let (_dir, path) = settings_file(content);
             let spy = SpyGit::default();
-            let err = git_overview_tool(&conn, &spy, &queries::Filter::default(), Some(&path), 0)
-                .unwrap_err();
+            let err = git_overview_tool(
+                &conn,
+                &spy,
+                &queries::Filter::default(),
+                Some(&path),
+                0,
+                "UTC",
+            )
+            .unwrap_err();
             assert_eq!(
                 err.to_string(),
                 "Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git"
@@ -771,6 +792,7 @@ mod tests {
             &queries::Filter::default(),
             Some(&path),
             now,
+            "UTC",
         )
         .unwrap();
         assert_eq!(overview["repos"], 1);
@@ -807,6 +829,7 @@ mod tests {
             &queries::Filter::default(),
             Some(&path),
             ingest::now_ms(),
+            "UTC",
         )
         .unwrap();
         assert_eq!(v["gitAvailable"], true);

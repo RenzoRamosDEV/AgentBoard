@@ -11,13 +11,8 @@ export interface DashboardData {
   hourly: Point[];
   dailyByAgent: SeriesPoint[];
   dailyByModel: SeriesPoint[];
-  /** Por proyecto, o por rama si hay un solo proyecto seleccionado. */
-  dailyByProject: SeriesPoint[];
-  dailyByTool: SeriesPoint[];
   month: Point[];
   projects: BreakdownRow[];
-  /** Solo con un proyecto seleccionado. */
-  branches: BreakdownRow[] | null;
   models: BreakdownRow[];
   activity: ActivityReport;
   activityDaily: ActivityDay[];
@@ -55,24 +50,23 @@ type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<unknown>;
 export async function loadDashboard<S extends DashboardSection>(
   invoke: Invoke,
   filter: Filter,
-  singleProject: string | null,
   prevFilter: Filter | null,
   monthFrom: number,
   sections: readonly S[],
 ): Promise<DashboardPart<S>> {
-  const { prev, branches, ...rest } = (await invoke("get_dashboard_snapshot", {
-    request: { filter, tz: tzName(), monthFrom, branchView: !!singleProject, previous: prevFilter, sections },
+  const { prev, ...rest } = (await invoke("get_dashboard_snapshot", {
+    request: { filter, tz: tzName(), monthFrom, previous: prevFilter, sections },
   })) as DashboardSnapshot;
   const data: Partial<DashboardData> = { ...rest, filter };
-  const wants = (s: DashboardSection) => (sections as readonly DashboardSection[]).includes(s);
-  // El backend omite estos dos cuando no aplican (sin proyecto único, sin comparación).
-  if (wants("branches")) data.branches = branches ?? null;
-  if (wants("prev")) data.prev = prev && prevFilter ? { ...prev, filter: prevFilter } : null;
+  // El backend omite el periodo anterior cuando no hay comparación.
+  if ((sections as readonly DashboardSection[]).includes("prev")) {
+    data.prev = prev && prevFilter ? { ...prev, filter: prevFilter } : null;
+  }
   return data as DashboardPart<S>;
 }
 
 /** Clave del Resumen en la caché de consultas (los apartados, sin orden ni repetidos). */
-export function dashboardKey(filter: Filter, singleProject: string | null, prevFilter: Filter | null, monthFrom: number, sections: readonly DashboardSection[]): string {
+export function dashboardKey(filter: Filter, prevFilter: Filter | null, monthFrom: number, sections: readonly DashboardSection[]): string {
   const parts = [...new Set(sections)].sort().join(",");
-  return `${filterKey(filter)}|${singleProject ?? ""}|${prevFilter ? filterKey(prevFilter) : "-"}|${monthFrom}|${parts}`;
+  return `${filterKey(filter)}|${prevFilter ? filterKey(prevFilter) : "-"}|${monthFrom}|${parts}`;
 }

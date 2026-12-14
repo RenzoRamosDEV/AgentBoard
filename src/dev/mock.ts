@@ -163,10 +163,9 @@ export function createMockHandler() {
     const a = args as Record<string, unknown>;
     // El Resumen en una petición: los apartados pedidos, como los comandos sueltos.
     if (cmd === "get_dashboard_snapshot") {
-      const r = a.request as { filter: object; tz: string; monthFrom: number; branchView: boolean; previous: object | null; sections: string[] };
+      const r = a.request as { filter: object; tz: string; monthFrom: number; previous: object | null; sections: string[] };
       const q = (c: string, extra: Record<string, unknown> = {}, filter: object = r.filter) => handle(c, { filter, tz: r.tz, ...extra });
       const by = (k: string) => q("get_breakdown", { by: k });
-      const project = r.branchView ? "branch" : "project";
       const all: Record<string, unknown> = {
         summary: q("get_summary"),
         agents: by("agent"),
@@ -174,11 +173,8 @@ export function createMockHandler() {
         hourly: q("get_timeseries", { bucket: "hour" }),
         dailyByAgent: q("get_timeseries_by", { by: "agent" }),
         dailyByModel: q("get_timeseries_by", { by: "model" }),
-        dailyByProject: q("get_timeseries_by", { by: project }),
-        dailyByTool: q("get_timeseries_by", { by: "tool" }),
         month: q("get_timeseries", { bucket: "day" }, { ...r.filter, from: r.monthFrom, to: undefined }),
         projects: by("project"),
-        branches: r.branchView ? by("branch") : null,
         models: by("model"),
         activity: q("get_activity"),
         activityDaily: q("get_activity_daily"),
@@ -191,11 +187,14 @@ export function createMockHandler() {
           ? {
               summary: q("get_summary", {}, r.previous),
               daily: q("get_timeseries", { bucket: "day" }, r.previous),
-              projects: q("get_breakdown", { by: project }, r.previous),
+              projects: q("get_breakdown", { by: "project" }, r.previous),
             }
           : null,
       };
-      // Como el backend: sin los no pedidos ni los que no aplican (ramas, periodo anterior).
+      for (const section of r.sections) {
+        if (!Object.hasOwn(all, section)) throw new Error(`unknown variant \`${section}\``);
+      }
+      // Como el backend: omite lo que no se pide y el periodo anterior sin comparación.
       return Object.fromEntries(r.sections.filter((k) => all[k] != null).map((k) => [k, all[k]]));
     }
     // Un filtro con `to` es el periodo anterior (comparación): cifras algo distintas.

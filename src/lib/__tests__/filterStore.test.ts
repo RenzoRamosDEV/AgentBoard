@@ -125,20 +125,14 @@ describe("almacén de filtro: filtro derivado", () => {
   it("sin ocultos no filtra agentes ni proyectos", () => {
     const d = createFilterStore(fakeStorage()).derive(range, agents, projects);
     expect(d.filter).toEqual({ from: 100, agents: undefined, projects: undefined });
-    expect(d.singleProject).toBeNull();
   });
 
-  it("con ocultos lista los visibles y con un solo proyecto visible da su nombre", () => {
+  it("con ocultos lista los agentes y proyectos visibles", () => {
     const store = createFilterStore(fakeStorage());
     store.toggleAgent("a");
     store.onlyProject(2, [1, 2, 3]);
     const d = store.derive(range, agents, projects);
     expect(d.filter).toEqual({ from: 100, agents: ["b"], projects: [2] });
-    expect(d.singleProject).toBe("p2");
-  });
-
-  it("sin proyectos ocultos no hay proyecto único aunque solo haya uno", () => {
-    expect(createFilterStore(fakeStorage()).derive(range, agents, [project(7)]).singleProject).toBeNull();
   });
 
   it("visibleAgents lista los no ocultos y sin ocultos no filtra", () => {

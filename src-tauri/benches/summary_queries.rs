@@ -56,7 +56,6 @@ fn bench(c: &mut Criterion) {
             filter: filter.clone(),
             tz: common::TZ.into(),
             month_from: common::MONTH_START_MS,
-            branch_view: false,
             previous: None,
             sections: sections.into_iter().collect(),
         };

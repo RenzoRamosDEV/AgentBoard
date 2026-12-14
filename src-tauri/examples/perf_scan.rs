@@ -394,7 +394,6 @@ fn all_history() -> agentboard_lib::snapshot::DashboardRequest {
         filter: queries::Filter::default(),
         tz: common::TZ.to_string(),
         month_from: common::MONTH_START_MS,
-        branch_view: false,
         previous: None,
         sections: agentboard_lib::snapshot::Section::ALL.into_iter().collect(),
     }
@@ -412,7 +411,6 @@ fn last_30_days_request() -> agentboard_lib::snapshot::DashboardRequest {
         filter: f,
         tz: common::TZ.to_string(),
         month_from: common::MONTH_START_MS,
-        branch_view: false,
         previous,
         sections: agentboard_lib::snapshot::Section::ALL.into_iter().collect(),
     }

@@ -49,6 +49,13 @@ describe("datos de ejemplo de los contratos nuevos", () => {
 });
 
 describe("createMockHandler", () => {
+  it.each(["dailyByProject", "dailyByTool", "branches", "sumary"])("rechaza el apartado desconocido %s", (section) => {
+    const handle = createMockHandler();
+    expect(() => handle("get_dashboard_snapshot", {
+      request: { filter: {}, tz: "UTC", monthFrom: 0, previous: null, sections: ["summary", section] },
+    })).toThrow(`unknown variant \`${section}\``);
+  });
+
   it("responde como los mocks instalados, sin IPC", () => {
     const handle = createMockHandler();
     expect((handle("get_settings", {}) as { accent: string }).accent).toBe("#f2a33a");
@@ -57,10 +64,10 @@ describe("createMockHandler", () => {
 
   it("el snapshot devuelve solo los apartados pedidos, como el backend", () => {
     const handle = createMockHandler();
-    const request = (sections: string[], extra: object = {}) => ({ request: { filter: {}, tz: "UTC", monthFrom: 0, branchView: false, previous: null, sections, ...extra } });
+    const request = (sections: string[], previous: object | null = null) => ({ request: { filter: {}, tz: "UTC", monthFrom: 0, previous, sections } });
     expect(Object.keys(handle("get_dashboard_snapshot", request([])) as object)).toEqual([]);
     expect(Object.keys(handle("get_dashboard_snapshot", request(["month", "summary"])) as object).sort()).toEqual(["month", "summary"]);
-    expect(Object.keys(handle("get_dashboard_snapshot", request(["branches", "prev"])) as object)).toEqual([]);
-    expect(Object.keys(handle("get_dashboard_snapshot", request(["branches", "prev"], { branchView: true, previous: { to: 5 } })) as object).sort()).toEqual(["branches", "prev"]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["prev"])) as object)).toEqual([]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["prev"], { to: 5 })) as object)).toEqual(["prev"]);
   });
 });

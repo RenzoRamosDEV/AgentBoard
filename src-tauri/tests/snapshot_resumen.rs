@@ -17,8 +17,7 @@ fn v<T: serde::Serialize>(x: T) -> Value {
     serde_json::to_value(x).unwrap()
 }
 
-/// Lo que devolvían los comandos sueltos que pedía `useDashboardData`, sin los apartados que no
-/// aplican (ramas sin vista por rama, periodo anterior sin comparación): el snapshot los omite.
+/// Lo que devuelven los comandos sueltos, omitiendo el periodo anterior sin comparación.
 fn separately(conn: &Connection, req: &DashboardRequest, now: i64) -> Value {
     let (f, tz) = (&req.filter, req.tz.as_str());
     let by = |k: &str| v(queries::breakdown(conn, f, k).unwrap());
@@ -28,12 +27,11 @@ fn separately(conn: &Connection, req: &DashboardRequest, now: i64) -> Value {
         to: None,
         ..f.clone()
     };
-    let project_key = if req.branch_view { "branch" } else { "project" };
     let prev = req.previous.as_ref().map(|p| {
         json!({
             "summary": v(queries::summary(conn, p, now).unwrap()),
             "daily": v(queries::timeseries(conn, p, "day", tz).unwrap()),
-            "projects": v(queries::breakdown(conn, p, project_key).unwrap()),
+            "projects": v(queries::breakdown(conn, p, "project").unwrap()),
         })
     });
     let mut all = json!({
@@ -43,11 +41,8 @@ fn separately(conn: &Connection, req: &DashboardRequest, now: i64) -> Value {
         "hourly": v(queries::timeseries(conn, f, "hour", tz).unwrap()),
         "dailyByAgent": series_by("agent"),
         "dailyByModel": series_by("model"),
-        "dailyByProject": series_by(project_key),
-        "dailyByTool": series_by("tool"),
         "month": v(queries::timeseries(conn, &month, "day", tz).unwrap()),
         "projects": by("project"),
-        "branches": if req.branch_view { by("branch") } else { Value::Null },
         "models": by("model"),
         "activity": v(insights::activity(conn, f).unwrap()),
         "activityDaily": v(insights::activity_daily(conn, f, tz).unwrap()),
@@ -73,31 +68,28 @@ fn check_all(conn: &Connection, what: &str) {
             to: Some(from),
             ..f.clone()
         });
-        for branch_view in [false, true] {
-            for previous in [None, previous.clone()] {
-                let req = DashboardRequest {
-                    filter: f.clone(),
-                    tz: common::TZ.to_string(),
-                    month_from: common::MONTH_START_MS,
-                    branch_view,
-                    previous,
-                    sections: Section::ALL.into_iter().collect(),
-                };
-                let got = v(snapshot::dashboard(conn, &req, now).unwrap());
-                let expected = separately(conn, &req, now);
-                if let Err(diff) = common::compare_json(&expected, &got) {
-                    panic!("{what}, filtro {name}, ramas {branch_view}: {diff}");
-                }
-                check_each_section(conn, &req, now, &got, what);
-                checked += 1;
+        for previous in std::iter::once(None).chain(previous.map(Some)) {
+            let req = DashboardRequest {
+                filter: f.clone(),
+                tz: common::TZ.to_string(),
+                month_from: common::MONTH_START_MS,
+                previous,
+                sections: Section::ALL.into_iter().collect(),
+            };
+            let got = v(snapshot::dashboard(conn, &req, now).unwrap());
+            let expected = separately(conn, &req, now);
+            if let Err(diff) = common::compare_json(&expected, &got) {
+                panic!("{what}, filtro {name}: {diff}");
             }
+            check_each_section(conn, &req, now, &got, what);
+            checked += 1;
         }
     }
     assert!(checked >= 8, "{checked}");
 }
 
 /// Cada apartado pedido solo: el resultado trae solo ese apartado, igual que en el completo
-/// (o nada si el completo no lo trae: ramas sin vista por rama, periodo anterior sin comparación).
+/// (o nada para el periodo anterior si el completo no trae comparación).
 fn check_each_section(
     conn: &Connection,
     req: &DashboardRequest,

@@ -24,11 +24,8 @@ pub enum Section {
     Hourly,
     DailyByAgent,
     DailyByModel,
-    DailyByProject,
-    DailyByTool,
     Month,
     Projects,
-    Branches,
     Models,
     Activity,
     ActivityDaily,
@@ -41,18 +38,15 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 20] = [
+    pub const ALL: [Section; 17] = [
         Section::Summary,
         Section::Agents,
         Section::Daily,
         Section::Hourly,
         Section::DailyByAgent,
         Section::DailyByModel,
-        Section::DailyByProject,
-        Section::DailyByTool,
         Section::Month,
         Section::Projects,
-        Section::Branches,
         Section::Models,
         Section::Activity,
         Section::ActivityDaily,
@@ -66,16 +60,14 @@ impl Section {
 }
 
 /// Lo que pide una pantalla del Resumen: el filtro, la zona de la interfaz, el inicio del mes en
-/// curso (lo calcula la interfaz en su hora local), si las series por proyecto van por rama (un
-/// solo proyecto elegido), el periodo anterior de la comparación y los apartados que lee.
+/// curso (lo calcula la interfaz en su hora local), el periodo anterior de la comparación y los
+/// apartados que lee.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardRequest {
     pub filter: Filter,
     pub tz: String,
     pub month_from: i64,
-    #[serde(default)]
-    pub branch_view: bool,
     #[serde(default)]
     pub previous: Option<Filter>,
     /// Ordenados y sin repetir, así la clave de la caché no depende del orden de la petición.
@@ -108,18 +100,10 @@ pub struct DashboardSnapshot {
     pub daily_by_agent: Option<Vec<SeriesPoint>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub daily_by_model: Option<Vec<SeriesPoint>>,
-    /// Por proyecto, o por rama con `branch_view`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub daily_by_project: Option<Vec<SeriesPoint>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub daily_by_tool: Option<Vec<SeriesPoint>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub month: Option<Vec<Point>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projects: Option<Vec<BreakdownRow>>,
-    /// Solo con `branch_view`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branches: Option<Vec<BreakdownRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<BreakdownRow>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,7 +146,6 @@ fn dashboard_with(
     let tx = conn.unchecked_transaction()?;
     let (f, tz) = (&req.filter, req.tz.as_str());
     let wants = |s: Section| req.sections.contains(&s);
-    let project_key = if req.branch_view { "branch" } else { "project" };
     let by = |on: Section, key: &str| when(wants(on), || queries::breakdown(&tx, f, key));
     let series = |on: Section, filter: &Filter, bucket: &str| {
         when(wants(on), || queries::timeseries(&tx, filter, bucket, tz))
@@ -183,14 +166,9 @@ fn dashboard_with(
     between();
     let daily_by_agent = series_by(Section::DailyByAgent, "agent")?;
     let daily_by_model = series_by(Section::DailyByModel, "model")?;
-    let daily_by_project = series_by(Section::DailyByProject, project_key)?;
-    let daily_by_tool = series_by(Section::DailyByTool, "tool")?;
     between();
     let month = series(Section::Month, &month, "day")?;
     let projects = by(Section::Projects, "project")?;
-    let branches = when(wants(Section::Branches) && req.branch_view, || {
-        queries::breakdown(&tx, f, "branch")
-    })?;
     let models = by(Section::Models, "model")?;
     between();
     // `turn_stats` una sola vez para los dos apartados de actividad, y solo si se pide alguno.
@@ -220,7 +198,7 @@ fn dashboard_with(
         (Some(p), true) => Some(PreviousSnapshot {
             summary: queries::summary(&tx, p, now)?,
             daily: queries::timeseries(&tx, p, "day", tz)?,
-            projects: queries::breakdown(&tx, p, project_key)?,
+            projects: queries::breakdown(&tx, p, "project")?,
         }),
         _ => None,
     };
@@ -232,11 +210,8 @@ fn dashboard_with(
         hourly,
         daily_by_agent,
         daily_by_model,
-        daily_by_project,
-        daily_by_tool,
         month,
         projects,
-        branches,
         models,
         activity,
         activity_daily,
@@ -281,7 +256,6 @@ mod tests {
             filter: Filter::default(),
             tz: "UTC".into(),
             month_from: 0,
-            branch_view: false,
             previous: None,
             sections: Section::ALL.into_iter().collect(),
         }
@@ -374,7 +348,6 @@ mod tests {
     fn cada_apartado_pedido_solo_es_igual_al_del_snapshot_completo() {
         let (_dir, storage) = on_disk();
         let mut req = request();
-        req.branch_view = true;
         req.previous = Some(Filter::default());
         let full = serde_json::to_value(dashboard(&storage.writer, &req, 5000).unwrap()).unwrap();
         for section in Section::ALL {
@@ -401,18 +374,13 @@ mod tests {
     }
 
     #[test]
-    fn ramas_y_periodo_anterior_solo_si_se_piden_y_aplican() {
+    fn periodo_anterior_solo_si_se_pide_y_aplica() {
         let (_dir, storage) = on_disk();
         let w = &storage.writer;
-        let both = [Section::Branches, Section::Prev];
-        assert!(keys(&dashboard(w, &only(&both), 5000).unwrap()).is_empty());
-        let mut req = only(&both);
-        req.branch_view = true;
+        let mut req = only(&[Section::Prev]);
+        assert!(keys(&dashboard(w, &req, 5000).unwrap()).is_empty());
         req.previous = Some(Filter::default());
-        assert_eq!(
-            keys(&dashboard(w, &req, 5000).unwrap()),
-            ["branches", "prev"]
-        );
+        assert_eq!(keys(&dashboard(w, &req, 5000).unwrap()), ["prev"]);
         req.sections.clear();
         assert!(keys(&dashboard(w, &req, 5000).unwrap()).is_empty());
     }
@@ -461,6 +429,25 @@ mod tests {
     }
 
     #[test]
+    fn los_apartados_retirados_se_rechazan_como_desconocidos() {
+        for section in ["dailyByProject", "dailyByTool", "branches"] {
+            let request = serde_json::json!({
+                "filter": {},
+                "tz": "UTC",
+                "monthFrom": 0,
+                "sections": ["summary", section],
+            });
+            let error = serde_json::from_value::<DashboardRequest>(request).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("unknown variant `{section}`")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
     fn la_cache_distingue_los_apartados_pero_no_su_orden() {
         let (_dir, storage) = on_disk();
         let cache = crate::result_cache::ResultCache::default();
@@ -487,7 +474,6 @@ mod tests {
         assert_eq!(crate::insights::turn_stats_calls() - before, 1);
         let mut req = request();
         req.previous = Some(Filter::default());
-        req.branch_view = true;
         let before = crate::insights::turn_stats_calls();
         dashboard(&storage.writer, &req, 5000).unwrap();
         assert_eq!(crate::insights::turn_stats_calls() - before, 1);

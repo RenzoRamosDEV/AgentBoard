@@ -1,8 +1,12 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tauriConfig from "./src-tauri/tauri.conf.json" with { type: "json" };
 
 const host = process.env.TAURI_DEV_HOST;
+const devCsp = Object.entries(tauriConfig.app.security.devCsp)
+  .map(([directive, sources]) => [directive, ...sources].join(" "))
+  .join("; ");
 
 // https://v2.tauri.app/start/frontend/vite/
 export default defineConfig(({ mode }) => ({
@@ -10,7 +14,11 @@ export default defineConfig(({ mode }) => ({
   // La build `perf` usa la variante de React con `Profiler` activo (en producción no mide).
   resolve: mode === "perf" ? { alias: { "react-dom/client": "react-dom/profiling" } } : undefined,
   clearScreen: false,
+  // La carga de módulos funciona sin el fallback de precarga que usa fetch.
+  build: { modulePreload: { polyfill: false } },
   server: {
+    // En desarrollo el webview navega directamente a Vite.
+    headers: { "Content-Security-Policy": devCsp },
     port: 1420,
     strictPort: true,
     host: host || false,

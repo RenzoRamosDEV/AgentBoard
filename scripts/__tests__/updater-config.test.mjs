@@ -28,8 +28,16 @@ describe("configuración del updater", () => {
     expect(conf.plugins.updater.windows.installMode).toBe("passive");
   });
 
-  it("las ventanas pueden comprobar, descargar y reiniciar", () => {
-    const caps = json("capabilities/default.json");
-    expect(caps.permissions).toEqual(expect.arrayContaining(["updater:default", "process:allow-restart"]));
+  it("solo la ventana principal puede comprobar, instalar y reiniciar", () => {
+    const main = json("capabilities/default.json");
+    const panel = json("capabilities/panel.json");
+    expect(main.windows).toEqual(["main"]);
+    expect(main.permissions).toEqual(expect.arrayContaining([
+      "updater:allow-check",
+      "updater:allow-download-and-install",
+      "process:allow-restart",
+    ]));
+    expect(panel.windows).toEqual(["panel"]);
+    expect(panel.permissions).toEqual(["core:event:allow-listen", "core:event:allow-unlisten"]);
   });
 });

@@ -123,8 +123,14 @@ export function GithubPanel({ openSettings }: { openSettings: (section: string) 
   } else if (q.data === undefined) body = <Skeleton height={260} />;
   else body = q.data ? <Profile p={q.data} /> : connect;
   return (
-    <aside className="gh-panel" aria-label="GitHub">
-      <Card title="GitHub">{body}</Card>
+    <aside className="gh-panel" aria-labelledby="gh-panel-title">
+      <header className="screen-head">
+        <div className="screen-titles">
+          <h2 id="gh-panel-title">GitHub</h2>
+          <p className="screen-question">{t("Tu actividad en GitHub")}</p>
+        </div>
+      </header>
+      <Card>{body}</Card>
     </aside>
   );
 }

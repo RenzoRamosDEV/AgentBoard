@@ -5,6 +5,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { GithubPanel } from "../GithubPanel";
 import { resetAll } from "../../__tests__/harness";
 import type { GithubProfile } from "../../../lib/api";
+import { setLang } from "../../../lib/i18n";
 
 const NOW = new Date(2026, 11, 12, 12).getTime();
 beforeEach(() => {
@@ -105,6 +106,32 @@ describe("Panel de GitHub", () => {
   it("caché antigua", async () => {
     mount(() => ({ ...profile, stale: true, fetchedAt: NOW - 2 * 3_600_000 }));
     expect(await screen.findByText("Sin conexión · actualizado hace 2 h")).toBeTruthy();
+  });
+
+  it("cabecera de pantalla «GitHub» que nombra el panel, sin título de tarjeta duplicado", async () => {
+    mount(() => profile);
+    await screen.findByText("The Octocat");
+    const p = panel();
+    const heading = within(p).getByRole("heading", { level: 2, name: "GitHub" });
+    expect(p.getAttribute("aria-labelledby")).toBe(heading.id);
+    expect(heading.closest(".screen-titles")).not.toBeNull();
+    const sub = heading.nextElementSibling!;
+    expect(sub.className).toBe("screen-question");
+    expect(sub.textContent).toBe("Tu actividad en GitHub");
+    const card = p.querySelector(".card")!;
+    expect(heading.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(card.querySelector(".card-title")).toBeNull();
+    expect(within(p).getAllByRole("heading", { name: "GitHub" })).toHaveLength(1);
+  });
+
+  it.each([
+    ["en", "Your GitHub activity"],
+    ["pt", "Sua atividade no GitHub"],
+    ["fr", "Votre activité sur GitHub"],
+  ] as const)("subtítulo traducido (%s)", async (lang, text) => {
+    setLang(lang);
+    mount(() => profile);
+    expect(await screen.findByText(text)).toBeTruthy();
   });
 
   it.each([

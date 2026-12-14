@@ -55,6 +55,7 @@ const en: Dict = {
   // Apartados
   Resumen: "Overview",
   "Todo de un vistazo": "Everything at a glance",
+  "Tu actividad en GitHub": "Your GitHub activity",
   "¿Cuánto gasto cada día?": "How much do I spend each day?",
   "¿Qué agente uso más?": "Which agent do I use most?",
   "¿En qué se va el gasto?": "Where does the spend go?",
@@ -497,6 +498,7 @@ const pt: Dict = {
   Cancelar: "Cancelar",
   Resumen: "Resumo",
   "Todo de un vistazo": "Tudo de relance",
+  "Tu actividad en GitHub": "Sua atividade no GitHub",
   "¿Cuánto gasto cada día?": "Quanto gasto por dia?",
   "¿Qué agente uso más?": "Qual agente uso mais?",
   "¿En qué se va el gasto?": "Para onde vai o gasto?",
@@ -934,6 +936,7 @@ const fr: Dict = {
   Cancelar: "Annuler",
   Resumen: "Résumé",
   "Todo de un vistazo": "Tout en un coup d'œil",
+  "Tu actividad en GitHub": "Votre activité sur GitHub",
   "¿Cuánto gasto cada día?": "Combien je dépense chaque jour ?",
   "¿Qué agente uso más?": "Quel agent j'utilise le plus ?",
   "¿En qué se va el gasto?": "Où part la dépense ?",

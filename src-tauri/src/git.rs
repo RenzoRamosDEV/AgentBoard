@@ -319,9 +319,9 @@ impl Budget {
     }
 }
 
-/// `overview_within` sin plazo y con la conexión dada (el servidor MCP no tiene otras pantallas
-/// esperando lectores).
-pub fn overview(
+/// `overview_within` sin plazo para las pruebas que no dependen del reloj.
+#[cfg(test)]
+pub(crate) fn overview(
     conn: &Connection,
     git: &dyn GitCli,
     filter: &Filter,

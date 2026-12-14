@@ -179,6 +179,7 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
             &f()?,
             agentboard_lib::settings::default_path().as_deref(),
             ingest::now_ms(),
+            git::Budget::starting_now,
         ),
         "get_projects" => Ok(serde_json::to_value(sessions::list_projects(conn, &f()?)?)?),
         "get_project_detail" => {
@@ -320,7 +321,7 @@ fn tools_list() -> Vec<Value> {
         f("get_daily", "Serie diaria: coste, llamadas, sesiones y tokens por día."),
         f("get_hourly", "Serie por horas (hora local): coste, llamadas, sesiones y tokens por hora; pensada para periodos cortos como today o 7d."),
         f("get_insights", "Avisos automáticos del periodo (compactaciones, modelo caro en tareas sencillas, herramientas que fallan, picos de gasto, caída del cache hit), del más grave al menos."),
-        f("get_git_overview", "Coste en IA por rama y por commit de los repos git locales de los proyectos (lee git en modo solo lectura): KPIs, serie diaria, ramas con su estado y últimos commits con su coste. Solo cuenta los commits de los emails de la cuenta de GitHub conectada en AgentBoard; sin cuenta conectada responde con un error que pide conectarla."),
+        f("get_git_overview", "Coste en IA por rama y por commit de los repos git locales de los proyectos (lee git en modo solo lectura): KPIs, serie diaria, ramas con su estado y últimos commits con su coste. Si se agota el plazo, devuelve un informe parcial y lista en unread los proyectos que quedaron por leer. Solo cuenta los commits de los emails de la cuenta de GitHub conectada en AgentBoard; sin cuenta conectada responde con un error que pide conectarla."),
         f("list_agents", "Agentes detectados en esta máquina, con su coste y carpeta de logs."),
         f("list_projects", "Proyectos detectados, con su coste."),
         f("get_prices", "Catálogo de precios vigente (catalog: cache o snapshot, y updatedAt en epoch ms) y precios por modelo (entrada, salida, lectura de caché y escritura a 5 min y 1 h, USD por millón de tokens) con su origen (litellm, snapshot, manual, modelsdev, local, free (gratuito del proveedor), reported o missing) y su uso en el periodo: los modelos usados, primero los que no tienen precio."),
@@ -349,6 +350,7 @@ fn git_overview_tool(
     filter: &queries::Filter,
     settings_path: Option<&std::path::Path>,
     now: i64,
+    start_budget: impl FnOnce(std::time::Duration) -> git::Budget,
 ) -> Result<Value> {
     let emails = settings_path
         .map(agentboard_lib::settings::load_from)
@@ -357,13 +359,15 @@ fn git_overview_tool(
     if emails.is_empty() {
         bail!("Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git");
     }
-    Ok(serde_json::to_value(git::overview(
+    let budget = start_budget(git::REPORT_BUDGET);
+    Ok(serde_json::to_value(git::overview_within(
         conn,
         git,
         filter,
         &emails,
         &tz_name(),
         now,
+        &budget,
     )?)?)
 }
 
@@ -411,7 +415,11 @@ mod tests {
         assert!(tools.iter().any(|t| t["name"] == "get_summary"));
         assert!(tools.iter().any(|t| t["name"] == "get_hourly"));
         assert!(tools.iter().any(|t| t["name"] == "get_prices"));
-        assert!(tools.iter().any(|t| t["name"] == "get_git_overview"));
+        let git = tools
+            .iter()
+            .find(|t| t["name"] == "get_git_overview")
+            .unwrap();
+        assert!(git["description"].as_str().unwrap().contains("unread"));
         assert!(tools.iter().all(|t| t["inputSchema"].is_object()));
         // El filtro común anuncia el campo no_project.
         let resumen = tools.iter().find(|t| t["name"] == "get_summary").unwrap();
@@ -679,7 +687,7 @@ mod tests {
         assert_eq!(resp["result"]["isError"], true);
     }
 
-    /// `GitCli` que anota cada invocación y no responde nada.
+    /// `GitCli` que anota cada invocación y agota el tiempo del proceso.
     #[derive(Default)]
     struct SpyGit(std::sync::Mutex<Vec<Vec<String>>>);
 
@@ -689,7 +697,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(args.iter().map(|a| a.to_string()).collect());
-            Err(git::GitError::Failed(String::new()))
+            Err(git::GitError::Timeout)
         }
     }
 
@@ -701,13 +709,82 @@ mod tests {
     }
 
     #[test]
+    fn el_resumen_de_git_devuelve_unread_al_agotar_el_plazo() {
+        use std::{sync::Arc, time::Duration};
+
+        let conn = db::open_in_memory().unwrap();
+        conn.execute("INSERT INTO agents VALUES ('a','A','/',0)", [])
+            .unwrap();
+        let repos = tempfile::tempdir().unwrap();
+        for (id, name) in [(1, "primero"), (2, "segundo")] {
+            let root = repos.path().join(id.to_string());
+            std::fs::create_dir(&root).unwrap();
+            conn.execute(
+                "INSERT INTO projects (id,name,cwd,repo_root) VALUES (?1,?2,?3,?3)",
+                rusqlite::params![id, name, root.to_str().unwrap()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO sessions (id,agent_id,project_id,started_at,ended_at)
+                 VALUES (?1,'a',?2,0,0)",
+                rusqlite::params![name, id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO calls (message_id,session_id,ts,model) VALUES (?1,?1,0,'x')",
+                [name],
+            )
+            .unwrap();
+        }
+
+        let (_dir, path) = settings_file(r#"{"githubEmails":["yo@x.com"]}"#);
+        let spy = Arc::new(SpyGit::default());
+        let observed_git = Arc::clone(&spy);
+        let deadline = git::REPORT_BUDGET;
+        let report = git_overview_tool(
+            &conn,
+            spy.as_ref(),
+            &queries::Filter::default(),
+            Some(&path),
+            0,
+            |limit| {
+                git::Budget::new(
+                    Box::new(move || {
+                        if observed_git.0.lock().unwrap().is_empty() {
+                            deadline - Duration::from_millis(1)
+                        } else {
+                            deadline
+                        }
+                    }),
+                    limit,
+                )
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report["unread"], json!(["segundo"]));
+        assert_eq!(
+            report["skipped"],
+            json!([{"project": "primero", "reason": "timeout"}])
+        );
+        assert_eq!(spy.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
     fn sin_emails_de_la_cuenta_el_resumen_de_git_pide_conectar_sin_lanzar_git() {
         let conn = base_sembrada();
         for content in ["{}", r#"{"githubUser":"octocat","githubEmails":[]}"#] {
             let (_dir, path) = settings_file(content);
             let spy = SpyGit::default();
-            let err = git_overview_tool(&conn, &spy, &queries::Filter::default(), Some(&path), 0)
-                .unwrap_err();
+            let err = git_overview_tool(
+                &conn,
+                &spy,
+                &queries::Filter::default(),
+                Some(&path),
+                0,
+                git::Budget::starting_now,
+            )
+            .unwrap_err();
             assert_eq!(
                 err.to_string(),
                 "Conecta tu cuenta de GitHub en AgentBoard para ver el resumen de Git"
@@ -771,6 +848,7 @@ mod tests {
             &queries::Filter::default(),
             Some(&path),
             now,
+            git::Budget::starting_now,
         )
         .unwrap();
         assert_eq!(overview["repos"], 1);
@@ -807,10 +885,12 @@ mod tests {
             &queries::Filter::default(),
             Some(&path),
             ingest::now_ms(),
+            git::Budget::starting_now,
         )
         .unwrap();
         assert_eq!(v["gitAvailable"], true);
         assert_eq!(v["repos"], 0);
         assert!(v["commitsLatest"].is_array());
+        assert_eq!(v["unread"], json!([]));
     }
 }

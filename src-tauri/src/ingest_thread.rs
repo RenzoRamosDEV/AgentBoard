@@ -34,8 +34,11 @@ pub enum Job {
     Scan(Origen),
     /// Relectura dirigida de los archivos que avisó el vigilante.
     Rescan(BTreeSet<PathBuf>),
-    /// Sincroniza `prices` con el catálogo vigente (tras cambiarlo).
-    SincronizarPrecios(Option<Reply>),
+    /// Sincroniza los precios con el catálogo candidato o con el vigente.
+    SincronizarPrecios {
+        candidate: Option<CatalogState>,
+        reply: Option<Reply>,
+    },
     /// Vacía la caché (en el modo pedido o, sin él, el actual) y vuelve a leer todos los logs.
     Reconstruir(Option<CacheMode>, Option<Reply>),
 }
@@ -78,17 +81,24 @@ impl IngestHandle {
     /// Sincroniza los precios con el catálogo vigente y espera a que estén confirmados (bloquea:
     /// desde un comando, dentro de `spawn_blocking`).
     pub fn sync_prices(&self) -> Result<(), String> {
+        self.send_price_job(None)
+    }
+
+    /// Confirma los precios y costes y publica el catálogo en el propio escritor.
+    pub fn apply_catalog(&self, candidate: CatalogState) -> Result<(), String> {
+        self.send_price_job(Some(candidate))
+    }
+
+    fn send_price_job(&self, candidate: Option<CatalogState>) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
         self.0
-            .send(Job::SincronizarPrecios(Some(tx)))
+            .send(Job::SincronizarPrecios {
+                candidate,
+                reply: Some(tx),
+            })
             .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
         rx.recv()
             .map_err(|_| "el hilo de ingesta no respondió".to_string())?
-    }
-
-    /// Encola la sincronización de los precios con el catálogo vigente, sin esperar.
-    pub fn catalog_changed(&self) {
-        let _ = self.0.send(Job::SincronizarPrecios(None));
     }
 
     /// Reconstruye la caché en `mode` (o en el actual) y espera a que esté vacía y lista; el
@@ -143,6 +153,10 @@ impl CatalogSync {
     /// Sincroniza en `conn` y devuelve si escribió algo o si el catálogo es otro.
     fn sync(&mut self, conn: &Connection) -> Result<bool> {
         let catalog = (self.current)();
+        self.sync_state(conn, &catalog)
+    }
+
+    fn sync_state(&mut self, conn: &Connection, catalog: &CatalogState) -> Result<bool> {
         let wrote = crate::pricing::sync_prices(conn, &catalog.catalog)?;
         let changed = catalog.status() != self.synced;
         self.synced = catalog.status();
@@ -208,7 +222,7 @@ struct Between<'a> {
     catalog: &'a mut CatalogSync,
     generation: &'a DataGeneration,
     deferred: &'a mut VecDeque<Job>,
-    on_change: &'a mut dyn FnMut(u64, &Touched),
+    on_change: &'a mut OnChange,
 }
 
 impl Between<'_> {
@@ -229,11 +243,14 @@ impl BatchHooks for Between<'_> {
     fn waiting(&mut self, conn: &mut Connection) -> Result<()> {
         while let Ok(job) = self.rx.try_recv() {
             match job {
-                Job::SincronizarPrecios(reply) => {
-                    if sync_catalog(self.catalog, conn, reply) {
-                        self.changed(&Touched::everything());
-                    }
-                }
+                Job::SincronizarPrecios { candidate, reply } => sync_catalog(
+                    self.catalog,
+                    conn,
+                    candidate,
+                    reply,
+                    self.generation,
+                    self.on_change,
+                ),
                 other => self.deferred.push_back(other),
             }
         }
@@ -241,18 +258,33 @@ impl BatchHooks for Between<'_> {
     }
 }
 
-/// Sincroniza los precios con el catálogo vigente, responde si se pidió y devuelve si hay que
-/// avisar del cambio.
-fn sync_catalog(catalog: &mut CatalogSync, conn: &Connection, reply: Option<Reply>) -> bool {
-    let result = catalog.sync(conn);
-    if let Err(e) = &result {
-        tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}");
+/// Aplica el candidato antes de publicarlo. Avisa de los cambios antes de responder, para que
+/// las consultas iniciadas tras la respuesta usen la nueva generación.
+fn sync_catalog(
+    catalog: &mut CatalogSync,
+    conn: &Connection,
+    candidate: Option<CatalogState>,
+    reply: Option<Reply>,
+    generation: &DataGeneration,
+    on_change: &mut OnChange,
+) {
+    let result = match candidate {
+        Some(state) => catalog
+            .sync_state(conn, &state)
+            .inspect(|_| crate::pricing::source::set_current(state)),
+        None => catalog.sync(conn),
+    };
+    match &result {
+        Ok(true) => {
+            generation.bump();
+            on_change(generation.get(), &Touched::everything());
+        }
+        Ok(false) => {}
+        Err(e) => tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}"),
     }
-    let changed = matches!(result, Ok(true));
     if let Some(reply) = reply {
         let _ = reply.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
     }
-    changed
 }
 
 /// Vacía la caché: crea la base nueva (borrando antes los archivos si había caché en disco),
@@ -364,10 +396,15 @@ fn run(
         let mut pending = match job {
             Job::Scan(origen) => Pending::Full(origen),
             Job::Rescan(paths) => Pending::Paths(paths),
-            Job::SincronizarPrecios(reply) => {
-                if sync_catalog(&mut state.catalog, &state.storage.writer, reply) {
-                    state.changed(generation, &Touched::everything());
-                }
+            Job::SincronizarPrecios { candidate, reply } => {
+                sync_catalog(
+                    &mut state.catalog,
+                    &state.storage.writer,
+                    candidate,
+                    reply,
+                    generation,
+                    &mut *state.on_change,
+                );
                 continue;
             }
             Job::Reconstruir(mode, reply) => {
@@ -391,11 +428,14 @@ fn run(
             match job {
                 Job::Scan(o) => pending = pending.absorb(Pending::Full(o)),
                 Job::Rescan(paths) => pending = pending.absorb(Pending::Paths(paths)),
-                Job::SincronizarPrecios(reply) => {
-                    if sync_catalog(&mut state.catalog, &state.storage.writer, reply) {
-                        state.changed(generation, &Touched::everything());
-                    }
-                }
+                Job::SincronizarPrecios { candidate, reply } => sync_catalog(
+                    &mut state.catalog,
+                    &state.storage.writer,
+                    candidate,
+                    reply,
+                    generation,
+                    &mut *state.on_change,
+                ),
                 other => later.push_back(other),
             }
         }
@@ -1057,13 +1097,21 @@ mod tests {
             )
             .unwrap();
         let (tx, rx) = mpsc::channel();
-        let handle = spawn(writer, fake(&fx), Default::default(), move |origen, _| {
+        let generation = Arc::new(DataGeneration::default());
+        let handle = spawn(writer, fake(&fx), generation.clone(), move |origen, _| {
             tx.send(origen).unwrap();
         });
+        let current = crate::pricing::source::current();
+        let candidate = CatalogState {
+            updated_at: current.updated_at + 1,
+            ..(*current).clone()
+        };
         assert!(
-            handle.sync_prices().is_err(),
+            handle.apply_catalog(candidate).is_err(),
             "el precio sin uso no se puede borrar"
         );
+        assert_eq!(crate::pricing::source::current().status(), current.status());
+        assert_eq!(generation.get(), 0);
         handle.request(Origen::Vigilante);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
         assert_eq!(calls(&fx), 1);
@@ -1090,7 +1138,11 @@ mod tests {
         };
         let (tx, rx) = mpsc::channel();
         for _ in 0..4 {
-            tx.send(Job::SincronizarPrecios(None)).unwrap();
+            tx.send(Job::SincronizarPrecios {
+                candidate: None,
+                reply: None,
+            })
+            .unwrap();
         }
         drop(tx);
         let changes = Arc::new(Mutex::new(Vec::new()));

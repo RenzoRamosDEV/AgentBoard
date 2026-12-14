@@ -54,13 +54,12 @@ pub fn run() {
             let storage = db::Storage::open(mode)?;
             // Mismo catálogo que el servidor MCP (la caché sea cual sea su edad o el embebido): con
             // una base existente solo se tocan los precios que cambiaron.
-            pricing::source::set_current(pricing::source::startup_catalog(
-                db::data_dir().as_deref(),
-            ));
-            if let Err(e) =
-                pricing::sync_prices(&storage.writer, &pricing::source::current().catalog)
-            {
-                tracing::warn!("agentboard: no se pudieron sincronizar los precios: {e:#}");
+            let catalog = pricing::source::startup_catalog(db::data_dir().as_deref());
+            match pricing::sync_prices(&storage.writer, &catalog.catalog) {
+                Ok(_) => pricing::source::set_current(catalog),
+                Err(e) => {
+                    tracing::warn!("agentboard: no se pudieron sincronizar los precios: {e:#}");
+                }
             }
             let readers: commands::Readers =
                 Arc::new(RwLock::new(Arc::new(storage.readers(db::ReadPool::SIZE)?)));

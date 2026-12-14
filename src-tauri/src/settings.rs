@@ -271,9 +271,6 @@ fn write_document(path: &Path, document: &impl Serialize) -> Result<()> {
                 bail!("los ajustes son de solo lectura");
             }
             temporary.as_file().set_permissions(permissions)?;
-            #[cfg(windows)]
-            copy_windows_dacl(path, temporary.path())
-                .context("no se pudieron conservar los permisos de los ajustes")?;
         }
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
@@ -282,86 +279,6 @@ fn write_document(path: &Path, document: &impl Serialize) -> Result<()> {
     temporary.as_file().sync_all()?;
     fs::rename(temporary.into_temp_path(), path)
         .with_context(|| format!("no se pudo reemplazar {}", path.display()))?;
-    Ok(())
-}
-
-#[cfg(windows)]
-fn copy_windows_dacl(source: &Path, destination: &Path) -> std::io::Result<()> {
-    use std::{io, os::windows::ffi::OsStrExt, ptr};
-    use windows_sys::Win32::{
-        Foundation::{LocalFree, ERROR_NOT_SUPPORTED, ERROR_SUCCESS},
-        Security::{
-            Authorization::{GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT},
-            GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
-            PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
-            UNPROTECTED_DACL_SECURITY_INFORMATION,
-        },
-    };
-
-    struct Descriptor(PSECURITY_DESCRIPTOR);
-
-    impl Drop for Descriptor {
-        fn drop(&mut self) {
-            // GetNamedSecurityInfoW entrega un descriptor asignado con LocalAlloc.
-            unsafe { LocalFree(self.0) };
-        }
-    }
-
-    let wide = |path: &Path| -> io::Result<Vec<u16>> {
-        Ok(fs::canonicalize(path)?
-            .as_os_str()
-            .encode_wide()
-            .chain([0])
-            .collect())
-    };
-    let source = wide(source)?;
-    let destination = wide(destination)?;
-    let mut descriptor = ptr::null_mut();
-    let mut dacl = ptr::null_mut();
-    // Los punteros de salida viven hasta liberar el descriptor.
-    let error = unsafe {
-        GetNamedSecurityInfoW(
-            source.as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            &mut dacl,
-            ptr::null_mut(),
-            &mut descriptor,
-        )
-    };
-    match error {
-        ERROR_SUCCESS => {}
-        ERROR_NOT_SUPPORTED => return Ok(()),
-        error => return Err(io::Error::from_raw_os_error(error as i32)),
-    }
-    let descriptor = Descriptor(descriptor);
-    let (mut control, mut revision) = (0, 0);
-    // El descriptor original sigue vivo y Windows escribe el control y la revisión.
-    if unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let inheritance = if control & SE_DACL_PROTECTED != 0 {
-        PROTECTED_DACL_SECURITY_INFORMATION
-    } else {
-        UNPROTECTED_DACL_SECURITY_INFORMATION
-    };
-    // dacl apunta al descriptor vigente y destination termina en NUL.
-    let error = unsafe {
-        SetNamedSecurityInfoW(
-            destination.as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | inheritance,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            dacl,
-            ptr::null(),
-        )
-    };
-    if error != ERROR_SUCCESS {
-        return Err(io::Error::from_raw_os_error(error as i32));
-    }
     Ok(())
 }
 
@@ -437,26 +354,27 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn guarda_conservando_la_acl_explicita() {
+    fn rechaza_un_archivo_de_solo_lectura_y_limpia_el_temporal() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        std::fs::write(&path, br#"{"language":"es"}"#).unwrap();
-        let icacls = |args: &[&str]| {
-            let result = std::process::Command::new("icacls")
-                .arg(&path)
-                .args(args)
-                .output()
-                .unwrap();
-            assert!(result.status.success(), "{result:?}");
-            result.stdout
-        };
-        icacls(&["/inheritance:d", "/grant:r", "*S-1-5-32-545:(R)"]);
-        let previous_acl = icacls(&[]);
+        let original = br#"{"language":"es"}"#;
+        fs::write(&path, original).unwrap();
+        let original_permissions = fs::metadata(&path).unwrap().permissions();
+        let mut permissions = original_permissions.clone();
+        permissions.set_readonly(true);
+        fs::set_permissions(&path, permissions).unwrap();
 
-        save_to(&path, &Settings::default()).unwrap();
+        let result = save_to(&path, &Settings::default());
 
-        assert_eq!(icacls(&[]), previous_acl, "el archivo conserva su DACL");
-        assert_eq!(load_from(&path), Settings::default());
+        let readonly = fs::metadata(&path).unwrap().permissions().readonly();
+        fs::set_permissions(&path, original_permissions).unwrap();
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "los ajustes son de solo lectura"
+        );
+        assert!(readonly);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

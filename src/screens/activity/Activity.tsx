@@ -10,6 +10,9 @@ import { Heatmap } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["activity", "activityDaily"] as const;
+
 /** Más de estos días (o Todo) se agrupa por semanas. */
 const WEEKLY_AFTER_DAYS = 90;
 
@@ -75,7 +78,7 @@ function HeatCard({ days, range, weekly }: { days: ActivityDay[]; range: { from?
 }
 
 export function Activity(_: ScreenProps) {
-  const { snap, retry, filter, period } = useDashboard();
+  const { snap, retry, filter, period } = useDashboard(SECTIONS);
   const d = snap.data;
   const days = filter.from === undefined ? Infinity : ((filter.to ?? Date.now()) - filter.from) / 864e5;
   const weekly = period.kind === "all" || days > WEEKLY_AFTER_DAYS;

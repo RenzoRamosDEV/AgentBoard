@@ -9,6 +9,9 @@ import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { errorRate, RateCell } from "../tools/Tools";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["mcp", "agents", "tools"] as const;
+
 const toolsOf = (server: string, tools: BreakdownRow[]) => tools.filter((r) => r.key.startsWith(`mcp__${server}__`)).sort((a, b) => b.calls - a.calls);
 
 const columns = (): Column<BreakdownRow>[] => [
@@ -36,7 +39,7 @@ function ToolList({ tools }: { tools: BreakdownRow[] }) {
 }
 
 export function Mcp(_: ScreenProps) {
-  const { snap, retry } = useDashboard();
+  const { snap, retry } = useDashboard(SECTIONS);
   const d = snap.data;
   const rows = d?.mcp ?? [];
   const sum = (f: (r: BreakdownRow) => number) => rows.reduce((a, r) => a + f(r), 0);

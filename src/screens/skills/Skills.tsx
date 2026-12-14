@@ -9,6 +9,9 @@ import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { pct1 } from "../tools/Tools";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["skills", "summary"] as const;
+
 const columns = (maxCalls: number): Column<BreakdownRow>[] => [
   {
     key: "name",
@@ -36,7 +39,7 @@ function Table({ title, rows, empty }: { title: string; rows: BreakdownRow[]; em
 }
 
 export function Skills(_: ScreenProps) {
-  const { snap, retry } = useDashboard();
+  const { snap, retry } = useDashboard(SECTIONS);
   const d = snap.data;
   const skills = (d?.skills ?? []).filter((r) => r.kind !== "subagent");
   const subagents = (d?.skills ?? []).filter((r) => r.kind === "subagent");

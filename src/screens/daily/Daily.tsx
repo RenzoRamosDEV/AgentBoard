@@ -6,13 +6,17 @@ import { dailyStats } from "../../lib/daily";
 import { fmt, modelName } from "../../lib/format";
 import { t } from "../../lib/i18n";
 import { buckets, stackSeries } from "../../lib/series";
-import type { DashboardData } from "../../lib/useData";
+import type { DashboardPart } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Segmented, Switch } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import { StackedArea } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["summary", "daily", "dailyByAgent", "dailyByModel"] as const;
+type Data = DashboardPart<(typeof SECTIONS)[number]>;
 
 type StackBy = "agent" | "model";
 const MAX_MODELS = 6;
@@ -23,7 +27,7 @@ interface DayRow {
   point: Point | null;
 }
 
-function useDays(d: DashboardData, filter: { from?: number; to?: number }) {
+function useDays(d: Data, filter: { from?: number; to?: number }) {
   return useMemo(() => {
     const starts = buckets(filter, "day", d.daily.map((p) => p.ts), Date.now());
     const byDay = new Map(d.daily.map((p) => [new Date(p.ts).setHours(0, 0, 0, 0), p]));
@@ -62,7 +66,7 @@ const columns = (): Column<DayRow>[] => [
   },
 ];
 
-function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filter: { from?: number; to?: number }; dailyBudget: number | null; unpriced: string[] }) {
+function Content({ d, filter, dailyBudget, unpriced }: { d: Data; filter: { from?: number; to?: number }; dailyBudget: number | null; unpriced: string[] }) {
   const [stackBy, setStackBy] = useState<StackBy>("agent");
   const [day, setDay] = useState<number | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -172,7 +176,7 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: DashboardData; filte
 }
 
 export function Daily({ nav, settings }: ScreenProps) {
-  const { snap, retry, filter } = useDashboard();
+  const { snap, retry, filter } = useDashboard(SECTIONS);
   const d = snap.data;
   return (
     <>

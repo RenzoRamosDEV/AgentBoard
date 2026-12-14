@@ -54,4 +54,13 @@ describe("createMockHandler", () => {
     expect((handle("get_settings", {}) as { accent: string }).accent).toBe("#f2a33a");
     expect(handle("no_existe", {})).toBeNull();
   });
+
+  it("el snapshot devuelve solo los apartados pedidos, como el backend", () => {
+    const handle = createMockHandler();
+    const request = (sections: string[], extra: object = {}) => ({ request: { filter: {}, tz: "UTC", monthFrom: 0, branchView: false, previous: null, sections, ...extra } });
+    expect(Object.keys(handle("get_dashboard_snapshot", request([])) as object)).toEqual([]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["month", "summary"])) as object).sort()).toEqual(["month", "summary"]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["branches", "prev"])) as object)).toEqual([]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["branches", "prev"], { branchView: true, previous: { to: 5 } })) as object).sort()).toEqual(["branches", "prev"]);
+  });
 });

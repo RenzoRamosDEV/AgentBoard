@@ -10,13 +10,17 @@ import { PERIODS, type Period } from "../../lib/period";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets, stackSeries, type Bucket } from "../../lib/series";
 import { lastUsedSession, todayRanges } from "../../lib/today";
-import type { DashboardData } from "../../lib/useData";
+import type { DashboardPart } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { HBars, ProgressBar, Sparkline, StackedArea } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
 import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["summary", "agents", "hourly", "dailyByAgent", "month", "projects", "prev"] as const;
+type Data = DashboardPart<(typeof SECTIONS)[number]>;
 
 const LIVE_TICK_MS = 30_000;
 /** Consulta de «Hoy en vivo»; se renombra al cambiar la forma del dato, para no leer el anterior de la caché. */
@@ -80,7 +84,7 @@ function useHourlyByAgent(filter: Filter, agents: AgentRow[], enabled: boolean) 
   });
 }
 
-function SpendOverTime({ data, filter, today, agents }: { data: DashboardData; filter: Filter; today: boolean; agents: AgentRow[] }) {
+function SpendOverTime({ data, filter, today, agents }: { data: Data; filter: Filter; today: boolean; agents: AgentRow[] }) {
   const hourly = useHourlyByAgent(filter, agents, today);
   const bucket: Bucket = today ? "hour" : "day";
   const points = today ? (hourly.data ?? []) : data.dailyByAgent;
@@ -211,7 +215,7 @@ function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
   );
 }
 
-function Budget({ data, limit, nav }: { data: DashboardData; limit: number | null; nav: Nav }) {
+function Budget({ data, limit, nav }: { data: Data; limit: number | null; nav: Nav }) {
   const month = new Date().toLocaleDateString(undefined, { month: "long" });
   const spent = data.month.reduce((a, p) => a + p.costUsd, 0);
   if (!limit)
@@ -260,7 +264,7 @@ function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
 }
 
 export function Overview({ nav, settings }: ScreenProps) {
-  const dash = useDashboard();
+  const dash = useDashboard(SECTIONS);
   const { snap, retry, filter, period, agents } = dash;
   const d = snap.data;
   const today = period.kind === "today";

@@ -10,7 +10,7 @@ import { t } from "../lib/i18n";
 import { screenInfo, type ScreenId } from "../lib/nav";
 import { monthStart, periodRange, type Period } from "../lib/period";
 import { filterKey, retryQuery, useQuery } from "../lib/query";
-import { dashboardKey, loadDashboard } from "../lib/useData";
+import { dashboardKey, loadDashboard, type DashboardSection } from "../lib/useData";
 import { PartialNotice, partialInfo } from "../components/notices";
 import type { Nav } from "../app/App";
 
@@ -63,12 +63,12 @@ export function ScreenHeader({ id, meta, actions }: { id: ScreenId; meta?: React
   );
 }
 
-/** Resumen completo del filtro activo (una petición, compartida por las pantallas de coste). */
-export function useDashboard() {
+/** Los apartados del Resumen que lee una pantalla de coste, para el filtro activo (una petición). */
+export function useDashboard<S extends DashboardSection>(sections: readonly S[]) {
   const f = useFilter();
   const monthFrom = monthStart().getTime();
-  const key = dashboardKey(f.filter, f.singleProject, f.prevFilter, monthFrom);
-  const snap = useQuery("get_dashboard_snapshot", key, () => loadDashboard(invoke, f.filter, f.singleProject, f.prevFilter, monthFrom));
+  const key = dashboardKey(f.filter, f.singleProject, f.prevFilter, monthFrom, sections);
+  const snap = useQuery("get_dashboard_snapshot", key, () => loadDashboard(invoke, f.filter, f.singleProject, f.prevFilter, monthFrom, sections));
   return { snap, retry: () => retryQuery("get_dashboard_snapshot", key), ...f };
 }
 

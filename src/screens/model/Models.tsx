@@ -1,13 +1,17 @@
 import type { BreakdownRow, PriceRow } from "../../lib/api";
 import { fmt, modelName } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import type { DashboardData } from "../../lib/useData";
+import type { DashboardPart } from "../../lib/useData";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import { HBars, Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ModelsShare, Partial, ScreenHeader, useDashboard, usePrices } from "../common";
+
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["summary", "models", "activity"] as const;
+type Data = DashboardPart<(typeof SECTIONS)[number]>;
 
 type Quality = { editTurns: number; oneShot: number | null };
 
@@ -48,7 +52,7 @@ function ranking(quality: Map<string, Quality>, sources: Map<string, PriceRow["s
   ];
 }
 
-function Content({ d, prices }: { d: DashboardData; prices: PriceRow[] | undefined }) {
+function Content({ d, prices }: { d: Data; prices: PriceRow[] | undefined }) {
   const quality = new Map(d.activity.models.map((m) => [m.model, m]));
   const sources = new Map((prices ?? []).map((p) => [p.model, p.source]));
   const withData = d.activity.models;
@@ -82,7 +86,7 @@ function Content({ d, prices }: { d: DashboardData; prices: PriceRow[] | undefin
 }
 
 export function Models({ nav }: ScreenProps) {
-  const { snap, retry } = useDashboard();
+  const { snap, retry } = useDashboard(SECTIONS);
   const prices = usePrices();
   const d = snap.data;
   return (

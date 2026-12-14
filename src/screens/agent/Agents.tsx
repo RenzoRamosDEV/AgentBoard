@@ -12,6 +12,9 @@ import { Sparkline } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["agents", "dailyByAgent"] as const;
+
 const rate = (r: BreakdownRow) => (r.calls ? r.errors / r.calls : 0);
 const share = (cost: number, total: number) => (total > 0 ? cost / total : 0);
 
@@ -153,7 +156,7 @@ function comparison(total: number, models: Record<string, string[]> | undefined)
 }
 
 export function Agents(_: ScreenProps) {
-  const { snap, retry, filter, agents } = useDashboard();
+  const { snap, retry, filter, agents } = useDashboard(SECTIONS);
   const hidden = useFilterState((s) => s.hiddenAgents);
   const rows = snap.data?.agents ?? [];
   const models = useModelsPerAgent(filter, rows.map((r) => r.key));

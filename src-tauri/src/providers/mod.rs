@@ -11,6 +11,7 @@ pub mod json;
 pub mod opencode;
 
 use anyhow::Result;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Cómo guarda sus datos el agente.
@@ -20,6 +21,15 @@ pub enum Source {
     Jsonl,
     /// Una base SQLite que se consulta desde un cursor de tiempo.
     Sqlite,
+}
+
+/// Lo que hay ahora en una base SQLite de agente, para detectar bajas y bases restauradas.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct DbInventory {
+    /// Ids de las sesiones presentes.
+    pub sessions: HashSet<String>,
+    /// La marca de actualización más reciente de la base: el cursor guardado no la supera.
+    pub newest: i64,
 }
 
 pub trait Provider: Send + Sync {
@@ -51,6 +61,10 @@ pub trait Provider: Send + Sync {
     /// Solo para `Source::Sqlite`: registros modificados después de `since` y el nuevo cursor.
     fn read_db(&self, _path: &Path, since: i64) -> Result<(Vec<Record>, i64)> {
         Ok((vec![], since))
+    }
+    /// Solo para `Source::Sqlite`: sesiones presentes y marca más reciente (`None` si no lo sabe).
+    fn db_inventory(&self, _path: &Path) -> Result<Option<DbInventory>> {
+        Ok(None)
     }
     /// Carpetas a vigilar en este sistema (ya resueltas con `dirs`).
     fn log_roots(&self) -> Vec<PathBuf>;

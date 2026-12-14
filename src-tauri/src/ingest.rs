@@ -5,7 +5,7 @@
 use crate::pricing::catalog::Catalog;
 use crate::pricing::{CallCost, PriceBook};
 use crate::project_path;
-use crate::providers::{CallRec, Provider, Record, Source};
+use crate::providers::{CallRec, DbInventory, Provider, Record, Source};
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
@@ -237,15 +237,7 @@ fn scan(
         let conn = &mut *db.conn;
         register_agents(conn, providers)?;
         let tracked = load_tracked(conn)?;
-        let forgot = forget_stale_files(
-            conn,
-            providers,
-            &found,
-            &seen,
-            &index,
-            &unreadable,
-            &tracked,
-        )?;
+        let forgot = forget_stale_files(conn, providers, &seen, &index, &unreadable, &tracked)?;
         let states = if forgot.is_some() {
             load_file_states(conn)?
         } else {
@@ -290,9 +282,7 @@ fn scan_given(
         let conn = &mut *db.conn;
         let tracked = load_tracked_paths(conn, paths.iter())?;
         let index = path_index(&found);
-        if let Some(related) =
-            forget_stale_files(conn, providers, &found, &seen, &index, &[], &tracked)?
-        {
+        if let Some(related) = forget_stale_files(conn, providers, &seen, &index, &[], &tracked)? {
             let extra: Vec<PathBuf> = related
                 .into_iter()
                 .map(PathBuf::from)
@@ -352,21 +342,28 @@ fn plan_paths<'a>(
     planned.into_iter().map(|(i, _, path)| (i, path)).collect()
 }
 
-/// Identidad, tamaño y fecha de un archivo JSONL.
-type Seen = (String, i64, i64);
+/// Lo que se ve de un archivo antes de leerlo.
+enum Seen {
+    /// Log: identidad, tamaño y fecha.
+    Log(String, i64, i64),
+    /// Base SQLite: sesiones presentes y marca más reciente.
+    Db(DbInventory),
+}
 
-/// Identidad, tamaño y fecha de cada archivo JSONL, una sola vez: los usan la limpieza y el plan.
+/// Lo que se ve de cada archivo, una sola vez: lo usan la limpieza y el plan. `None` si no se pudo
+/// consultar (la lectura dirá el error).
 fn identities(providers: &[Box<dyn Provider>], found: &[(usize, PathBuf)]) -> Vec<Option<Seen>> {
     found
         .iter()
-        .map(|(i, path)| {
-            (providers[*i].source() == Source::Jsonl)
-                .then(|| {
-                    fs::metadata(path)
-                        .ok()
-                        .map(|m| (file_identity(&m), m.len() as i64, mtime_ms(&m)))
-                })
+        .map(|(i, path)| match providers[*i].source() {
+            Source::Jsonl => fs::metadata(path)
+                .ok()
+                .map(|m| Seen::Log(file_identity(&m), m.len() as i64, mtime_ms(&m))),
+            Source::Sqlite => providers[*i]
+                .db_inventory(path)
+                .ok()
                 .flatten()
+                .map(Seen::Db),
         })
         .collect()
 }
@@ -765,7 +762,6 @@ fn load_tracked(conn: &Connection) -> Result<Vec<Tracked>> {
 fn forget_stale_files(
     conn: &mut Connection,
     providers: &[Box<dyn Provider>],
-    found: &[(usize, PathBuf)],
     seen: &[Option<Seen>],
     index: &HashMap<&std::ffi::OsStr, usize>,
     unreadable: &[PathBuf],
@@ -777,21 +773,29 @@ fn forget_stale_files(
         if !agents.contains(&t.agent.as_str()) {
             continue;
         }
-        match index.get(std::ffi::OsStr::new(&t.path)) {
+        let replaced = match index.get(std::ffi::OsStr::new(&t.path)) {
             // Bajo una carpeta que no se pudo leer no se sabe si sigue: se conserva.
-            None if unreadable.iter().any(|d| Path::new(&t.path).starts_with(d)) => {}
-            None => gone.push(t.id),
-            Some(k) if providers[found[*k].0].source() == Source::Jsonl => {
-                let replaced = seen[*k].as_ref().is_some_and(|(identity, len, mtime)| {
+            None if unreadable.iter().any(|d| Path::new(&t.path).starts_with(d)) => false,
+            None => {
+                gone.push(t.id);
+                false
+            }
+            Some(k) => match &seen[*k] {
+                Some(Seen::Log(identity, len, mtime)) => {
                     (!t.file_id.is_empty() && *identity != t.file_id)
                         || *len < t.offset
                         || ((*len != t.offset || *mtime != t.mtime) && !same_content(t))
-                });
-                if replaced {
-                    changed.push(t.id);
                 }
-            }
-            Some(_) => {}
+                // Base restaurada (el cursor va por delante de todo lo que hay) o con sesiones
+                // borradas: se relee de cero.
+                Some(Seen::Db(inventory)) => {
+                    inventory.newest < t.offset || lost_sessions(conn, t.id, inventory)?
+                }
+                None => false,
+            },
+        };
+        if replaced {
+            changed.push(t.id);
         }
     }
     if gone.is_empty() && changed.is_empty() {
@@ -848,6 +852,18 @@ fn forget_stale_files(
     Ok(Some(related))
 }
 
+/// ¿Aportó el archivo `file` alguna sesión que ya no está en su base?
+fn lost_sessions(conn: &Connection, file: i64, inventory: &DbInventory) -> Result<bool> {
+    let mut stmt = conn.prepare_cached("SELECT session_id FROM session_files WHERE file = ?1")?;
+    let mut rows = stmt.query([file])?;
+    while let Some(row) = rows.next()? {
+        if !inventory.sessions.contains(&row.get::<_, String>(0)?) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// ¿Sigue el archivo empezando por lo que se leyó? Sin huella, o si no se puede leer, no se da por
 /// sustituido: la lectura dirá el error.
 fn same_content(t: &Tracked) -> bool {
@@ -893,7 +909,9 @@ pub fn load_file_states(conn: &Connection) -> Result<HashMap<String, FileState>>
 /// igual: la lectura dirá el error.
 fn is_unchanged(seen: Option<&Seen>, prev: Option<&FileState>) -> bool {
     match (seen, prev) {
-        (Some((identity, len, _)), Some(prev)) => *identity == prev.file_id && *len == prev.offset,
+        (Some(Seen::Log(identity, len, _)), Some(prev)) => {
+            *identity == prev.file_id && *len == prev.offset
+        }
         _ => false,
     }
 }

@@ -138,6 +138,21 @@ describe("Git", () => {
     expect(note.getAttribute("title")).toBe("roto: no es un repo");
   });
 
+  it("repos sin leer por falta de tiempo con la lista en el tooltip", async () => {
+    backend({ get_git_overview: () => ({ ...full(), unread: ["lento", "enorme"] }) });
+    renderScreen(Git, { settings: WITH_USER });
+    const note = await screen.findByText("Resultados parciales: 2 repositorios sin leer por falta de tiempo");
+    expect(note.getAttribute("title")).toBe("lento\nenorme");
+    expect(note.className).toContain("warn-text");
+  });
+
+  it("sin repos pendientes no hay aviso de resultados parciales", async () => {
+    backend({ get_git_overview: () => ({ ...full(), unread: [] }) });
+    renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("1 repositorios no se pudieron leer");
+    expect(screen.queryByText(/Resultados parciales/)).toBeNull();
+  });
+
   it("vacío (el del stub) con «Ampliar a 90 días», oculto con 90 días", async () => {
     backend({ get_git_overview: () => empty });
     const { unmount } = renderScreen(Git, { settings: WITH_USER });

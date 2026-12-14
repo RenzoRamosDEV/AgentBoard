@@ -110,6 +110,11 @@ function GitData() {
                 {t("{n} repositorios no se pudieron leer", { n: g.skipped.length })}
               </div>
             )}
+            {g?.unread && g.unread.length > 0 && (
+              <div className="warn-text" title={g.unread.join("\n")}>
+                {t("Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: g.unread.length })}
+              </div>
+            )}
           </>
         }
       />

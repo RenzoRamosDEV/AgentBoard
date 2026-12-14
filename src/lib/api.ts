@@ -349,6 +349,8 @@ export interface GitOverview {
   branches: GitBranchRow[];
   commitsLatest: GitCommitRow[];
   skipped: { project: string; reason: string }[];
+  /** Proyectos cuyos repos quedaron sin leer al agotarse el tiempo del informe. */
+  unread?: string[];
 }
 
 export interface ContributionDay {

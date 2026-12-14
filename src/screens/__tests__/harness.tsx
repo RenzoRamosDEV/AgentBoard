@@ -52,6 +52,7 @@ export const SETTINGS: Settings = {
   alertAt100: true,
   trayShowsToday: false,
   memoryOnly: false,
+  keepHistory: false,
   accent: "#f2a33a",
   githubUser: null,
   githubEmails: [],

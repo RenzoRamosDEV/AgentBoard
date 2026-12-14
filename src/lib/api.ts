@@ -263,6 +263,8 @@ export interface Settings {
   trayShowsToday: boolean;
   /** Sin caché en disco: al abrir la app se vuelven a leer todos los logs. */
   memoryOnly: boolean;
+  /** Conservar lo leído de logs que luego se borran; «Reconstruir caché» lo pierde. */
+  keepHistory: boolean;
   /** Color de acento `#RRGGBB` elegido (no el ajustado a contraste), o `"rainbow"` para recorrer el círculo cromático. */
   accent: string;
   /** Login de la cuenta de GitHub conectada; solo lo cambian los comandos de la cuenta. */

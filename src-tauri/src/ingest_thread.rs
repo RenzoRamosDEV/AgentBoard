@@ -255,6 +255,10 @@ fn sync_catalog(catalog: &mut CatalogSync, conn: &Connection, reply: Option<Repl
     changed
 }
 
+/// Lo que se espera, como mucho, a que terminen las consultas que aún usan la caché en disco
+/// antes de dar por imposible su borrado (el siguiente arranque lo reintenta).
+const RELEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Vacía la caché: crea la base nueva (borrando antes los archivos si había caché en disco),
 /// aplica los precios, publica sus lectores (las consultas en curso terminan con los anteriores)
 /// y suelta la anterior. El escaneo completo lo hace después el llamador.
@@ -267,10 +271,12 @@ fn rebuild(
     if let CacheMode::Disco(old) = state.storage.mode.clone() {
         // Windows no deja borrar una base abierta: se sueltan antes el escritor y los lectores
         // publicados, pasando por una base vacía en memoria.
+        // Las consultas en curso conservan los anteriores: se espera a que terminen.
+        let old_readers = Arc::downgrade(&*state.readers.read().unwrap_or_else(|e| e.into_inner()));
         let placeholder = Storage::open(CacheMode::Memoria)?;
         publish(state, Arc::new(placeholder.readers(1)?));
         state.storage = placeholder;
-        crate::db::delete_cache_files(&old);
+        crate::db::delete_cache_files_when_released(&old, &old_readers, RELEASE_TIMEOUT);
     }
     let storage = Storage::open(mode)?;
     state.catalog.sync(&storage.writer)?;
@@ -1000,6 +1006,44 @@ mod tests {
         assert!(path.exists());
         assert_eq!(snapshot(&readers), reference);
         assert_eq!(calls(&fx), 3, "en el archivo nuevo");
+    }
+
+    #[test]
+    fn pasar_a_memoria_con_una_consulta_en_curso_borra_la_cache_al_terminar_esta() {
+        let (fx, storage) = fixture(&[("a.log", "m1\n")]);
+        let path = match &storage.mode {
+            CacheMode::Disco(p) => p.clone(),
+            CacheMode::Memoria => unreachable!(),
+        };
+        let readers = readers_of(&storage);
+        let (tx, rx) = mpsc::channel();
+        let handle = IngestThread::spawn(
+            storage,
+            readers.clone(),
+            fake(&fx),
+            Default::default(),
+            move |origen, _| tx.send(origen).unwrap(),
+        );
+        handle.request(Origen::EscaneoInicial);
+        rx.recv_timeout(WAIT).unwrap();
+        // Una consulta que empezó antes del cambio conserva los lectores de la base en disco.
+        let in_flight = crate::commands::current(&readers).unwrap();
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let query = {
+            let finished = finished.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                finished.store(true, std::sync::atomic::Ordering::SeqCst);
+                drop(in_flight);
+            })
+        };
+        handle.rebuild(Some(CacheMode::Memoria)).unwrap();
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let file = PathBuf::from(format!("{}{suffix}", path.display()));
+            assert!(!file.exists(), "{}", file.display());
+        }
+        query.join().unwrap();
     }
 
     #[test]

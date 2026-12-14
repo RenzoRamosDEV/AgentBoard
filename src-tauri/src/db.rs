@@ -136,15 +136,61 @@ impl Storage {
     }
 }
 
-/// Borra la caché y sus archivos auxiliares (si no existen, nada).
-pub fn delete_cache_files(path: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
-        let file = PathBuf::from(format!("{}{suffix}", path.display()));
-        if let Err(e) = std::fs::remove_file(&file) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!("agentboard: no se pudo borrar {}: {e}", file.display());
+/// Borra la caché y sus auxiliares (WAL, memoria compartida y diario) y devuelve los que siguen
+/// en disco (si no existían, nada).
+pub fn delete_cache_files(path: &Path) -> Vec<PathBuf> {
+    let left = remove_cache_files(path);
+    for file in &left {
+        tracing::warn!("agentboard: no se pudo borrar {}", file.display());
+    }
+    left
+}
+
+fn remove_cache_files(path: &Path) -> Vec<PathBuf> {
+    ["", "-wal", "-shm", "-journal"]
+        .into_iter()
+        .map(|suffix| PathBuf::from(format!("{}{suffix}", path.display())))
+        .filter(|file| {
+            let _ = std::fs::remove_file(file);
+            // Se comprueba después: en Windows un borrado aceptado puede dejar el archivo
+            // pendiente mientras otro lo tenga abierto.
+            file.try_exists().unwrap_or(true)
+        })
+        .collect()
+}
+
+/// Cada cuánto se reintenta el borrado mientras quedan lectores antiguos.
+const RETRY_DELETE: Duration = Duration::from_millis(20);
+
+/// Borra la caché cuando se suelten los lectores antiguos (`old`): Windows no deja borrar una
+/// base abierta y las consultas en curso la mantienen abierta hasta terminar. Espera como mucho
+/// `timeout`; si al vencer quedan archivos, lo registra y devuelve `false` (el siguiente arranque
+/// con «Solo memoria» los borra).
+pub fn delete_cache_files_when_released<T>(
+    path: &Path,
+    old: &std::sync::Weak<T>,
+    timeout: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let expired = std::time::Instant::now() >= deadline;
+        if old.strong_count() == 0 || expired {
+            let left = if expired {
+                delete_cache_files(path)
+            } else {
+                remove_cache_files(path)
+            };
+            if left.is_empty() {
+                return true;
+            }
+            if expired {
+                tracing::warn!(
+                    "agentboard: quedan restos de la caché en disco; se borrarán al arrancar"
+                );
+                return false;
             }
         }
+        std::thread::sleep(RETRY_DELETE);
     }
 }
 
@@ -607,6 +653,7 @@ pub mod trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn la_traza_distingue_compilar_de_reutilizar() {
@@ -1004,6 +1051,102 @@ mod tests {
         assert!(!path.exists());
         assert!(!PathBuf::from(format!("{}-wal", path.display())).exists());
         assert_eq!(startup_mode(false, None), CacheMode::Memoria);
+    }
+
+    fn sidecars(path: &Path) -> Vec<PathBuf> {
+        ["", "-wal", "-shm", "-journal"]
+            .iter()
+            .map(|s| PathBuf::from(format!("{}{s}", path.display())))
+            .collect()
+    }
+
+    #[test]
+    fn borrar_la_cache_quita_tambien_el_diario_y_no_deja_restos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        for file in sidecars(&path) {
+            std::fs::write(&file, b"x").unwrap();
+        }
+        assert_eq!(delete_cache_files(&path), Vec::<PathBuf>::new());
+        for file in sidecars(&path) {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        // Sin archivos no hay nada que borrar ni restos.
+        assert!(delete_cache_files(&path).is_empty());
+    }
+
+    #[test]
+    fn lo_que_no_se_puede_borrar_queda_como_resto() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        // Una carpeta con el nombre del -wal no se borra con remove_file en ningún sistema.
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        std::fs::create_dir_all(&wal).unwrap();
+        std::fs::write(&path, b"x").unwrap();
+        assert_eq!(delete_cache_files(&path), vec![wal]);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn el_borrado_espera_a_que_se_suelten_los_lectores_antiguos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let storage = Storage::open(CacheMode::Disco(path.clone())).unwrap();
+        let old = Arc::new(storage.readers(1).unwrap());
+        drop(storage);
+        let weak = Arc::downgrade(&old);
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let released = released.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                released.store(true, Ordering::SeqCst);
+                drop(old);
+            })
+        };
+        assert!(delete_cache_files_when_released(
+            &path,
+            &weak,
+            Duration::from_secs(10)
+        ));
+        assert!(released.load(Ordering::SeqCst), "esperó al lector");
+        for file in sidecars(&path) {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        reader.join().unwrap();
+    }
+
+    #[test]
+    fn el_borrado_no_espera_mas_que_su_plazo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        std::fs::create_dir_all(&wal).unwrap();
+        let alive = Arc::new(());
+        let start = std::time::Instant::now();
+        assert!(!delete_cache_files_when_released(
+            &path,
+            &Arc::downgrade(&alive),
+            Duration::from_millis(100)
+        ));
+        let waited = start.elapsed();
+        assert!(waited >= Duration::from_millis(100), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[test]
+    fn sin_lectores_vivos_se_borra_sin_esperar() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        std::fs::write(&path, b"x").unwrap();
+        let start = std::time::Instant::now();
+        assert!(delete_cache_files_when_released(
+            &path,
+            &std::sync::Weak::<()>::new(),
+            Duration::from_secs(10)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!path.exists());
     }
 
     #[test]

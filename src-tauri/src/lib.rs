@@ -19,6 +19,7 @@ pub mod result_cache;
 pub mod sessions;
 pub mod settings;
 pub mod snapshot;
+pub mod startup;
 pub mod telemetry;
 pub mod tray;
 pub mod tz;
@@ -32,35 +33,35 @@ use std::sync::{Arc, RwLock};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{Emitter, Manager};
+use tauri_plugin_notification::NotificationExt;
 use visibility::{webview_visibility, WindowChange};
 
 pub fn run() {
     telemetry::init();
-    tauri::Builder::default()
+    // Orden del arranque y qué va en segundo plano: ver `startup`.
+    startup::install_fatal_hook();
+    let built = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             db::remove_legacy_db();
+            // Los ajustes se leen antes de que la migración del token reescriba el archivo.
+            let memory_only = settings::load().memory_only;
             if let Some(path) = settings::default_path() {
-                github::account::migrate_plaintext_token(
-                    &github::secrets::KeyringStore::default(),
-                    &path,
+                startup::migrate_token_in_background(
+                    Arc::new(github::secrets::KeyringStore::default()),
+                    path,
                 );
             }
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
-            let mode = db::startup_mode(settings::load().memory_only, db::default_cache_path());
+            let mode = db::startup_mode(memory_only, db::default_cache_path());
             let storage = db::Storage::open(mode)?;
-            // Mismo catálogo que el servidor MCP (la caché sea cual sea su edad o el embebido): con
-            // una base existente solo se tocan los precios que cambiaron.
-            pricing::source::set_current(pricing::source::startup_catalog(
-                db::data_dir().as_deref(),
-            ));
-            if let Err(e) =
-                pricing::sync_prices(&storage.writer, &pricing::source::current().catalog)
+            if let Some((title, body)) = startup::memory_fallback_notice(memory_only, &storage.mode)
             {
-                tracing::warn!("agentboard: no se pudieron sincronizar los precios: {e:#}");
+                tracing::warn!("agentboard: {body}");
+                let _ = app.notification().builder().title(title).body(body).show();
             }
             let readers: commands::Readers =
                 Arc::new(RwLock::new(Arc::new(storage.readers(db::ReadPool::SIZE)?)));
@@ -133,7 +134,6 @@ pub fn run() {
                 },
                 move |generation, touched| changes.send(generation, touched.clone()),
             );
-            ingest.request(Origen::EscaneoInicial);
             app.manage(AppState {
                 readers,
                 ingest: ingest.clone(),
@@ -143,11 +143,20 @@ pub fn run() {
                 login: Arc::default(),
             });
 
-            // Catálogo de precios: caché o descarga en segundo plano y comprobación cada 24 h.
-            pricing::source::spawn_refresh_loop(ingest.clone());
-
-            // Vigilante en vivo: pide relecturas cuando los agentes escriben en sus logs.
-            watcher::spawn(Arc::new(providers::all), ingest);
+            // Precios y escaneo inicial, fuera del camino de la ventana. Mismo catálogo que el
+            // servidor MCP (la caché sea cual sea su edad o el embebido); la ingesta sincroniza
+            // los precios antes del escaneo inicial porque atiende sus trabajos en orden.
+            startup::in_background("startup-prices", move || {
+                startup::prices_then_scan(
+                    || pricing::source::startup_catalog(db::data_dir().as_deref()),
+                    pricing::source::set_current,
+                    &ingest,
+                );
+                // Catálogo de precios: caché o descarga en segundo plano y comprobación cada 24 h.
+                pricing::source::spawn_refresh_loop(ingest.clone());
+                // Vigilante en vivo: pide relecturas cuando los agentes escriben en sus logs.
+                watcher::spawn(Arc::new(providers::all), ingest);
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -210,8 +219,11 @@ pub fn run() {
             commands::rebuild_cache,
             tray::show_main,
         ])
-        .run(tauri::generate_context!())
-        .expect("error al arrancar AgentBoard");
+        .run(tauri::generate_context!());
+    if let Err(e) = built {
+        startup::report_fatal(&format!("error al arrancar AgentBoard: {e}"));
+        std::process::exit(1);
+    }
 }
 
 fn build_tray(app: &tauri::AppHandle) -> tauri::Result<TrayIcon> {

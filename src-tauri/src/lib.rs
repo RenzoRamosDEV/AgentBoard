@@ -19,6 +19,7 @@ pub mod result_cache;
 pub mod sessions;
 pub mod settings;
 pub mod snapshot;
+pub mod sources;
 pub mod telemetry;
 pub mod tray;
 pub mod tz;
@@ -33,6 +34,9 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{Emitter, Manager};
 use visibility::{webview_visibility, WindowChange};
+
+/// Evento con el estado nuevo de las fuentes (tras cada escaneo o cambio del vigilante).
+const SOURCES_STATUS: &str = "sources://status";
 
 pub fn run() {
     telemetry::init();
@@ -118,12 +122,17 @@ pub fn run() {
             // Hilo de ingesta: escaneo inicial y relecturas del vigilante, fuera de la interfaz.
             // `ingest://done` solo marca el fin del escaneo inicial (o del de una reconstrucción).
             let handle = app.handle().clone();
+            let sources = Arc::new(sources::SourcesMonitor::new(&providers::all()));
+            let on_sources = sources.clone();
             let ingest = IngestThread::spawn_with_changes(
                 storage,
                 readers.clone(),
                 providers::all(),
                 generation.clone(),
                 move |origen, stats| {
+                    if let Some(status) = on_sources.record(stats, ingest::now_ms()) {
+                        handle.emit(SOURCES_STATUS, status).ok();
+                    }
                     if origen == Origen::EscaneoInicial {
                         tracing::debug_span!("emit.ingest_done", origen = "escaneo_inicial")
                             .in_scope(|| handle.emit("ingest://done", stats))
@@ -141,13 +150,17 @@ pub fn run() {
                 results: Arc::new(result_cache::ResultCache::default()),
                 alerts,
                 login: Arc::default(),
+                sources: sources.clone(),
             });
 
             // Catálogo de precios: caché o descarga en segundo plano y comprobación cada 24 h.
             pricing::source::spawn_refresh_loop(ingest.clone());
 
             // Vigilante en vivo: pide relecturas cuando los agentes escriben en sus logs.
-            watcher::spawn(Arc::new(providers::all), ingest);
+            let handle = app.handle().clone();
+            watcher::spawn(Arc::new(providers::all), ingest, move |w| {
+                handle.emit(SOURCES_STATUS, sources.set_watcher(w)).ok();
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -208,6 +221,8 @@ pub fn run() {
             commands::get_settings,
             commands::set_settings,
             commands::rebuild_cache,
+            commands::sources_status,
+            commands::rescan_sources,
             tray::show_main,
         ])
         .run(tauri::generate_context!())

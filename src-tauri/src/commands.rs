@@ -2,7 +2,7 @@
 
 use crate::db::ReadPool;
 use crate::ingest::now_ms;
-use crate::ingest_thread::{DataGeneration, IngestHandle};
+use crate::ingest_thread::{DataGeneration, IngestHandle, Origen};
 use crate::insights::{self, ActivityDay, ActivityReport};
 use crate::queries::{
     self, AgentRow, BreakdownRow, DataInfo, Filter, Point, ProjectRow, SeriesPoint, Summary,
@@ -27,6 +27,8 @@ pub struct AppState {
     pub alerts: std::sync::Arc<crate::alerts::Alerts>,
     /// Inicio de sesión con GitHub en curso; solo hay uno.
     pub login: Arc<LoginSlot>,
+    /// Estado de las fuentes de datos y del vigilante.
+    pub sources: Arc<crate::sources::SourcesMonitor>,
 }
 
 /// El conjunto de lectores vigente.
@@ -689,6 +691,21 @@ fn cache_mode_change(
 pub async fn rebuild_cache(state: tauri::State<'_, AppState>) -> CmdResult<()> {
     let ingest = state.ingest.clone();
     run_blocking(move || ingest.rebuild(None).map_err(anyhow::Error::msg)).await
+}
+
+/// Estado de cada fuente de datos (contadores y tipos de error, sin rutas) y del vigilante.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.sources_status", level = "info", skip_all)]
+pub fn sources_status(state: tauri::State<'_, AppState>) -> crate::sources::SourcesStatus {
+    state.sources.snapshot()
+}
+
+/// Encola un escaneo completo de las fuentes, sin vaciar la caché; al terminar llega
+/// `sources://status`.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.rescan_sources", level = "info", skip_all)]
+pub fn rescan_sources(state: tauri::State<'_, AppState>) {
+    state.ingest.request(Origen::Vigilante);
 }
 
 #[cfg(test)]

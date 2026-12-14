@@ -29,6 +29,25 @@ pub struct ScanStats {
     pub unreadable: usize,
     /// Escaneo completo de las raíces (`false` en una relectura dirigida).
     pub full: bool,
+    /// Lo mismo por proveedor (por su id), para el estado de las fuentes.
+    #[serde(skip)]
+    pub by_provider: BTreeMap<&'static str, crate::sources::ProviderScan>,
+}
+
+impl ScanStats {
+    /// Un archivo de `provider` leído (o sin cambios).
+    fn file_read(&mut self, provider: &'static str) {
+        self.files += 1;
+        self.by_provider.entry(provider).or_default().files += 1;
+    }
+
+    /// Un archivo de `provider` que no se pudo leer o escribir; del error solo queda su tipo.
+    fn file_failed(&mut self, provider: &'static str, e: &anyhow::Error) {
+        self.errors += 1;
+        let p = self.by_provider.entry(provider).or_default();
+        p.errors += 1;
+        p.last_error = Some(crate::sources::classify(e));
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -210,6 +229,7 @@ fn scan(
 ) -> Result<ScanStats> {
     let mut found: Vec<(usize, PathBuf)> = Vec::new();
     let mut unreadable: Vec<PathBuf> = Vec::new();
+    let mut unreadable_by: Vec<(&'static str, usize)> = Vec::new();
     for (i, p) in providers.iter().enumerate() {
         let before = unreadable.len();
         for root in p.log_roots() {
@@ -224,6 +244,7 @@ fn scan(
         }
         let failed = unreadable.len() - before;
         if failed > 0 {
+            unreadable_by.push((p.id(), failed));
             tracing::warn!(
                 proveedor = p.id(),
                 carpetas = failed,
@@ -261,7 +282,10 @@ fn scan(
     if forgot {
         db.committed(&crate::derived::Touched::everything())?;
     }
-    let stats = read_and_write(db, providers, found, seen, &states, threads)?;
+    let mut stats = read_and_write(db, providers, found, seen, &states, threads)?;
+    for (provider, failed) in unreadable_by {
+        stats.by_provider.entry(provider).or_default().unreadable = failed;
+    }
     Ok(ScanStats {
         full: true,
         unreadable: unreadable.len(),
@@ -396,7 +420,7 @@ fn read_and_write(
     for ((i, path), seen) in found.into_iter().zip(seen) {
         // Los archivos sin cambios se descartan aquí, sin abrirlos ni ocupar un lector.
         if is_unchanged(seen.as_ref(), states.get(path.to_string_lossy().as_ref())) {
-            stats.files += 1;
+            stats.file_read(providers[i].id());
         } else {
             jobs.push(Job { provider: i, path });
         }
@@ -533,8 +557,9 @@ fn write_in_order(
         let i = taken;
         taken += 1;
         window.advance(taken);
+        let provider = providers[jobs[i].provider].as_ref();
         match read {
-            Ok(None) => stats.files += 1,
+            Ok(None) => stats.file_read(provider.id()),
             Ok(Some(parsed)) => {
                 if batch.is_empty() {
                     batch_started = std::time::Instant::now();
@@ -546,14 +571,14 @@ fn write_in_order(
                     batch_records = 0;
                 }
             }
-            Err(e) => read_error(&jobs[i].path, &e, stats),
+            Err(e) => read_error(provider, &jobs[i].path, &e, stats),
         }
     }
     write_batch(db, providers, jobs, &mut batch, stats)
 }
 
-fn read_error(path: &Path, e: &anyhow::Error, stats: &mut ScanStats) {
-    stats.errors += 1;
+fn read_error(provider: &dyn Provider, path: &Path, e: &anyhow::Error, stats: &mut ScanStats) {
+    stats.file_failed(provider.id(), e);
     tracing::warn!(ruta = %path.display(), "agentboard: error leyendo {}: {e:#}", path.display());
 }
 
@@ -573,17 +598,18 @@ fn write_batch(
         let ctx = WriteContext::load(&tx)?;
         for (i, parsed) in batch.drain(..) {
             let job = &jobs[i];
+            let provider = providers[job.provider].as_ref();
             let sp = tx.savepoint()?;
-            match write_file(&sp, providers[job.provider].as_ref(), &parsed, &ctx) {
+            match write_file(&sp, provider, &parsed, &ctx) {
                 Ok(r) => {
                     sp.commit()?;
-                    stats.files += 1;
+                    stats.file_read(provider.id());
                     stats.lines += r.lines;
                     stats.records += r.records;
                 }
                 Err(e) => {
                     drop(sp);
-                    read_error(&job.path, &e, stats);
+                    read_error(provider, &job.path, &e, stats);
                 }
             }
         }
@@ -2750,6 +2776,75 @@ mod tests {
     }
 
     #[test]
+    fn cada_proveedor_lleva_sus_archivos_sus_errores_y_el_tipo_del_ultimo() {
+        use crate::sources::{ErrorKind, ProviderScan};
+        let dir = tempfile::tempdir().unwrap();
+        let (cc, fk) = (dir.path().join("cc"), dir.path().join("fk"));
+        fs::create_dir_all(&cc).unwrap();
+        fs::create_dir_all(&fk).unwrap();
+        fs::write(
+            cc.join("a.jsonl"),
+            session_line("s1", "a1", "2026-09-25T10:00:00Z", "/h/uno"),
+        )
+        .unwrap();
+        fs::write(
+            cc.join("b.jsonl"),
+            session_line("s2", "b1", "2026-09-25T11:00:00Z", "/h/dos"),
+        )
+        .unwrap();
+        fs::write(fk.join("a.log"), "ok a1\n").unwrap();
+        fs::write(fk.join("b.log"), "ok b1\nhuerfana b2\n").unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        let providers: Vec<Box<dyn Provider>> = vec![
+            Box::new(ClaudeCode::with_roots(vec![cc])),
+            Box::new(Fake(fk)),
+        ];
+        let expected = |stats: &ScanStats| {
+            assert_eq!(
+                stats.by_provider.get("claude-code"),
+                Some(&ProviderScan {
+                    files: 2,
+                    ..Default::default()
+                })
+            );
+            assert_eq!(
+                stats.by_provider.get("fake"),
+                Some(&ProviderScan {
+                    files: 1,
+                    errors: 1,
+                    unreadable: 0,
+                    last_error: Some(ErrorKind::Other),
+                })
+            );
+        };
+        let stats = scan_all_with_threads(&mut conn, &providers, 2).unwrap();
+        assert_eq!((stats.files, stats.errors), (3, 1));
+        expected(&stats);
+        // Sin cambios: los archivos que no se abren cuentan igual.
+        expected(&scan_all_with_threads(&mut conn, &providers, 2).unwrap());
+    }
+
+    #[test]
+    fn un_proveedor_sin_archivos_no_aparece_en_el_recuento() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        let stats = scan_dir(&mut conn, dir.path());
+        assert!(stats.by_provider.is_empty(), "{:?}", stats.by_provider);
+    }
+
+    #[test]
+    fn una_relectura_dirigida_tambien_cuenta_por_proveedor() {
+        let dir = tempfile::tempdir().unwrap();
+        let bad = dir.path().join("b.log");
+        fs::write(&bad, "huerfana b2\n").unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(Fake(dir.path().to_path_buf()))];
+        let stats = scan_paths(&mut conn, &providers, &BTreeSet::from([bad])).unwrap();
+        assert!(!stats.full);
+        assert_eq!(stats.by_provider.get("fake").map(|p| p.errors), Some(1));
+    }
+
+    #[test]
     fn sin_claves_foraneas_un_registro_de_sesion_inexistente_deshace_su_archivo() {
         for orphan in ["huerfana b2", "herramienta b2", "turno b2", "evento b2"] {
             let dir = tempfile::tempdir().unwrap();
@@ -3440,6 +3535,8 @@ mod tests {
         let stats = scan_listing(&mut conn, root, &failing(vec![root.join("p")]));
         assert_eq!(dump(&conn), before, "subcarpeta ilegible");
         assert_eq!((stats.unreadable, stats.errors), (1, 0));
+        let cc = &stats.by_provider["claude-code"];
+        assert_eq!((cc.unreadable, cc.files, cc.errors), (1, 1, 0));
 
         let stats = scan_listing(&mut conn, root, &failing(vec![root.to_path_buf()]));
         assert_eq!(dump(&conn), before, "raíz ilegible");

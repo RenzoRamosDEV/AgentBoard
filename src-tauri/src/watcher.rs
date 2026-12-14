@@ -7,6 +7,7 @@
 
 use crate::ingest_thread::{IngestHandle, Origen};
 use crate::providers::Provider;
+use crate::sources::WatcherHealth;
 use anyhow::Result;
 use notify::event::ModifyKind;
 use notify::{EventKind, RecursiveMode, Watcher};
@@ -27,13 +28,30 @@ const RETRY: Duration = Duration::from_secs(30);
 /// Fábrica de providers; se inyecta para poder probar el vigilante con carpetas de test.
 pub type Providers = Arc<dyn Fn() -> Vec<Box<dyn Provider>> + Send + Sync>;
 
-/// Lanza el vigilante en su propio hilo.
-pub fn spawn(providers: Providers, ingest: IngestHandle) {
-    std::thread::spawn(move || {
-        if let Err(e) = run(providers, ingest) {
+/// Lanza el vigilante en su propio hilo; `report` recibe cada cambio de su estado.
+pub fn spawn(
+    providers: Providers,
+    ingest: IngestHandle,
+    report: impl Fn(WatcherHealth) + Send + 'static,
+) {
+    std::thread::spawn(move || supervise(|r| run(providers, ingest, r), &report));
+}
+
+/// Ejecuta el vigilante y anota cómo acaba: detenido si termina, fallo (solo el tipo) si no pudo
+/// arrancar o se cayó.
+fn supervise(
+    run: impl FnOnce(&dyn Fn(WatcherHealth)) -> Result<()>,
+    report: &dyn Fn(WatcherHealth),
+) {
+    match run(report) {
+        Ok(()) => report(WatcherHealth::Stopped),
+        Err(e) => {
             tracing::error!("agentboard: el vigilante se detuvo: {e:#}");
+            report(WatcherHealth::Failed {
+                error: crate::sources::classify(&e),
+            });
         }
-    });
+    }
 }
 
 /// La base SQLite de una ruta auxiliar (`-wal`, `-shm`, `-journal`): sus cambios llegan por ahí.
@@ -230,7 +248,7 @@ fn files_under(root: &Path, providers: &[Box<dyn Provider>]) -> BTreeSet<PathBuf
         .collect()
 }
 
-fn run(providers: Providers, ingest: IngestHandle) -> Result<()> {
+fn run(providers: Providers, ingest: IngestHandle, report: &dyn Fn(WatcherHealth)) -> Result<()> {
     let providers = providers();
     let (tx, rx) = channel();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -243,6 +261,7 @@ fn run(providers: Providers, ingest: IngestHandle) -> Result<()> {
     };
     // Las raíces que ya existen las lee el escaneo inicial.
     watches.update(&mut watcher);
+    report(WatcherHealth::Active);
     let mut debouncer = Debouncer::default();
     let mut retry_at = (!watches.failed.is_empty()).then(|| Instant::now() + RETRY);
     loop {
@@ -301,6 +320,61 @@ fn run(providers: Providers, ingest: IngestHandle) -> Result<()> {
     }
 }
 
+#[cfg(test)]
+mod supervision_tests {
+    use super::*;
+    use crate::sources::{ErrorKind, WatcherHealth};
+    use std::sync::Mutex;
+
+    fn supervised(run: impl FnOnce(&dyn Fn(WatcherHealth)) -> Result<()>) -> Vec<WatcherHealth> {
+        let seen = Mutex::new(Vec::new());
+        supervise(run, &|w| seen.lock().unwrap().push(w));
+        seen.into_inner().unwrap()
+    }
+
+    #[test]
+    fn en_marcha_hasta_que_termina() {
+        let seen = supervised(|report| {
+            report(WatcherHealth::Active);
+            Ok(())
+        });
+        assert_eq!(seen, [WatcherHealth::Active, WatcherHealth::Stopped]);
+    }
+
+    #[test]
+    fn si_no_arranca_queda_el_tipo_del_error_sin_su_mensaje() {
+        let seen = supervised(|_| {
+            Err(
+                anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                    .context("vigilando /home/ana/.claude/projects"),
+            )
+        });
+        assert_eq!(
+            seen,
+            [WatcherHealth::Failed {
+                error: ErrorKind::PermissionDenied
+            }]
+        );
+    }
+
+    #[test]
+    fn si_se_cae_tras_arrancar_pasa_a_fallo() {
+        let seen = supervised(|report| {
+            report(WatcherHealth::Active);
+            Err(anyhow::anyhow!("se cayó"))
+        });
+        assert_eq!(
+            seen,
+            [
+                WatcherHealth::Active,
+                WatcherHealth::Failed {
+                    error: ErrorKind::Other
+                }
+            ]
+        );
+    }
+}
+
 // Este test de integración depende del backend de eventos del SO (inotify/FSEvents/
 // ReadDirectoryChangesW) y de su latencia de entrega. En Linux (inotify) es rápido y
 // determinista; en macOS y Windows la entrega en CI es lenta y variable, así que se
@@ -337,7 +411,7 @@ mod tests {
         );
         let providers2 = providers.clone();
         std::thread::spawn(move || {
-            let _ = run(providers2, ingest);
+            let _ = run(providers2, ingest, &|_| {});
         });
         // La carpeta aún no existe cuando arranca el vigilante.
         std::thread::sleep(Duration::from_millis(250));
@@ -410,7 +484,7 @@ mod tests {
         );
         let providers2 = providers.clone();
         std::thread::spawn(move || {
-            let _ = run(providers2, ingest);
+            let _ = run(providers2, ingest, &|_| {});
         });
 
         let count = |sql: &str| {
@@ -486,7 +560,7 @@ mod tests {
         );
         let providers2 = providers.clone();
         std::thread::spawn(move || {
-            let _ = run(providers2, ingest);
+            let _ = run(providers2, ingest, &|_| {});
         });
         std::thread::sleep(Duration::from_millis(300));
         std::fs::write(root.join("p").join("notas.txt"), "hola\n").unwrap();

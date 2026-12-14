@@ -362,6 +362,7 @@ fn live_app(args: &common::Args) -> Result<LiveApp> {
     watcher::spawn(
         std::sync::Arc::new(move || common::providers(&root)),
         ingest.clone(),
+        |_| {},
     );
     // Deja que el vigilante registre sus carpetas antes de escribir.
     std::thread::sleep(Duration::from_secs(2));

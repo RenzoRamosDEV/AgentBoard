@@ -73,6 +73,8 @@ impl std::fmt::Debug for MaskedToken {
 }
 
 pub const DEFAULT_ACCENT: &str = "#f2a33a";
+/// Acento que recorre el círculo cromático poco a poco.
+pub const RAINBOW_ACCENT: &str = "rainbow";
 
 fn default_accent() -> String {
     DEFAULT_ACCENT.into()
@@ -127,7 +129,7 @@ impl Settings {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if !is_hex_color(&self.accent) {
+        if self.accent != RAINBOW_ACCENT && !is_hex_color(&self.accent) {
             bail!("color de acento no válido");
         }
         if self
@@ -465,6 +467,29 @@ mod tests {
     fn acento_valido_en_minusculas_o_mayusculas() {
         assert_eq!(error_de(con_acento("#f2a33a")), None);
         assert_eq!(error_de(con_acento("#F2A33A")), None);
+    }
+
+    #[test]
+    fn acento_arcoiris_es_valido_solo_en_minusculas_y_sin_espacios() {
+        assert_eq!(error_de(con_acento(RAINBOW_ACCENT)), None);
+        assert_eq!(RAINBOW_ACCENT, "rainbow");
+        for a in [
+            "Rainbow", "RAINBOW", " rainbow", "rainbow ", "rainbo", "rainbows",
+        ] {
+            assert_eq!(
+                error_de(con_acento(a)).as_deref(),
+                Some("color de acento no válido"),
+                "{a}"
+            );
+        }
+    }
+
+    #[test]
+    fn acento_arcoiris_se_guarda_y_se_lee() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        save_to(&path, &con_acento("rainbow")).unwrap();
+        assert_eq!(load_from(&path).accent, "rainbow");
     }
 
     #[test]

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { accentSet, DEFAULT_ACCENT, parseHex, PRESETS } from "../../lib/accent";
 import { debounce } from "../../lib/debounce";
 import { t } from "../../lib/i18n";
+import { isRainbow, RAINBOW } from "../../lib/rainbow";
 import { applyAccent } from "../../lib/theme";
 import { Sparkline } from "../../components/charts";
 
@@ -20,15 +21,16 @@ const browserStorage = () => {
 /** Acento: preajustes, HEX propio con su ajuste a AA, derivados y vista previa; se aplica al momento. */
 export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: string) => void }) {
   const [current, setCurrent] = useState(accent);
-  const [text, setText] = useState(accent);
+  const [text, setText] = useState(isRainbow(accent) ? "" : accent);
   const [invalid, setInvalid] = useState(false);
   const save = useMemo(() => debounce(onSave, SAVE_DELAY_MS), [onSave]);
   useEffect(() => () => save.flush(), [save]);
+  const rainbow = isRainbow(current);
 
-  const choose = (hex: string) => {
-    const set = applyAccent(hex, document.documentElement, browserStorage());
+  const choose = (value: string) => {
+    const set = applyAccent(value, document.documentElement, browserStorage());
     setCurrent(set.raw);
-    setText(set.raw);
+    if (!isRainbow(set.raw)) setText(set.raw);
     setInvalid(false);
     save(set.raw);
   };
@@ -48,7 +50,11 @@ export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: s
             <span className="preset-swatch" style={{ background: p.hex }} />
           </button>
         ))}
+        <button type="button" className={`preset ${rainbow ? "preset-on" : ""}`} aria-label={t("Arcoíris")} aria-pressed={rainbow} title={t("Arcoíris")} onClick={() => choose(RAINBOW)}>
+          <span className="preset-swatch preset-swatch-rainbow" />
+        </button>
       </div>
+      {rainbow && <p className="note">{t("El acento recorre todos los colores poco a poco")}</p>}
       <div className="hex-row">
         <label className="field">
           <span>{t("Color personalizado (HEX)")}</span>

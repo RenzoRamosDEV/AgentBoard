@@ -648,6 +648,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .preset { width: 32px; height: 32px; border-radius: 50%; border: 2px solid transparent; background: none; padding: 2px; cursor: pointer; }
 .preset-on { border-color: var(--text-primary); }
 .preset-swatch { display: block; width: 100%; height: 100%; border-radius: 50%; }
+.preset-swatch-rainbow { background: conic-gradient(#f23a3a, #f2f23a, #3af23a, #3af2f2, #3a3af2, #f23af2, #f23a3a); }
 .hex-row { display: flex; align-items: flex-end; gap: var(--space-3); }
 .derived { display: flex; gap: var(--space-3); flex-wrap: wrap; font-size: var(--fs-label); }
 .derived-item { display: inline-flex; align-items: center; gap: 6px; }

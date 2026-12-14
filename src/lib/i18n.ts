@@ -472,6 +472,8 @@ const en: Dict = {
   "Violeta": "Violet",
   "Rosa": "Pink",
   "Coral": "Coral",
+  "Arcoíris": "Rainbow",
+  "El acento recorre todos los colores poco a poco": "The accent slowly travels through every color",
   "Inicio · fin": "Start · end",
 };
 
@@ -910,6 +912,8 @@ const pt: Dict = {
   "Violeta": "Violeta",
   "Rosa": "Rosa",
   "Coral": "Coral",
+  "Arcoíris": "Arco-íris",
+  "El acento recorre todos los colores poco a poco": "O acento percorre todas as cores aos poucos",
   "Inicio · fin": "Início · fim",
 };
 
@@ -1348,6 +1352,8 @@ const fr: Dict = {
   "Violeta": "Violet",
   "Rosa": "Rose",
   "Coral": "Corail",
+  "Arcoíris": "Arc-en-ciel",
+  "El acento recorre todos los colores poco a poco": "L'accent parcourt toutes les couleurs peu à peu",
   "Inicio · fin": "Début · fin",
 };
 

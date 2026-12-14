@@ -4,6 +4,8 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import { Settings } from "../Settings";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import type { Settings as S } from "../../../lib/api";
+import { accentSet } from "../../../lib/accent";
+import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
 
 const saved: S = { ...SETTINGS, monthlyBudget: 250, budgets: [{ kind: "project", key: "/w/atlas-api", label: "atlas-api", monthly: 40 }], alertAt100: false, trayShowsToday: true };
 
@@ -53,6 +55,47 @@ describe("Ajustes", () => {
       fireEvent.change(screen.getByLabelText("Color personalizado (HEX)"), { target: { value: "#3b4bd8" } });
       expect(screen.getByText(/para llegar a contraste AA/)).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#f2a33a");
+    });
+
+    it("«Arcoíris»: tras los colores, recorre el círculo poco a poco, se guarda y otro color lo deja", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const s = section("Apariencia");
+      const buttons = within(within(s).getByRole("group", { name: "Colores predefinidos" })).getAllByRole("button");
+      const rainbow = within(s).getByRole("button", { name: "Arcoíris" });
+      expect(buttons.at(-1)).toBe(rainbow);
+      expect(buttons).toHaveLength(10);
+      expect(rainbow.querySelector(".preset-swatch-rainbow")).toBeTruthy();
+      expect(within(s).queryByText("El acento recorre todos los colores poco a poco")).toBeNull();
+
+      fireEvent.click(rainbow);
+      const accent = () => document.documentElement.style.getPropertyValue("--accent");
+      expect(rainbow.getAttribute("aria-pressed")).toBe("true");
+      expect(accent()).toBe(accentSet(rainbowHex(0)).accent);
+      expect(within(s).getByText("El acento recorre todos los colores poco a poco")).toBeTruthy();
+      expect((screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement).value).toBe(saved.accent);
+      await act(async () => vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 2));
+      expect(accent()).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 2)).accent);
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+      expect(saveSettings.mock.calls[0][0]).toEqual({ ...saved, accent: RAINBOW });
+
+      fireEvent.click(within(s).getByRole("button", { name: "Verde" }));
+      expect(rainbow.getAttribute("aria-pressed")).toBe("false");
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(accent()).toBe("#57c785");
+    });
+
+    it("con «rainbow» guardado aparece marcado, y «Restablecer» vuelve al acento por defecto", () => {
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });
+      const rainbow = screen.getByRole("button", { name: "Arcoíris" });
+      expect(rainbow.getAttribute("aria-pressed")).toBe("true");
+      expect((screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement).value).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(rainbow.getAttribute("aria-pressed")).toBe("false");
       expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#f2a33a");
     });
 

@@ -6,6 +6,9 @@ import { TrayWindow } from "../TrayWindow";
 import { resetAll, SETTINGS } from "../../screens/__tests__/harness";
 import { getLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";
+import { accentSet } from "../../lib/accent";
+import { RAINBOW, rainbowHex } from "../../lib/rainbow";
+import { applyAccent } from "../../lib/theme";
 
 const NOW = new Date(2026, 11, 12, 15, 30).getTime();
 beforeEach(() => {
@@ -83,6 +86,13 @@ describe("Ventana de la bandeja", () => {
     setup({ ...SETTINGS, language: "en", accent: "#57c785" });
     await waitFor(() => expect(getLang()).toBe("en"));
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#57c785");
+  });
+
+  it("modo arcoíris: el mismo tono que la ventana principal a esta hora", async () => {
+    setup({ ...SETTINGS, accent: RAINBOW });
+    const expected = accentSet(rainbowHex(NOW)).accent;
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--accent")).toBe(expected));
+    applyAccent("#57c785", document.documentElement, null);
   });
 
   it("refresca con data:changed y panel://shown", async () => {

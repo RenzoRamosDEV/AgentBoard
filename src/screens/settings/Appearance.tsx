@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { accentSet, DEFAULT_ACCENT, parseHex, PRESETS } from "../../lib/accent";
 import { debounce } from "../../lib/debounce";
 import { t } from "../../lib/i18n";
@@ -22,6 +22,7 @@ const browserStorage = () => {
 export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: string) => void }) {
   const [current, setCurrent] = useState(accent);
   const [text, setText] = useState(isRainbow(accent) ? "" : accent);
+  const lastValid = useRef(text);
   const [invalid, setInvalid] = useState(false);
   const save = useMemo(() => debounce(onSave, SAVE_DELAY_MS), [onSave]);
   useEffect(() => () => save.flush(), [save]);
@@ -30,7 +31,8 @@ export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: s
   const choose = (value: string) => {
     const set = applyAccent(value, document.documentElement, browserStorage());
     setCurrent(set.raw);
-    if (!isRainbow(set.raw)) setText(set.raw);
+    if (!isRainbow(set.raw)) lastValid.current = set.raw;
+    setText(lastValid.current);
     setInvalid(false);
     save(set.raw);
   };

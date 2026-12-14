@@ -88,6 +88,30 @@ describe("Ajustes", () => {
       expect(accent()).toBe("#57c785");
     });
 
+    it("elegir «Arcoíris» con un HEX inválido escrito vuelve al último color válido y quita el aviso", () => {
+      vi.useFakeTimers();
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: "#57c785" } });
+      const input = screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "#3b4bd8" } });
+      fireEvent.change(input, { target: { value: "#12" } });
+      fireEvent.click(screen.getByRole("button", { name: "Arcoíris" }));
+      expect(input.value).toBe("#3b4bd8");
+      expect(input.getAttribute("aria-invalid")).toBe("false");
+      expect(screen.queryByText("Escribe un color en formato #RRGGBB.")).toBeNull();
+    });
+
+    it("con «rainbow» guardado, un HEX inválido y volver a «Arcoíris» deja el campo vacío", () => {
+      vi.useFakeTimers();
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });
+      const input = screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "#zz" } });
+      fireEvent.click(screen.getByRole("button", { name: "Arcoíris" }));
+      expect(input.value).toBe("");
+      expect(input.getAttribute("aria-invalid")).toBe("false");
+    });
+
     it("con «rainbow» guardado aparece marcado, y «Restablecer» vuelve al acento por defecto", () => {
       backend();
       renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });

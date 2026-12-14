@@ -14,7 +14,6 @@ import { dashboardKey, loadDashboard } from "../lib/useData";
 import { PartialNotice, partialInfo } from "../components/notices";
 import type { Nav } from "../app/App";
 
-const DAY_MS = 864e5;
 const TOP_MODELS = 6;
 const catColor = (i: number) => `var(--cat-${(i % 8) + 1})`;
 
@@ -22,7 +21,7 @@ const catColor = (i: number) => `var(--cat-${(i % 8) + 1})`;
 export function periodText(p: Period, now = new Date()): string {
   const r = periodRange(p, now);
   if (r.from === undefined) return t("Todo el historial");
-  const last = (r.to ?? now.getTime()) - (r.to === undefined ? 0 : DAY_MS);
+  const last = r.to === undefined ? now.getTime() : r.to - 1;
   const a = fmt.date(r.from);
   const b = fmt.date(last);
   return a === b ? a : `${a} – ${b}`;

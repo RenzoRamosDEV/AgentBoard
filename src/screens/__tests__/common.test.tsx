@@ -20,6 +20,14 @@ describe("textos de la cabecera", () => {
     expect(periodText({ kind: "all" })).toBe("Todo el historial");
     expect(periodText({ kind: "custom", from: new Date(2026, 11, 1).getTime(), to: new Date(2026, 11, 4).getTime() })).toBe("1 dic 2026 – 3 dic 2026");
   });
+  it("rango que acaba en un día de 23 h (adelanto de hora) muestra ese día como el último", () => {
+    expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe("Europe/Madrid");
+    const from = new Date(2026, 2, 26).getTime();
+    const to = new Date(2026, 2, 30).getTime();
+    expect(to - new Date(2026, 2, 29).getTime()).toBe(23 * 3600e3);
+    expect(periodText({ kind: "custom", from, to })).toBe("26 mar 2026 – 29 mar 2026");
+    expect(periodText({ kind: "custom", from: new Date(2026, 2, 29).getTime(), to })).toBe("29 mar 2026");
+  });
   it("ámbito del filtro", () => {
     expect(scopeText(0, 5, 0, 3)).toBe("Todos los agentes · Todos los proyectos");
     expect(scopeText(1, 5, 2, 3)).toBe("4 agentes · 1 proyectos");

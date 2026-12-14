@@ -4,12 +4,22 @@ use std::io::Write;
 use std::time::Duration;
 
 #[test]
+fn el_modo_aislado_no_resuelve_fuentes_del_perfil() {
+    let source = DataSource::Isolated;
+    assert!(source.providers().is_empty());
+    assert!(source.price_cache_dir().is_none());
+    assert!(source.settings_path().is_none());
+}
+
+#[test]
 fn negocia_y_anuncia_herramientas_sin_escanear() {
     let input = br#"{"id":1,"method":"initialize"}
 {"id":2,"method":"tools/list"}
 "#;
     let mut output = Vec::new();
-    serve(&input[..], &mut output, |_, _| panic!("escaneo prematuro"));
+    serve(&input[..], &mut output, DataSource::Isolated, |_, _| {
+        panic!("escaneo prematuro")
+    });
     let replies = replies(&output);
     assert_eq!(replies.len(), 2);
     assert_eq!(replies[0]["result"]["protocolVersion"], PROTOCOL);
@@ -29,16 +39,21 @@ fn la_primera_consulta_espera_el_escaneo_y_expone_su_fecha() {
     let mut output = Vec::new();
     let mut scans = 0;
     let started_at = ingest::now_ms();
-    serve(&input[..], &mut output, |conn, incremental| {
-        scans += 1;
-        assert!(!incremental);
-        conn.execute_batch(
-            "INSERT INTO agents VALUES ('synthetic','Synthetic','/',0);
+    serve(
+        &input[..],
+        &mut output,
+        DataSource::Isolated,
+        |conn, incremental| {
+            scans += 1;
+            assert!(!incremental);
+            conn.execute_batch(
+                "INSERT INTO agents VALUES ('synthetic','Synthetic','/',0);
              INSERT INTO sessions (id, agent_id, started_at, ended_at) VALUES ('s','synthetic',1,1);
              INSERT INTO calls (message_id, session_id, ts, model) VALUES ('m','s',1,'x');",
-        )?;
-        Ok(())
-    });
+            )?;
+            Ok(())
+        },
+    );
     let replies = replies(&output);
     assert_eq!(replies.len(), 3);
     let data = content(&replies[0]);

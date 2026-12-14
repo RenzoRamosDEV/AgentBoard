@@ -10,6 +10,7 @@ mod history;
 
 use agentboard_lib::{findings, git, ingest, pricing, queries, sessions, telemetry, tz};
 use anyhow::{anyhow, bail, Result};
+use history::{DataSource, History};
 use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::{BufRead, Write};
@@ -18,20 +19,31 @@ use std::time::Instant;
 const PROTOCOL: &str = "2025-06-18";
 
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    let source = match (args.next(), args.next()) {
+        (None, None) => DataSource::Local,
+        (Some(flag), None) if flag == "--isolated" => DataSource::Isolated,
+        _ => {
+            eprintln!("Uso: agentboard-mcp [--isolated]");
+            std::process::exit(2);
+        }
+    };
     telemetry::init();
     serve(
         std::io::stdin().lock(),
         std::io::stdout().lock(),
-        history::local_scanner(),
+        source,
+        history::scanner(source),
     );
 }
 
 fn serve(
     mut input: impl BufRead,
     mut out: impl Write,
+    source: DataSource,
     mut scan: impl FnMut(&mut Connection, bool) -> Result<()>,
 ) {
-    let mut history = history::History::default();
+    let mut history = History::new(source);
     let mut line = String::new();
     loop {
         line.clear();
@@ -44,7 +56,7 @@ fn serve(
             continue;
         }
         let resp = match serde_json::from_str::<Value>(&line) {
-            Ok(req) => handle(&req, |name, args| {
+            Ok(req) => handle(&req, source, |name, args| {
                 history.call(name, args, Instant::now(), &mut scan)
             }),
             Err(_) => Some(error(Value::Null, -32700, "Parse error")),
@@ -70,13 +82,17 @@ fn prices_response(
 }
 
 /// Enruta un mensaje JSON-RPC. Devuelve `None` para notificaciones (sin `id`, sin respuesta).
-fn handle(req: &Value, run: impl FnOnce(&str, &Value) -> Result<Value>) -> Option<Value> {
+fn handle(
+    req: &Value,
+    source: DataSource,
+    run: impl FnOnce(&str, &Value) -> Result<Value>,
+) -> Option<Value> {
     // Sin `id` (o con id null) es una notificación: JSON-RPC 2.0 prohíbe responderla,
     // sea cual sea el método (también un `ping` enviado como notificación).
     let id = req.get("id").filter(|v| !v.is_null()).cloned()?;
     let method = req.get("method").and_then(Value::as_str).unwrap_or("");
     match method {
-        "initialize" => Some(result(Some(id), initialize(req))),
+        "initialize" => Some(result(Some(id), initialize(req, source))),
         "ping" => Some(result(Some(id), json!({}))),
         "tools/list" => Some(result(Some(id), json!({ "tools": tools_list() }))),
         "tools/call" => Some(tools_call(Some(id), req, run)),
@@ -88,18 +104,22 @@ fn handle(req: &Value, run: impl FnOnce(&str, &Value) -> Result<Value>) -> Optio
 /// Versiones del protocolo MCP que este servidor implementa.
 const SUPPORTED: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
-fn initialize(req: &Value) -> Value {
+fn initialize(req: &Value, source: DataSource) -> Value {
     // Negociación del ciclo de vida MCP: si el cliente pide una versión soportada se
     // responde esa; si no, la nuestra más reciente (y el cliente decide si le vale).
     let pv = match req["params"]["protocolVersion"].as_str() {
         Some(v) if SUPPORTED.contains(&v) => v,
         _ => PROTOCOL,
     };
+    let instructions = match source {
+        DataSource::Local => "Datos de uso (coste, tokens, sesiones, actividad, herramientas, modelos, precios, proyectos) de tus agentes de código, leídos de sus logs locales. Casi todas las herramientas aceptan un filtro opcional: period (today, 7d, 30d, 60d, 90d, all), agents (ids), projects (ids) y no_project (solo sesiones sin proyecto).",
+        DataSource::Isolated => "Modo aislado. El historial está vacío y los precios proceden del catálogo integrado.",
+    };
     json!({
         "protocolVersion": pv,
         "capabilities": { "tools": {} },
         "serverInfo": { "name": "agentboard", "version": env!("CARGO_PKG_VERSION") },
-        "instructions": "Datos de uso (coste, tokens, sesiones, actividad, herramientas, modelos, precios, proyectos) de tus agentes de código, leídos de sus logs locales. Casi todas las herramientas aceptan un filtro opcional: period (today, 7d, 30d, 60d, 90d, all), agents (ids), projects (ids) y no_project (solo sesiones sin proyecto)."
+        "instructions": instructions,
     })
 }
 
@@ -125,7 +145,7 @@ fn tools_call(
 }
 
 /// Ejecuta una herramienta y devuelve su JSON de resultado.
-fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
+fn run_tool(conn: &Connection, name: &str, args: &Value, source: DataSource) -> Result<Value> {
     let zone = tz::system_name();
     let now = ingest::now_ms();
     let f = || filter_from(args, now, &zone);
@@ -173,7 +193,7 @@ fn run_tool(conn: &Connection, name: &str, args: &Value) -> Result<Value> {
             conn,
             &git::ProcessGit::default(),
             &f()?,
-            agentboard_lib::settings::default_path().as_deref(),
+            source.settings_path().as_deref(),
             now,
             &zone,
         ),
@@ -378,11 +398,15 @@ mod tests {
     use chrono::TimeZone;
 
     fn handle(conn: &Connection, req: &Value) -> Option<Value> {
-        super::handle(req, |name, args| run_tool(conn, name, args))
+        super::handle(req, DataSource::Isolated, |name, args| {
+            run_tool(conn, name, args, DataSource::Isolated)
+        })
     }
 
     fn tools_call(conn: &Connection, id: Option<Value>, req: &Value) -> Value {
-        super::tools_call(id, req, |name, args| run_tool(conn, name, args))
+        super::tools_call(id, req, |name, args| {
+            run_tool(conn, name, args, DataSource::Isolated)
+        })
     }
 
     fn filter_from(args: &Value) -> Result<queries::Filter> {

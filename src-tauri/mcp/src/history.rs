@@ -1,10 +1,41 @@
-use agentboard_lib::{db, ingest, pricing, providers, queries};
+use agentboard_lib::{db, ingest, pricing, providers, queries, settings};
 use anyhow::{bail, Context, Result};
 use rusqlite::{backup::Backup, backup::StepResult, Connection};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Default)]
+pub enum DataSource {
+    Local,
+    #[default]
+    Isolated,
+}
+
+impl DataSource {
+    fn price_cache_dir(self) -> Option<PathBuf> {
+        match self {
+            Self::Local => db::data_dir(),
+            Self::Isolated => None,
+        }
+    }
+
+    fn providers(self) -> Vec<Box<dyn providers::Provider>> {
+        match self {
+            Self::Local => providers::all(),
+            Self::Isolated => Vec::new(),
+        }
+    }
+
+    pub fn settings_path(self) -> Option<PathBuf> {
+        match self {
+            Self::Local => settings::default_path(),
+            Self::Isolated => None,
+        }
+    }
+}
 
 struct Snapshot {
     conn: Connection,
@@ -13,11 +44,19 @@ struct Snapshot {
 
 #[derive(Default)]
 pub struct History {
+    source: DataSource,
     snapshot: Option<Snapshot>,
     last_attempt: Option<Instant>,
 }
 
 impl History {
+    pub fn new(source: DataSource) -> Self {
+        Self {
+            source,
+            ..Self::default()
+        }
+    }
+
     pub fn call(
         &mut self,
         name: &str,
@@ -40,7 +79,7 @@ impl History {
                 info["lastScanCompletedAt"] = json!(snapshot.completed_at);
                 Ok(info)
             }
-            _ => super::run_tool(&snapshot.conn, name, args),
+            _ => super::run_tool(&snapshot.conn, name, args, self.source),
         }
     }
 
@@ -76,19 +115,19 @@ impl History {
     }
 }
 
-pub fn local_scanner() -> impl FnMut(&mut Connection, bool) -> Result<()> {
+pub fn scanner(source: DataSource) -> impl FnMut(&mut Connection, bool) -> Result<()> {
     let mut readers = None;
     move |conn, incremental| {
         if !incremental {
-            // Usa el catálogo local al arrancar: la caché de la app o el catálogo embebido.
+            // Usa la caché del perfil local cuando corresponde y el catálogo embebido en su ausencia.
             pricing::source::set_current(pricing::source::startup_catalog(
-                db::data_dir().as_deref(),
+                source.price_cache_dir().as_deref(),
             ));
             pricing::sync_prices(conn, &pricing::source::current().catalog)?;
         }
         let result = scan_logs(
             conn,
-            readers.get_or_insert_with(providers::all),
+            readers.get_or_insert_with(|| source.providers()),
             incremental,
         );
         if result.is_err() {

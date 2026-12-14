@@ -83,26 +83,29 @@ pub fn startup_catalog(data_dir: Option<&Path>) -> CatalogState {
     }
 }
 
-/// Caché válida o, si no la hay o se fuerza, descarga. Un fallo no toca la caché y lo decide el
-/// que llama (conservar el catálogo anterior).
-pub fn refresh(
+/// Serializa la descarga y su aplicación para que los refrescos manuales y automáticos
+/// publiquen en el mismo orden. La caché anterior sigue disponible hasta confirmar los costes.
+fn refresh(
     fetcher: &dyn Fetcher,
     clock: &dyn Clock,
     dir: &Path,
-    force: bool,
+    current_status: Option<&dyn Fn() -> PricingStatus>,
+    apply: impl FnOnce(CatalogState) -> std::result::Result<(), String>,
 ) -> Result<CatalogState> {
     static REFRESHING: Mutex<()> = Mutex::new(());
     let _serialized = REFRESHING.lock().unwrap_or_else(|e| e.into_inner());
     let now = clock.now_ms();
-    if !force {
+    if let Some(current_status) = current_status {
         if let Some(cache) = read_cache(dir).filter(|c| c.is_fresh(now)) {
-            return Ok(CatalogState::completed(
-                cache.catalog,
-                CatalogKind::Cache,
-                cache.fetched_at,
-            ));
+            let state =
+                CatalogState::completed(cache.catalog, CatalogKind::Cache, cache.fetched_at);
+            if state.status() != current_status() {
+                apply(state.clone()).map_err(anyhow::Error::msg)?;
+            }
+            return Ok(state);
         }
     }
+
     let body = fetcher.fetch()?;
     let catalog = parse_litellm(&body, Origin::Litellm)?;
     if catalog.len() < MIN_MODELS {
@@ -111,47 +114,33 @@ pub fn refresh(
             catalog.len()
         );
     }
-    write_cache(dir, now, &body)?;
-    Ok(CatalogState::completed(catalog, CatalogKind::Live, now))
+
+    let staged = StagedCache::write(dir, now, &body)?;
+    let state = CatalogState::completed(catalog, CatalogKind::Live, now);
+    apply(state.clone()).map_err(anyhow::Error::msg)?;
+    if let Err(e) = staged.publish() {
+        tracing::warn!("agentboard: precios sincronizados, pero no se pudo publicar la caché: {e}");
+    }
+    Ok(state)
 }
 
-/// Refresco forzado por el usuario: descarga ignorando el TTL y, si es válida, instala el
-/// catálogo y sincroniza los precios. Un fallo devuelve el motivo sin cambiar nada.
+/// Refresco forzado por el usuario: descarga ignorando el TTL. El escritor confirma
+/// los precios y costes antes de publicar el catálogo vigente.
 pub fn apply_forced_refresh(
     fetcher: &dyn Fetcher,
     clock: &dyn Clock,
     dir: &Path,
-    install: impl FnOnce(CatalogState),
-    sync: impl FnOnce() -> std::result::Result<(), String>,
+    apply: impl FnOnce(CatalogState) -> std::result::Result<(), String>,
 ) -> std::result::Result<PricingStatus, String> {
-    let state = refresh(fetcher, clock, dir, true).map_err(|e| format!("{e:#}"))?;
-    let status = state.status();
-    install(state);
-    sync()?;
-    Ok(status)
-}
-
-/// Comprobación periódica en segundo plano: el catálogo nuevo si difiere del vigente.
-pub fn background_cycle(
-    fetcher: &dyn Fetcher,
-    clock: &dyn Clock,
-    dir: &Path,
-    current: PricingStatus,
-) -> Option<CatalogState> {
-    match refresh(fetcher, clock, dir, false) {
-        Ok(state) => (state.status() != current).then_some(state),
-        Err(e) => {
-            tracing::warn!("agentboard: no se pudo actualizar el catálogo de precios: {e:#}");
-            None
-        }
-    }
+    refresh(fetcher, clock, dir, None, apply)
+        .map(|state| state.status())
+        .map_err(|e| format!("{e:#}"))
 }
 
 const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
-/// Hilo `pricing-refresh`: al arrancar y cada 24 h descarga el catálogo si la caché está caducada
-/// y, si cambia, lo instala y pide al escritor que sincronice los precios. Nunca bloquea la
-/// interfaz ni la ingesta.
+/// Hilo de refresco: al arrancar y cada 24 h pide al escritor que aplique el catálogo
+/// cuando cambia. La interfaz sigue respondiendo mientras se descarga y sincroniza.
 pub fn spawn_refresh_loop(ingest: crate::ingest_thread::IngestHandle) {
     let Some(dir) = crate::db::data_dir() else {
         tracing::warn!("agentboard: sin carpeta de datos; el catálogo de precios queda embebido");
@@ -161,14 +150,14 @@ pub fn spawn_refresh_loop(ingest: crate::ingest_thread::IngestHandle) {
         .name("pricing-refresh".into())
         .spawn(move || loop {
             let fetcher = super::http::HttpFetcher::litellm();
-            if let Some(state) = background_cycle(
+            if let Err(e) = refresh(
                 &fetcher,
                 &super::http::SystemClock,
                 &dir,
-                current().status(),
+                Some(&|| current().status()),
+                |state| ingest.apply_catalog(state),
             ) {
-                set_current(state);
-                ingest.catalog_changed();
+                tracing::warn!("agentboard: no se pudo actualizar el catálogo de precios: {e:#}");
             }
             std::thread::sleep(REFRESH_EVERY);
         });
@@ -220,18 +209,37 @@ pub(crate) fn read_cache(dir: &Path) -> Option<CachedCatalog> {
     })
 }
 
-/// Escribe la caché en un temporal y lo renombra, para no dejarla nunca a medias.
-pub(crate) fn write_cache(dir: &Path, fetched_at: i64, litellm_json: &str) -> Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let tmp = dir.join(format!("{CACHE_FILE}.tmp"));
-    std::fs::write(
-        &tmp,
-        format!(
-            r#"{{"schemaVersion":{CACHE_SCHEMA_VERSION},"fetchedAt":{fetched_at},"data":{litellm_json}}}"#
-        ),
-    )?;
-    std::fs::rename(&tmp, dir.join(CACHE_FILE))?;
-    Ok(())
+/// Prepara el archivo para publicarlo mediante un renombrado después del COMMIT de SQLite.
+struct StagedCache<'a> {
+    dir: &'a Path,
+    tmp: std::path::PathBuf,
+}
+
+impl<'a> StagedCache<'a> {
+    fn write(dir: &'a Path, fetched_at: i64, litellm_json: &str) -> Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let staged = Self {
+            dir,
+            tmp: dir.join(format!("{CACHE_FILE}.tmp")),
+        };
+        std::fs::write(
+            &staged.tmp,
+            format!(
+                r#"{{"schemaVersion":{CACHE_SCHEMA_VERSION},"fetchedAt":{fetched_at},"data":{litellm_json}}}"#
+            ),
+        )?;
+        Ok(staged)
+    }
+
+    fn publish(self) -> std::io::Result<()> {
+        std::fs::rename(&self.tmp, self.dir.join(CACHE_FILE))
+    }
+}
+
+impl Drop for StagedCache<'_> {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.tmp);
+    }
 }
 
 #[cfg(test)]
@@ -380,7 +388,10 @@ pub(crate) mod tests {
     fn escritura_atomica_con_el_formato_de_la_cache() {
         let dir = tempfile::tempdir().unwrap();
         cache_file(dir.path(), 2, 0);
-        write_cache(dir.path(), NOW, ONE_MODEL).unwrap();
+        StagedCache::write(dir.path(), NOW, ONE_MODEL)
+            .unwrap()
+            .publish()
+            .unwrap();
         let written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.path().join(CACHE_FILE)).unwrap())
                 .unwrap();
@@ -404,7 +415,24 @@ pub(crate) mod tests {
     }
 
     fn refreshed(dir: &Path, fetcher: &FakeFetcher, force: bool) -> Result<CatalogState> {
-        refresh(fetcher, &FakeClock(NOW), dir, force)
+        let already_applied = || embedded_state().status();
+        let baseline = (!force).then_some(&already_applied as &dyn Fn() -> PricingStatus);
+        refresh(fetcher, &FakeClock(NOW), dir, baseline, |_| Ok(()))
+    }
+
+    fn background_cycle(
+        fetcher: &dyn Fetcher,
+        clock: &dyn Clock,
+        dir: &Path,
+        current: PricingStatus,
+    ) -> Option<CatalogState> {
+        let mut applied = None;
+        refresh(fetcher, clock, dir, Some(&|| current), |state| {
+            applied = Some(state);
+            Ok(())
+        })
+        .ok()?;
+        applied
     }
 
     #[test]
@@ -580,16 +608,13 @@ pub(crate) mod tests {
         let fetcher = FakeFetcher::answering(vec![ok(100)]);
         let mut installed = None;
         let mut synced = 0;
-        let status = apply_forced_refresh(
-            &fetcher,
-            &FakeClock(NOW),
-            dir.path(),
-            |state| installed = Some(state.status()),
-            || {
-                synced += 1;
-                Ok(())
-            },
-        )
+        let status = apply_forced_refresh(&fetcher, &FakeClock(NOW), dir.path(), |state| {
+            let old_cache = read_cache(dir.path());
+            assert!(old_cache.is_none());
+            installed = Some(state.status());
+            synced += 1;
+            Ok(())
+        })
         .unwrap();
         let live = PricingStatus {
             catalog: CatalogKind::Live,
@@ -606,15 +631,10 @@ pub(crate) mod tests {
         let before = std::fs::read(dir.path().join(CACHE_FILE)).unwrap();
         let fetcher = FakeFetcher::answering(vec![Err("HTTP 503".into())]);
         let mut touched = false;
-        let err = apply_forced_refresh(
-            &fetcher,
-            &FakeClock(NOW),
-            dir.path(),
-            |_| touched = true,
-            || {
-                unreachable!("sin catálogo nuevo no se sincroniza");
-            },
-        )
+        let err = apply_forced_refresh(&fetcher, &FakeClock(NOW), dir.path(), |_| {
+            touched = true;
+            Ok(())
+        })
         .unwrap_err();
         assert!(err.contains("503"), "{err}");
         assert!(!touched);
@@ -624,16 +644,16 @@ pub(crate) mod tests {
     #[test]
     fn un_fallo_al_sincronizar_llega_al_usuario() {
         let dir = tempfile::tempdir().unwrap();
+        cache_file(dir.path(), 1, NOW - CACHE_TTL_MS);
+        let before = std::fs::read(dir.path().join(CACHE_FILE)).unwrap();
         let fetcher = FakeFetcher::answering(vec![ok(100)]);
-        let err = apply_forced_refresh(
-            &fetcher,
-            &FakeClock(NOW),
-            dir.path(),
-            |_| {},
-            || Err("base bloqueada".into()),
-        )
+        let err = apply_forced_refresh(&fetcher, &FakeClock(NOW), dir.path(), |_| {
+            Err("base bloqueada".into())
+        })
         .unwrap_err();
         assert_eq!(err, "base bloqueada");
+        assert_eq!(std::fs::read(dir.path().join(CACHE_FILE)).unwrap(), before);
+        assert!(!dir.path().join(format!("{CACHE_FILE}.tmp")).exists());
     }
 
     #[test]
@@ -714,7 +734,10 @@ pub(crate) mod tests {
     fn la_cache_crea_la_carpeta_de_datos_si_falta() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("agentboard");
-        write_cache(&missing, NOW, ONE_MODEL).unwrap();
+        StagedCache::write(&missing, NOW, ONE_MODEL)
+            .unwrap()
+            .publish()
+            .unwrap();
         assert_eq!(read_cache(&missing).unwrap().fetched_at, NOW);
     }
 }

@@ -597,7 +597,7 @@ pub fn pricing_status() -> crate::pricing::source::PricingStatus {
     crate::pricing::source::current().status()
 }
 
-/// Descarga el catálogo de precios ignorando el TTL, lo instala y sincroniza los precios.
+/// Descarga el catálogo de precios ignorando el TTL y lo publica con los costes sincronizados.
 #[tauri::command]
 #[tracing::instrument(name = "cmd.refresh_prices", level = "info", skip_all)]
 pub async fn refresh_prices(
@@ -612,8 +612,7 @@ pub async fn refresh_prices(
             &http::HttpFetcher::litellm(),
             &http::SystemClock,
             &dir,
-            source::set_current,
-            || ingest.sync_prices(),
+            |candidate| ingest.apply_catalog(candidate),
         )
         .map_err(anyhow::Error::msg)
     })

@@ -108,6 +108,11 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   caché en disco y la borra: al abrir la app se vuelven a leer todos los logs. **«Reconstruir
   caché»** borra los datos guardados y relee todos los logs; el botón queda deshabilitado hasta
   que termina y el panel se actualiza solo. Ambas cosas se aplican sin reiniciar la app.
+  **«Conservar el historial aunque se borren los logs»** (desactivado por defecto) guarda el
+  gasto y las sesiones ya leídos aunque el agente borre o rote sus logs (Claude Code purga
+  sesiones antiguas, se borra `~/.codex/sessions`, se elimina una sesión en OpenCode). Con la
+  opción activa, el diálogo de «Reconstruir caché» avisa de que se perderá lo conservado de logs
+  que ya no existen.
 
 ## De dónde salen los datos
 

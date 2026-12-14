@@ -3418,4 +3418,84 @@ mod tests {
         assert!(out.contains("carpetas=2"), "{out}");
         assert!(!out.contains(&root.display().to_string()), "{out}");
     }
+
+    // ---------------------------------------------------------------- sustitución sin identidad
+
+    /// Fecha de modificación fija: `s` segundos después de una base cualquiera.
+    fn set_mtime(path: &Path, s: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_294_400 + s);
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    /// Reescribe `path` en el sitio (misma entrada: en Windows y en Unix conserva la identidad).
+    fn overwrite(path: &Path, body: &str, mtime: u64) {
+        fs::write(path, body).unwrap();
+        set_mtime(path, mtime);
+    }
+
+    fn call_ids(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT message_id FROM calls ORDER BY 1")
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn lines(ids: &[&str]) -> String {
+        ids.iter()
+            .enumerate()
+            .map(|(i, id)| line(id, 1, &format!("2026-09-25T10:0{i}:00Z")) + "\n")
+            .collect()
+    }
+
+    fn claude_at(p: &ClaudeCode) -> Vec<Box<dyn Provider>> {
+        vec![Box::new(ClaudeCode::with_roots(p.log_roots()))]
+    }
+
+    #[test]
+    fn un_log_sustituido_por_otro_del_mismo_tamano_se_relee() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        let (old, new) = (lines(&["m1", "m2"]), lines(&["m3", "m4"]));
+        assert_eq!(old.len(), new.len());
+        overwrite(&file, &old, 0);
+        scan_all(&mut conn, &providers).unwrap();
+        overwrite(&file, &new, 60);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 2);
+        assert_eq!(call_ids(&conn), ["m3", "m4"]);
+        assert_eq!(dump(&conn), from_scratch(&p.log_roots()[0]));
+    }
+
+    #[test]
+    fn un_log_sustituido_por_otro_mayor_se_relee_desde_el_principio() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        overwrite(&file, &lines(&["m1"]), 0);
+        scan_all(&mut conn, &providers).unwrap();
+        // Misma fecha: lo delata el tamaño, no el reloj.
+        overwrite(&file, &lines(&["m3", "m4", "m5"]), 0);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 3);
+        assert_eq!(call_ids(&conn), ["m3", "m4", "m5"]);
+        assert_eq!(dump(&conn), from_scratch(&p.log_roots()[0]));
+    }
+
+    #[test]
+    fn la_escritura_incremental_sigue_desde_el_cursor() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        overwrite(&file, &lines(&["m1"]), 0);
+        scan_all(&mut conn, &providers).unwrap();
+        overwrite(&file, &lines(&["m1", "m2"]), 60);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 1, "solo lo añadido");
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+        // Solo cambia la fecha: ni se relee ni se retira nada.
+        set_mtime(&file, 120);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 0);
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+    }
 }

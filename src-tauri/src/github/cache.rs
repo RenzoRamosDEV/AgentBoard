@@ -2,10 +2,38 @@
 
 use super::GithubProfile;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 const FILE_NAME: &str = "github-cache.json";
+const TMP_NAME: &str = "github-cache.json.tmp";
+
+/// Serializa las escrituras y los borrados del archivo: un guardado que comprobó el modo antes
+/// del cambio a «Solo memoria» termina antes de que el cambio borre el archivo.
+static DISK: Mutex<()> = Mutex::new(());
+
+fn disk_lock() -> std::sync::MutexGuard<'static, ()> {
+    DISK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn read_disk(dir: &Path) -> Option<CachedProfile> {
+    let raw = std::fs::read_to_string(dir.join(FILE_NAME)).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+/// Escribe en un temporal y lo renombra; si falla, no deja el temporal.
+fn write_disk(dir: &Path, cached: &CachedProfile) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(TMP_NAME);
+    let result = serde_json::to_vec(cached)
+        .map_err(std::io::Error::from)
+        .and_then(|bytes| std::fs::write(&tmp, bytes))
+        .and_then(|()| std::fs::rename(&tmp, dir.join(FILE_NAME)));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -20,10 +48,13 @@ pub trait ProfileCache: Send + Sync {
     fn save(&self, cached: &CachedProfile) -> std::io::Result<()>;
 }
 
+/// Solo en disco, sea cual sea el modo: la usan las pruebas de otros módulos.
+#[cfg(test)]
 pub struct DiskCache {
-    dir: PathBuf,
+    dir: std::path::PathBuf,
 }
 
+#[cfg(test)]
 impl DiskCache {
     pub fn new(dir: &Path) -> Self {
         Self {
@@ -32,17 +63,60 @@ impl DiskCache {
     }
 }
 
+#[cfg(test)]
 impl ProfileCache for DiskCache {
     fn load(&self) -> Option<CachedProfile> {
-        let raw = std::fs::read_to_string(self.dir.join(FILE_NAME)).ok()?;
-        serde_json::from_str(&raw).ok()
+        read_disk(&self.dir)
     }
 
     fn save(&self, cached: &CachedProfile) -> std::io::Result<()> {
-        std::fs::create_dir_all(&self.dir)?;
-        let tmp = self.dir.join(format!("{FILE_NAME}.tmp"));
-        std::fs::write(&tmp, serde_json::to_vec(cached)?)?;
-        std::fs::rename(&tmp, self.dir.join(FILE_NAME))
+        let _lock = disk_lock();
+        write_disk(&self.dir, cached)
+    }
+}
+
+/// La caché que piden los ajustes en cada operación: en memoria con «Solo memoria» (o sin
+/// carpeta de datos) y si no, en disco. El destino se decide al guardar, no al empezar la
+/// descarga, para que una descarga en curso al activar «Solo memoria» no vuelva a crear el
+/// archivo recién borrado.
+pub struct ModeCache<'a> {
+    dir: Option<&'a Path>,
+    memory_only: &'a (dyn Fn() -> bool + Sync),
+    memory: &'a MemoryCache,
+}
+
+impl<'a> ModeCache<'a> {
+    pub fn new(
+        dir: Option<&'a Path>,
+        memory_only: &'a (dyn Fn() -> bool + Sync),
+        memory: &'a MemoryCache,
+    ) -> Self {
+        Self {
+            dir,
+            memory_only,
+            memory,
+        }
+    }
+
+    fn disk(&self) -> Option<&'a Path> {
+        self.dir.filter(|_| !(self.memory_only)())
+    }
+}
+
+impl ProfileCache for ModeCache<'_> {
+    fn load(&self) -> Option<CachedProfile> {
+        match self.disk() {
+            Some(dir) => read_disk(dir),
+            None => self.memory.load(),
+        }
+    }
+
+    fn save(&self, cached: &CachedProfile) -> std::io::Result<()> {
+        let _lock = disk_lock();
+        match self.disk() {
+            Some(dir) => write_disk(dir, cached),
+            None => self.memory.save(cached),
+        }
     }
 }
 
@@ -80,12 +154,19 @@ impl ProfileCache for MemoryCache {
     }
 }
 
-/// Borra `github-cache.json` de `dir`; que no exista no es un error.
+/// Borra `github-cache.json` de `dir` y el temporal que un guardado interrumpido pudiera haber
+/// dejado; que no existan no es un error.
 pub fn remove_disk_cache(dir: &Path) -> std::io::Result<()> {
-    match std::fs::remove_file(dir.join(FILE_NAME)) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        other => other,
+    let _lock = disk_lock();
+    let mut result = Ok(());
+    for name in [FILE_NAME, TMP_NAME] {
+        match std::fs::remove_file(dir.join(name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => result = Err(e),
+            Ok(()) => {}
+        }
     }
+    result
 }
 
 #[cfg(test)]
@@ -180,6 +261,68 @@ mod tests {
             remove_disk_cache(dir.path()).unwrap();
             assert!(!dir.path().join("github-cache.json").exists());
             remove_disk_cache(dir.path()).unwrap();
+        }
+
+        #[test]
+        fn borrar_la_cache_quita_tambien_el_temporal_huerfano() {
+            let dir = tempfile::tempdir().unwrap();
+            let tmp = dir.path().join("github-cache.json.tmp");
+            std::fs::write(&tmp, "{\"login\":").unwrap();
+            remove_disk_cache(dir.path()).unwrap();
+            assert!(!tmp.exists());
+        }
+
+        #[test]
+        fn un_guardado_fallido_no_deja_el_temporal() {
+            let dir = tempfile::tempdir().unwrap();
+            // El destino es una carpeta: el renombrado falla tras escribir el temporal.
+            std::fs::create_dir(dir.path().join("github-cache.json")).unwrap();
+            assert!(DiskCache::new(dir.path())
+                .save(&cached("octocat", 1))
+                .is_err());
+            assert!(!dir.path().join("github-cache.json.tmp").exists());
+        }
+    }
+
+    mod por_modo {
+        use super::*;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        #[test]
+        fn decide_el_destino_al_guardar_no_al_empezar() {
+            let dir = tempfile::tempdir().unwrap();
+            let memory = MemoryCache::default();
+            let memory_only = AtomicBool::new(false);
+            let check = || memory_only.load(Ordering::SeqCst);
+            let cache = ModeCache::new(Some(dir.path()), &check, &memory);
+            assert_eq!(cache.load(), None);
+            // El modo cambia mientras se descarga el perfil.
+            memory_only.store(true, Ordering::SeqCst);
+            cache.save(&cached("octocat", 3)).unwrap();
+            assert!(!dir.path().join("github-cache.json").exists());
+            assert_eq!(memory.load(), Some(cached("octocat", 3)));
+            assert_eq!(cache.load(), Some(cached("octocat", 3)));
+        }
+
+        #[test]
+        fn en_disco_guarda_y_lee_del_archivo() {
+            let dir = tempfile::tempdir().unwrap();
+            let memory = MemoryCache::default();
+            let check = || false;
+            let cache = ModeCache::new(Some(dir.path()), &check, &memory);
+            cache.save(&cached("octocat", 4)).unwrap();
+            assert!(dir.path().join("github-cache.json").is_file());
+            assert_eq!(memory.load(), None);
+            assert_eq!(cache.load(), Some(cached("octocat", 4)));
+        }
+
+        #[test]
+        fn sin_carpeta_de_datos_vive_en_memoria() {
+            let memory = MemoryCache::default();
+            let check = || false;
+            let cache = ModeCache::new(None, &check, &memory);
+            cache.save(&cached("octocat", 5)).unwrap();
+            assert_eq!(memory.load(), Some(cached("octocat", 5)));
         }
     }
 

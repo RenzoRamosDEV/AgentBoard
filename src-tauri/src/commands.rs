@@ -196,6 +196,7 @@ pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::
             &crate::github::secrets::KeyringStore::default(),
             &crate::github::http::ReqwestGithubHttp::new(),
             crate::db::data_dir().as_deref(),
+            &|| settings::load().memory_only,
             force,
             crate::pricing::http::SystemClock.now_ms(),
         )
@@ -205,30 +206,25 @@ pub async fn get_github_profile(force: bool) -> CmdResult<Option<crate::github::
 }
 
 /// El perfil con la caché que piden los ajustes: en memoria con «Solo memoria» o sin carpeta
-/// de datos; si no, `github-cache.json` en `data_dir`.
+/// de datos; si no, `github-cache.json` en `data_dir`. `memory_only` se consulta al leer y al
+/// guardar la caché (el modo puede cambiar durante la descarga).
 fn github_profile_for(
     settings: &Settings,
     store: &dyn crate::github::secrets::SecretStore,
     http: &dyn crate::github::http::GithubHttp,
     data_dir: Option<&std::path::Path>,
+    memory_only: &(dyn Fn() -> bool + Sync),
     force: bool,
     now: i64,
 ) -> CmdResult<Option<crate::github::GithubProfile>> {
-    use crate::github::cache::{DiskCache, MemoryCache, ProfileCache};
+    use crate::github::cache::{MemoryCache, ModeCache};
     let settings = settings.clone().normalized();
-    let disk;
-    let cache: &dyn ProfileCache = match data_dir {
-        Some(dir) if !settings.memory_only => {
-            disk = DiskCache::new(dir);
-            &disk
-        }
-        _ => MemoryCache::global(),
-    };
+    let cache = ModeCache::new(data_dir, memory_only, MemoryCache::global());
     let account = match (settings.github_user, store.get()) {
         (Some(login), Ok(Some(token))) => Some(crate::github::Account { login, token }),
         _ => None,
     };
-    crate::github::profile(http, cache, account.as_ref(), force, now).map_err(|e| e.to_string())
+    crate::github::profile(http, &cache, account.as_ref(), force, now).map_err(|e| e.to_string())
 }
 
 /// Código de dispositivo y su cancelación; el `device_code` no sale del backend.
@@ -771,6 +767,7 @@ mod tests {
                 &token(),
                 &http,
                 Some(dir.path()),
+                &|| false,
                 false,
                 7,
             )
@@ -791,6 +788,7 @@ mod tests {
                 &token(),
                 &working_http(),
                 Some(dir.path()),
+                &|| true,
                 true,
                 7,
             )
@@ -815,6 +813,7 @@ mod tests {
                     &store,
                     &http,
                     Some(dir.path()),
+                    &|| false,
                     false,
                     7,
                 );
@@ -831,10 +830,69 @@ mod tests {
                 &token(),
                 &FakeGithubHttp::default(),
                 Some(dir.path()),
+                &|| false,
                 false,
                 7,
             );
             assert_eq!(result, Err("offline".to_string()));
+        }
+
+        /// Activa «Solo memoria» mientras se descarga el calendario.
+        struct SwitchesMode<'a> {
+            inner: FakeGithubHttp,
+            memory_only: &'a std::sync::atomic::AtomicBool,
+        }
+
+        impl crate::github::http::GithubHttp for SwitchesMode<'_> {
+            fn get(
+                &self,
+                url: &str,
+                headers: &crate::github::http::Headers,
+            ) -> Result<crate::github::http::HttpResponse, crate::github::http::NetError>
+            {
+                self.inner.get(url, headers)
+            }
+            fn post_json(
+                &self,
+                url: &str,
+                headers: &crate::github::http::Headers,
+                body: &str,
+            ) -> Result<crate::github::http::HttpResponse, crate::github::http::NetError>
+            {
+                self.memory_only
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.inner.post_json(url, headers, body)
+            }
+            fn get_bytes(
+                &self,
+                url: &str,
+                headers: &crate::github::http::Headers,
+            ) -> Result<crate::github::http::BinaryResponse, crate::github::http::NetError>
+            {
+                self.inner.get_bytes(url, headers)
+            }
+        }
+
+        #[test]
+        fn una_descarga_que_termina_tras_pasar_a_solo_memoria_no_escribe_en_disco() {
+            let dir = tempfile::tempdir().unwrap();
+            let memory_only = std::sync::atomic::AtomicBool::new(false);
+            let http = SwitchesMode {
+                inner: working_http(),
+                memory_only: &memory_only,
+            };
+            let profile = github_profile_for(
+                &settings(Some("octocat"), false),
+                &token(),
+                &http,
+                Some(dir.path()),
+                &|| memory_only.load(std::sync::atomic::Ordering::SeqCst),
+                true,
+                7,
+            )
+            .unwrap();
+            assert!(profile.is_some());
+            assert!(!dir.path().join("github-cache.json").exists());
         }
 
         #[test]

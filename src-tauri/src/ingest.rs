@@ -352,11 +352,11 @@ fn plan_paths<'a>(
     planned.into_iter().map(|(i, _, path)| (i, path)).collect()
 }
 
-/// Identidad y tamaño de cada archivo JSONL, una sola vez: los usan la limpieza y el plan.
-fn identities(
-    providers: &[Box<dyn Provider>],
-    found: &[(usize, PathBuf)],
-) -> Vec<Option<(String, i64)>> {
+/// Identidad, tamaño y fecha de un archivo JSONL.
+type Seen = (String, i64, i64);
+
+/// Identidad, tamaño y fecha de cada archivo JSONL, una sola vez: los usan la limpieza y el plan.
+fn identities(providers: &[Box<dyn Provider>], found: &[(usize, PathBuf)]) -> Vec<Option<Seen>> {
     found
         .iter()
         .map(|(i, path)| {
@@ -364,7 +364,7 @@ fn identities(
                 .then(|| {
                     fs::metadata(path)
                         .ok()
-                        .map(|m| (file_identity(&m), m.len() as i64))
+                        .map(|m| (file_identity(&m), m.len() as i64, mtime_ms(&m)))
                 })
                 .flatten()
         })
@@ -390,7 +390,7 @@ fn read_and_write(
     db: &mut Sink,
     providers: &[Box<dyn Provider>],
     found: Vec<(usize, PathBuf)>,
-    seen: Vec<Option<(String, i64)>>,
+    seen: Vec<Option<Seen>>,
     states: &HashMap<String, FileState>,
     threads: usize,
 ) -> Result<ScanStats> {
@@ -687,7 +687,7 @@ fn file_identity(meta: &fs::Metadata) -> String {
 
 #[cfg(not(unix))]
 fn file_identity(_meta: &fs::Metadata) -> String {
-    // En Windows se detecta la rotación solo por tamaño (el archivo encoge).
+    // Sin identidad estable en std: la sustitución la delatan el tamaño y la huella del contenido.
     String::new()
 }
 
@@ -715,6 +715,23 @@ struct Tracked {
     agent: String,
     file_id: String,
     offset: i64,
+    mtime: i64,
+    fingerprint: Option<Vec<u8>>,
+}
+
+const SELECT_TRACKED: &str =
+    "SELECT id, path, agent_id, file_id, offset, mtime, fingerprint FROM file_state";
+
+fn tracked_row(r: &rusqlite::Row) -> rusqlite::Result<Tracked> {
+    Ok(Tracked {
+        id: r.get(0)?,
+        path: r.get(1)?,
+        agent: r.get(2)?,
+        file_id: r.get(3)?,
+        offset: r.get(4)?,
+        mtime: r.get(5)?,
+        fingerprint: r.get(6)?,
+    })
 }
 
 /// Los archivos de `file_state` con esas rutas.
@@ -722,21 +739,11 @@ fn load_tracked_paths<'a>(
     conn: &Connection,
     paths: impl IntoIterator<Item = &'a PathBuf>,
 ) -> Result<Vec<Tracked>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT id, path, agent_id, file_id, offset FROM file_state WHERE path = ?1",
-    )?;
+    let mut stmt = conn.prepare_cached(&format!("{SELECT_TRACKED} WHERE path = ?1"))?;
     let mut out = Vec::new();
     for path in paths {
         let row = stmt
-            .query_row([path.to_string_lossy()], |r| {
-                Ok(Tracked {
-                    id: r.get(0)?,
-                    path: r.get(1)?,
-                    agent: r.get(2)?,
-                    file_id: r.get(3)?,
-                    offset: r.get(4)?,
-                })
-            })
+            .query_row([path.to_string_lossy()], tracked_row)
             .optional()?;
         out.extend(row);
     }
@@ -744,17 +751,8 @@ fn load_tracked_paths<'a>(
 }
 
 fn load_tracked(conn: &Connection) -> Result<Vec<Tracked>> {
-    let mut stmt =
-        conn.prepare_cached("SELECT id, path, agent_id, file_id, offset FROM file_state")?;
-    let rows = stmt.query_map([], |r| {
-        Ok(Tracked {
-            id: r.get(0)?,
-            path: r.get(1)?,
-            agent: r.get(2)?,
-            file_id: r.get(3)?,
-            offset: r.get(4)?,
-        })
-    })?;
+    let mut stmt = conn.prepare_cached(SELECT_TRACKED)?;
+    let rows = stmt.query_map([], tracked_row)?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
@@ -768,7 +766,7 @@ fn forget_stale_files(
     conn: &mut Connection,
     providers: &[Box<dyn Provider>],
     found: &[(usize, PathBuf)],
-    seen: &[Option<(String, i64)>],
+    seen: &[Option<Seen>],
     index: &HashMap<&std::ffi::OsStr, usize>,
     unreadable: &[PathBuf],
     tracked: &[Tracked],
@@ -784,8 +782,10 @@ fn forget_stale_files(
             None if unreadable.iter().any(|d| Path::new(&t.path).starts_with(d)) => {}
             None => gone.push(t.id),
             Some(k) if providers[found[*k].0].source() == Source::Jsonl => {
-                let replaced = seen[*k].as_ref().is_some_and(|(identity, len)| {
-                    (!t.file_id.is_empty() && *identity != t.file_id) || *len < t.offset
+                let replaced = seen[*k].as_ref().is_some_and(|(identity, len, mtime)| {
+                    (!t.file_id.is_empty() && *identity != t.file_id)
+                        || *len < t.offset
+                        || ((*len != t.offset || *mtime != t.mtime) && !same_content(t))
                 });
                 if replaced {
                     changed.push(t.id);
@@ -821,7 +821,7 @@ fn forget_stale_files(
         .collect::<rusqlite::Result<_>>()?;
     tx.execute_batch(
         "-- Los demás archivos de esas sesiones se releen enteros.
-         UPDATE file_state SET offset = 0, file_id = ''
+         UPDATE file_state SET offset = 0, file_id = '', fingerprint = NULL
            WHERE id IN (SELECT file FROM session_files
                         WHERE session_id IN (SELECT id FROM stale_sessions))
               OR id IN (SELECT id FROM stale_files);
@@ -847,6 +847,31 @@ fn forget_stale_files(
     );
     Ok(Some(related))
 }
+
+/// ¿Sigue el archivo empezando por lo que se leyó? Sin huella, o si no se puede leer, no se da por
+/// sustituido: la lectura dirá el error.
+fn same_content(t: &Tracked) -> bool {
+    t.fingerprint.as_ref().is_none_or(|known| {
+        fingerprint(Path::new(&t.path), t.offset).map_or(true, |now| now == *known)
+    })
+}
+
+/// Bytes del principio y del final de lo leído de un log que forman su huella.
+const FINGERPRINT_BYTES: u64 = 256;
+
+/// Primeros y últimos `FINGERPRINT_BYTES` antes de `offset` (menos si el archivo es más corto).
+fn fingerprint(path: &Path, offset: i64) -> std::io::Result<Vec<u8>> {
+    let end = offset.max(0) as u64;
+    let head = end.min(FINGERPRINT_BYTES);
+    let tail = end.saturating_sub(FINGERPRINT_BYTES).max(head);
+    let mut file = File::open(path)?;
+    let mut out = Vec::new();
+    file.by_ref().take(head).read_to_end(&mut out)?;
+    file.seek(SeekFrom::Start(tail))?;
+    file.take(end - tail).read_to_end(&mut out)?;
+    Ok(out)
+}
+
 const SELECT_FILE_STATE: &str = "SELECT file_id, offset FROM file_state WHERE path = ?1";
 
 /// Estado de todos los archivos leídos, en una sola consulta.
@@ -866,9 +891,9 @@ pub fn load_file_states(conn: &Connection) -> Result<HashMap<String, FileState>>
 
 /// Misma identidad y nada tras el offset guardado. Si no se puede consultar, no se da por
 /// igual: la lectura dirá el error.
-fn is_unchanged(seen: Option<&(String, i64)>, prev: Option<&FileState>) -> bool {
+fn is_unchanged(seen: Option<&Seen>, prev: Option<&FileState>) -> bool {
     match (seen, prev) {
-        (Some((identity, len)), Some(prev)) => *identity == prev.file_id && *len == prev.offset,
+        (Some((identity, len, _)), Some(prev)) => *identity == prev.file_id && *len == prev.offset,
         _ => false,
     }
 }
@@ -879,6 +904,8 @@ pub struct ParsedFile {
     key: String,
     /// `None` en las bases SQLite (su identidad no se guarda).
     file_id: Option<String>,
+    /// Huella de lo leído; `None` en documentos completos y bases SQLite, que no siguen a medias.
+    fingerprint: Option<Vec<u8>>,
     size: i64,
     offset: i64,
     mtime: i64,
@@ -986,6 +1013,7 @@ fn read_jsonl(
         }
         bytes = read;
         parsed.offset = start + consumed as i64;
+        parsed.fingerprint = Some(fingerprint(path, parsed.offset)?);
     }
     tracing::Span::current().record("bytes", bytes);
     Ok(Some(parsed))
@@ -998,6 +1026,7 @@ fn read_db(provider: &dyn Provider, path: &Path, prev: Option<&FileState>) -> Re
     Ok(ParsedFile {
         key: path.to_string_lossy().to_string(),
         file_id: None,
+        fingerprint: None,
         size: meta.len() as i64,
         offset: cursor,
         mtime: mtime_ms(&meta),
@@ -1077,7 +1106,8 @@ pub fn write_file(
                 parsed.size,
                 parsed.offset,
                 parsed.mtime,
-                now
+                now,
+                parsed.fingerprint
             ],
             |r| r.get(0),
         )?,
@@ -1134,10 +1164,11 @@ pub fn ingest_file(
 const READ_BUFFER: usize = 64 * 1024;
 
 const UPSERT_FILE_STATE: &str =
-    "INSERT INTO file_state (path, agent_id, file_id, size, offset, mtime, last_scan)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+    "INSERT INTO file_state (path, agent_id, file_id, size, offset, mtime, last_scan, fingerprint)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
      ON CONFLICT(path) DO UPDATE SET file_id = excluded.file_id, size = excluded.size,
-       offset = excluded.offset, mtime = excluded.mtime, last_scan = excluded.last_scan
+       offset = excluded.offset, mtime = excluded.mtime, last_scan = excluded.last_scan,
+       fingerprint = excluded.fingerprint
      RETURNING id";
 
 const UPSERT_DB_STATE: &str =
@@ -3417,5 +3448,89 @@ mod tests {
         assert!(out.contains("claude-code"), "{out}");
         assert!(out.contains("carpetas=2"), "{out}");
         assert!(!out.contains(&root.display().to_string()), "{out}");
+    }
+
+    // ---------------------------------------------------------------- sustitución sin identidad
+
+    /// Fecha de modificación fija: `s` segundos después de una base cualquiera.
+    fn set_mtime(path: &Path, s: u64) {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_790_294_400 + s);
+        File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    /// Reescribe `path` en el sitio (misma entrada: en Windows y en Unix conserva la identidad).
+    fn overwrite(path: &Path, body: &str, mtime: u64) {
+        fs::write(path, body).unwrap();
+        set_mtime(path, mtime);
+    }
+
+    fn call_ids(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn
+            .prepare("SELECT message_id FROM calls ORDER BY 1")
+            .unwrap();
+        let rows = stmt.query_map([], |r| r.get(0)).unwrap();
+        rows.collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    fn lines(ids: &[&str]) -> String {
+        ids.iter()
+            .enumerate()
+            .map(|(i, id)| line(id, 1, &format!("2026-09-25T10:0{i}:00Z")) + "\n")
+            .collect()
+    }
+
+    fn claude_at(p: &ClaudeCode) -> Vec<Box<dyn Provider>> {
+        vec![Box::new(ClaudeCode::with_roots(p.log_roots()))]
+    }
+
+    #[test]
+    fn un_log_sustituido_por_otro_del_mismo_tamano_se_relee() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        let (old, new) = (lines(&["m1", "m2"]), lines(&["m3", "m4"]));
+        assert_eq!(old.len(), new.len());
+        overwrite(&file, &old, 0);
+        scan_all(&mut conn, &providers).unwrap();
+        overwrite(&file, &new, 60);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 2);
+        assert_eq!(call_ids(&conn), ["m3", "m4"]);
+        assert_eq!(dump(&conn), from_scratch(&p.log_roots()[0]));
+    }
+
+    #[test]
+    fn un_log_sustituido_por_otro_mayor_se_relee_desde_el_principio() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        overwrite(&file, &lines(&["m1"]), 0);
+        scan_all(&mut conn, &providers).unwrap();
+        // Misma fecha: lo delata el tamaño, no el reloj.
+        overwrite(&file, &lines(&["m3", "m4", "m5"]), 0);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 3);
+        assert_eq!(call_ids(&conn), ["m3", "m4", "m5"]);
+        assert_eq!(dump(&conn), from_scratch(&p.log_roots()[0]));
+    }
+
+    #[test]
+    fn la_escritura_incremental_sigue_desde_el_cursor() {
+        let (_d, file, p, mut conn) = setup();
+        let providers = claude_at(&p);
+        overwrite(&file, &lines(&["m1"]), 0);
+        scan_all(&mut conn, &providers).unwrap();
+        overwrite(&file, &lines(&["m1", "m2"]), 60);
+        assert_eq!(
+            scan_all(&mut conn, &providers).unwrap().lines,
+            1,
+            "solo lo añadido"
+        );
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+        // Solo cambia la fecha: ni se relee ni se retira nada.
+        set_mtime(&file, 120);
+        assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 0);
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
     }
 }

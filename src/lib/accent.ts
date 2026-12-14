@@ -1,7 +1,12 @@
-/** Color de acento: lectura de HEX, contraste WCAG y ajuste automático hasta AA sobre el fondo. */
+/** Color de acento: lectura de HEX, contraste WCAG y ajuste automático hasta AA sobre los fondos. */
 
 export const DEFAULT_ACCENT = "#f2a33a";
 export const BACKGROUND = "#0f0f10";
+/**
+ * `--surface-3`: el fondo más claro con texto de acento. Quien llega a AA sobre él también llega sobre
+ * `--bg`, `--surface-1/2` y `--accent-soft` (mezcla del 16 %), comprobado para todo el espacio RGB.
+ */
+const LIGHTEST_TEXT_BACKGROUND = "#232326";
 const WHITE = "#ffffff";
 const AA = 4.5;
 const MAX_STEPS = 30;
@@ -61,13 +66,15 @@ export const contrast = (a: string, b: string) => ratioOf(channels(a), channels(
 /** Texto de mayor contraste sobre `hex`: el del fondo o blanco. */
 export const inkFor = (hex: string) => (contrast(hex, BACKGROUND) >= contrast(hex, WHITE) ? BACKGROUND : WHITE);
 
-/** El acento a aplicar para `input`, aclarado con blanco en pasos del 6 % hasta `target` (como mucho `maxSteps`). */
+/** Contraste del color tal como se pinta (redondeado a `#rrggbb`) sobre el fondo más exigente. */
+const shownRatio = (rgb: number[]) => contrast(toHex(rgb), LIGHTEST_TEXT_BACKGROUND);
+
+/** El acento a aplicar para `input`, aclarado con blanco en pasos del 6 % hasta `target` en todos los fondos (como mucho `maxSteps`). */
 export function accentSet(input: string, target = AA, maxSteps = MAX_STEPS): AccentSet {
   const raw = parseHex(input) ?? DEFAULT_ACCENT;
-  const bg = channels(BACKGROUND);
   let rgb: number[] = channels(raw);
   let steps = 0;
-  while (ratioOf(rgb, bg) < target && steps < maxSteps) {
+  while (shownRatio(rgb) < target && steps < maxSteps) {
     rgb = rgb.map((c) => c + (255 - c) * STEP);
     steps++;
   }

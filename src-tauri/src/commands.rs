@@ -640,6 +640,7 @@ pub async fn set_settings(
     .await?;
     // Al cambiar el presupuesto se vuelven a permitir los avisos.
     state.alerts.reset();
+    state.ingest.set_retention(saved.retention());
     if let Some(mode) = cache_mode_change(
         previous.memory_only,
         saved.memory_only,

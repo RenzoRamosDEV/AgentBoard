@@ -50,7 +50,8 @@ pub fn run() {
                 );
             }
             // Caché reconstruible en la carpeta de datos (en memoria si no se puede crear).
-            let mode = db::startup_mode(settings::load().memory_only, db::default_cache_path());
+            let startup = settings::load();
+            let mode = db::startup_mode(startup.memory_only, db::default_cache_path());
             let storage = db::Storage::open(mode)?;
             // Mismo catálogo que el servidor MCP (la caché sea cual sea su edad o el embebido): con
             // una base existente solo se tocan los precios que cambiaron.
@@ -133,6 +134,7 @@ pub fn run() {
                 },
                 move |generation, touched| changes.send(generation, touched.clone()),
             );
+            ingest.set_retention(startup.retention());
             ingest.request(Origen::EscaneoInicial);
             app.manage(AppState {
                 readers,

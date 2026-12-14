@@ -41,6 +41,9 @@ command = "/ruta/a/agentboard-mcp"
 { "mcpServers": { "agentboard": { "command": "/ruta/a/agentboard-mcp" } } }
 ```
 
+Para probar la conexión, arranca el binario con `--isolated`. En este modo el historial está
+vacío y los precios proceden del catálogo integrado.
+
 ## Herramientas
 
 Casi todas aceptan un filtro opcional: `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`),

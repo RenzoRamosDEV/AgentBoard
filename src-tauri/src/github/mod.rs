@@ -106,7 +106,10 @@ pub fn profile(
             return Ok(Some(cached.profile.clone()));
         }
     }
-    match download(http, &account.token, now) {
+    let previous_avatar = cached
+        .as_ref()
+        .and_then(|entry| entry.profile.avatar_data_url.as_deref());
+    match download(http, &account.token, now, previous_avatar) {
         Ok(profile) => {
             let entry = CachedProfile {
                 login: profile.login.clone(),
@@ -149,14 +152,19 @@ fn checked(response: Result<HttpResponse, NetError>) -> Result<String, Failure> 
     Ok(response.body)
 }
 
-fn download(http: &dyn GithubHttp, token: &str, now: i64) -> Result<GithubProfile, Failure> {
+fn download(
+    http: &dyn GithubHttp,
+    token: &str,
+    now: i64,
+    previous_avatar: Option<&str>,
+) -> Result<GithubProfile, Failure> {
     let rest = parse::parse_user(&checked(
         http.get(USER_URL, &headers_for(USER_URL, Some(token))),
     )?)?;
     let avatar_data_url = rest
         .avatar_url
         .as_deref()
-        .and_then(|url| download_avatar(http, url));
+        .and_then(|url| download_avatar(http, url).or_else(|| previous_avatar.map(str::to_owned)));
     let days = calendar::normalize(parse::parse_graphql(&checked(http.post_json(
         GRAPHQL_URL,
         &headers_for(GRAPHQL_URL, Some(token)),
@@ -401,6 +409,14 @@ mod profile_tests {
 
     mod avatar_download {
         use super::*;
+
+        #[test]
+        fn un_avatar_demasiado_grande_conserva_el_anterior() {
+            let cache = cache_with("octocat", NOW - HOUR);
+            let http = with_avatar(200, Some("image/png"), &vec![0; 262_145]);
+            assert_eq!(run(&http, &cache, true), Ok(Some(expected(NOW))));
+            assert_eq!(cache.load().unwrap().profile, expected(NOW));
+        }
 
         fn avatar_of(http: &FakeGithubHttp) -> GithubProfile {
             run(http, &MemoryCache::default(), true).unwrap().unwrap()

@@ -382,3 +382,41 @@ describe("StackedArea", () => {
     expect(container.querySelectorAll("path.area, path.line").length).toBe(0);
   });
 });
+
+describe("el hover sobrevive a datos nuevos", () => {
+  const tipTitle = () => screen.queryByRole("tooltip")?.querySelector(".tip-title")?.textContent ?? null;
+
+  it("StackedArea: si desaparece el día señalado se quita el tooltip sin romper", () => {
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" tooltipExtra={() => "extra"} />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d2'] .hit")!);
+    expect(tipTitle()).toBe("5 dic");
+    rerender(<StackedArea bars={[bars[0]]} ariaLabel="x" tooltipExtra={() => "extra"} />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(container.querySelector("line.guide")).toBeNull();
+  });
+
+  it("StackedArea: el tooltip sigue al mismo día aunque cambie su posición", () => {
+    const d0 = { ...bars[1], key: "d0", label: "3 dic" };
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d2'] .hit")!);
+    rerender(<StackedArea bars={[d0, ...bars]} ariaLabel="x" />);
+    expect(tipTitle()).toBe("5 dic");
+  });
+
+  it("AreaLine: serie más corta con el ratón sobre el último punto", () => {
+    const { container, rerender } = render(<AreaLine values={[1, 2, 3]} labels={["a", "b", "c"]} ariaLabel="x" />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect")[2]);
+    expect(tipTitle()).toBe("c");
+    rerender(<AreaLine values={[1, 2]} labels={["a", "b"]} ariaLabel="x" />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(container.querySelector("circle")).toBeNull();
+  });
+
+  it("DualAxis: serie más corta con el ratón sobre el último día", () => {
+    const { container, rerender } = render(<DualAxis labels={["a", "b", "c"]} bars={[1, 2, 3]} line={[1, 2, 3]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect")[2]);
+    expect(tipTitle()).toBe("c");
+    rerender(<DualAxis labels={["a", "b"]} bars={[1, 2]} line={[1, 2]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});

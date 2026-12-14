@@ -37,9 +37,12 @@ iana-time-zone = "0.1"
 notify = "6"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["env-filter", "fmt", "std"] }
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Authorization"] }
 
 [dev-dependencies]
-tempfile = "3"
 rusqlite = { version = "0.32", features = ["bundled"] }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 

@@ -38,6 +38,14 @@ describe("datos de ejemplo de los contratos nuevos", () => {
     expect(s).not.toHaveProperty("githubToken");
   });
 
+  it("fusiona dos parches y permite vaciar un presupuesto", async () => {
+    const handle = createMockHandler();
+    handle("set_settings", { settings: { language: "fr" } });
+    const saved = handle("set_settings", { settings: { dailyBudget: null } });
+    expect(saved).toMatchObject({ language: "fr", dailyBudget: null, githubUser: "octocat" });
+    expect(handle("get_settings", {})).toEqual(saved);
+  });
+
   it("cuenta de GitHub conectada, código de dispositivo y desconexión", async () => {
     expect(await api.githubAccount()).toEqual({ login: "octocat", emails: ["583231+octocat@users.noreply.github.com"] });
     const code = await api.githubLoginStart();

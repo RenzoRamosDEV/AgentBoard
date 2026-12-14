@@ -4,7 +4,13 @@
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use serde_json::{Map, Value};
+use std::fs;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+static SETTINGS_FILE: Mutex<()> = Mutex::new(());
 
 /// Sin `deny_unknown_fields`: un `settings.json` antiguo con campos retirados (como
 /// `priceOverrides`) se sigue leyendo; esos campos se ignoran y no se vuelven a escribir.
@@ -183,22 +189,221 @@ pub fn default_path() -> Option<PathBuf> {
     dirs::config_dir().map(|d| d.join("agentboard").join("settings.json"))
 }
 
-pub fn load_from(path: &std::path::Path) -> Settings {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+fn lock_file() -> MutexGuard<'static, ()> {
+    SETTINGS_FILE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub fn save_to(path: &std::path::Path, s: &Settings) -> Result<()> {
-    let s = &s.clone().normalized();
-    s.validate()?;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .with_context(|| format!("no se pudo crear {}", dir.display()))?;
+fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("no se pudo leer {}", path.display())),
     }
-    std::fs::write(path, serde_json::to_string_pretty(s)?)
-        .with_context(|| format!("no se pudo escribir {}", path.display()))?;
+}
+
+fn read_settings(path: &Path) -> Result<Settings> {
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok(Settings::default());
+    };
+    if let Ok(settings) = serde_json::from_slice(&bytes) {
+        return Ok(settings);
+    }
+
+    let mut name = path
+        .file_name()
+        .context("ruta de ajustes sin archivo")?
+        .to_owned();
+    name.push(format!(
+        ".corrupto-{}-",
+        chrono::Utc::now().timestamp_millis()
+    ));
+    let backup = tempfile::Builder::new()
+        .prefix(&name)
+        .rand_bytes(8)
+        .tempfile_in(parent_dir(path))
+        .with_context(|| {
+            format!(
+                "no se pudo reservar una copia para los ajustes dañados {}",
+                path.display()
+            )
+        })?
+        .into_temp_path()
+        .keep()
+        .context("no se pudo reservar el nombre de la copia de los ajustes dañados")?;
+    if let Err(error) = fs::rename(path, &backup) {
+        let _ = fs::remove_file(&backup);
+        return Err(error).with_context(|| {
+            format!(
+                "no se pudieron preservar los ajustes dañados {}",
+                path.display()
+            )
+        });
+    }
+    tracing::warn!(path = %path.display(), backup = %backup.display(), "ajustes dañados conservados");
+    Ok(Settings::default())
+}
+
+pub fn load_from(path: &Path) -> Settings {
+    let _guard = lock_file();
+    read_settings(path).unwrap_or_else(|error| {
+        tracing::warn!(%error, "se usarán los ajustes por defecto");
+        Settings::default()
+    })
+}
+
+fn parent_dir(path: &Path) -> &Path {
+    path.parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+/// El llamador mantiene el bloqueo del archivo hasta que se completa el reemplazo.
+fn write_document(path: &Path, document: &impl Serialize) -> Result<()> {
+    let json = serde_json::to_vec_pretty(document)?;
+    let dir = parent_dir(path);
+    fs::create_dir_all(dir).with_context(|| format!("no se pudo crear {}", dir.display()))?;
+    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            let permissions = metadata.permissions();
+            // Windows rechaza el reemplazo de un archivo de solo lectura.
+            if cfg!(windows) && permissions.readonly() {
+                bail!("los ajustes son de solo lectura");
+            }
+            temporary.as_file().set_permissions(permissions)?;
+            #[cfg(windows)]
+            copy_windows_dacl(path, temporary.path())
+                .context("no se pudieron conservar los permisos de los ajustes")?;
+        }
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    temporary.write_all(&json)?;
+    temporary.as_file().sync_all()?;
+    fs::rename(temporary.into_temp_path(), path)
+        .with_context(|| format!("no se pudo reemplazar {}", path.display()))?;
+    Ok(())
+}
+
+#[cfg(windows)]
+fn copy_windows_dacl(source: &Path, destination: &Path) -> std::io::Result<()> {
+    use std::{io, os::windows::ffi::OsStrExt, ptr};
+    use windows_sys::Win32::{
+        Foundation::{LocalFree, ERROR_NOT_SUPPORTED, ERROR_SUCCESS},
+        Security::{
+            Authorization::{GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT},
+            GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
+            PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, SE_DACL_PROTECTED,
+            UNPROTECTED_DACL_SECURITY_INFORMATION,
+        },
+    };
+
+    struct Descriptor(PSECURITY_DESCRIPTOR);
+
+    impl Drop for Descriptor {
+        fn drop(&mut self) {
+            // GetNamedSecurityInfoW entrega un descriptor asignado con LocalAlloc.
+            unsafe { LocalFree(self.0) };
+        }
+    }
+
+    let wide = |path: &Path| -> io::Result<Vec<u16>> {
+        Ok(fs::canonicalize(path)?
+            .as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect())
+    };
+    let source = wide(source)?;
+    let destination = wide(destination)?;
+    let mut descriptor = ptr::null_mut();
+    let mut dacl = ptr::null_mut();
+    // Los punteros de salida viven hasta liberar el descriptor.
+    let error = unsafe {
+        GetNamedSecurityInfoW(
+            source.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut dacl,
+            ptr::null_mut(),
+            &mut descriptor,
+        )
+    };
+    match error {
+        ERROR_SUCCESS => {}
+        ERROR_NOT_SUPPORTED => return Ok(()),
+        error => return Err(io::Error::from_raw_os_error(error as i32)),
+    }
+    let descriptor = Descriptor(descriptor);
+    let (mut control, mut revision) = (0, 0);
+    // El descriptor original sigue vivo y Windows escribe el control y la revisión.
+    if unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let inheritance = if control & SE_DACL_PROTECTED != 0 {
+        PROTECTED_DACL_SECURITY_INFORMATION
+    } else {
+        UNPROTECTED_DACL_SECURITY_INFORMATION
+    };
+    // dacl apunta al descriptor vigente y destination termina en NUL.
+    let error = unsafe {
+        SetNamedSecurityInfoW(
+            destination.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION | inheritance,
+            ptr::null_mut(),
+            ptr::null_mut(),
+            dacl,
+            ptr::null(),
+        )
+    };
+    if error != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(error as i32));
+    }
+    Ok(())
+}
+
+pub(crate) fn update(
+    path: &Path,
+    edit: impl FnOnce(&mut Settings) -> Result<()>,
+) -> Result<(Settings, Settings)> {
+    let _guard = lock_file();
+    let previous = read_settings(path)?;
+    let mut saved = previous.clone();
+    edit(&mut saved)?;
+    let mut saved = saved.normalized();
+    saved.validate()?;
+    saved.github_token = None;
+    write_document(path, &saved)?;
+    Ok((previous, saved))
+}
+
+pub(crate) fn migrate_legacy_token(path: &Path, migrate: impl FnOnce(&str)) -> Result<()> {
+    let _guard = lock_file();
+    let Some(bytes) = read_bytes(path)? else {
+        return Ok(());
+    };
+    let Ok(mut fields) = serde_json::from_slice::<Map<String, Value>>(&bytes) else {
+        // La lectura normal de ajustes conserva el archivo dañado y registra el aviso.
+        return Ok(());
+    };
+    let Some(Value::String(token)) = fields.remove("githubToken") else {
+        return Ok(());
+    };
+    if token.trim().is_empty() {
+        return Ok(());
+    }
+    migrate(&token);
+    write_document(path, &fields)
+}
+
+pub fn save_to(path: &Path, s: &Settings) -> Result<()> {
+    update(path, |saved| {
+        saved.clone_from(s);
+        Ok(())
+    })?;
     Ok(())
 }
 
@@ -214,6 +419,88 @@ pub fn save(s: &Settings) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guarda_por_reemplazo_sin_modificar_el_archivo_anterior() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let previous = dir.path().join("anterior.json");
+        std::fs::write(&path, br#"{"language":"es"}"#).unwrap();
+        std::fs::hard_link(&path, &previous).unwrap();
+
+        save_to(&path, &Settings::default()).unwrap();
+
+        assert_eq!(std::fs::read(&previous).unwrap(), br#"{"language":"es"}"#);
+        assert_eq!(load_from(&path), Settings::default());
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn guarda_conservando_la_acl_explicita() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"language":"es"}"#).unwrap();
+        let icacls = |args: &[&str]| {
+            let result = std::process::Command::new("icacls")
+                .arg(&path)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{result:?}");
+            result.stdout
+        };
+        icacls(&["/inheritance:d", "/grant:r", "*S-1-5-32-545:(R)"]);
+        let previous_acl = icacls(&[]);
+
+        save_to(&path, &Settings::default()).unwrap();
+
+        assert_eq!(icacls(&[]), previous_acl, "el archivo conserva su DACL");
+        assert_eq!(load_from(&path), Settings::default());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarda_conservando_el_modo_restrictivo() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"language":"es"}"#).unwrap();
+        std::fs::set_permissions(&path, fs::Permissions::from_mode(0o400)).unwrap();
+
+        save_to(&path, &Settings::default()).unwrap();
+
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o400
+        );
+    }
+
+    #[test]
+    fn conserva_el_archivo_corrupto_antes_del_siguiente_guardado() {
+        for bytes in [b"[\"language\":".as_slice(), b"\xff"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, bytes).unwrap();
+
+            assert_eq!(load_from(&path), Settings::default());
+            assert!(!path.exists());
+            save_to(&path, &Settings::default()).unwrap();
+
+            let backup = std::fs::read_dir(dir.path())
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with("settings.json.corrupto-")
+                })
+                .expect("copia del archivo dañado");
+            assert_eq!(std::fs::read(backup).unwrap(), bytes);
+        }
+    }
 
     #[test]
     fn presupuesto_persiste() {

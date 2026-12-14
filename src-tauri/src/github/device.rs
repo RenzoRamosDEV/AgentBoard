@@ -132,7 +132,11 @@ pub fn poll(
         if clock.wait(interval_ms, cancel) == Waited::Cancelled {
             return Err(LoginError::Cancelled);
         }
-        let Some(response) = post(http, TOKEN_URL, &body) else {
+        let response = post(http, TOKEN_URL, &body);
+        if cancel.is_cancelled() {
+            return Err(LoginError::Cancelled);
+        }
+        let Some(response) = response else {
             failures += 1;
             if failures >= MAX_CONSECUTIVE_FAILURES {
                 return Err(LoginError::Offline);
@@ -458,6 +462,19 @@ mod tests {
             ) -> Result<crate::github::http::BinaryResponse, NetError> {
                 self.inner.get_bytes(url, headers)
             }
+        }
+
+        #[test]
+        fn cancelar_durante_el_post_no_devuelve_el_token() {
+            let cancel = Arc::new(Cancel::default());
+            let http = CancelAfterFirst {
+                inner: answers(&[OK]),
+                cancel: cancel.clone(),
+            };
+            assert_eq!(
+                poll(&http, &FakeLoginClock::new(T), &code(900_000), &cancel),
+                Err(LoginError::Cancelled)
+            );
         }
 
         #[test]

@@ -92,3 +92,18 @@ describe("createMockHandler", () => {
     }
   });
 });
+
+describe("reconstrucción simulada", () => {
+  it("en curso hasta terminar y sin lanzar otra mientras dura", async () => {
+    const seen: unknown[] = [];
+    const off = await (await import("@tauri-apps/api/event")).listen("rebuild://status", (e) => seen.push(e.payload));
+    expect(await api.rebuildStatus()).toEqual({ state: "idle" });
+    await api.rebuildCache();
+    await api.rebuildCache();
+    expect(await api.rebuildStatus()).toEqual({ state: "running" });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(await api.rebuildStatus()).toEqual({ state: "done" });
+    expect(seen).toEqual([{ state: "running" }, { state: "done" }]);
+    off();
+  });
+});

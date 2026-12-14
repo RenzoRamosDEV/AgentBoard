@@ -20,7 +20,7 @@ export function backend(over: Record<string, Handler> = {}) {
     const a = (args ?? {}) as Record<string, unknown>;
     calls.push({ cmd, args: a });
     return cmd in over ? over[cmd](a) : base(cmd, a);
-  });
+  }, { shouldMockEvents: true });
   return calls;
 }
 

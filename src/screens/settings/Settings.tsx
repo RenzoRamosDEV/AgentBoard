@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { api, type AgentRow, type DataInfo, type Settings as S, type SettingsPatch } from "../../lib/api";
+import { listen } from "@tauri-apps/api/event";
+import { api, REBUILD_STATUS, type AgentRow, type DataInfo, type RebuildStatus, type Settings as S, type SettingsPatch } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { LANGS, msg, resolveLang, t, type Lang } from "../../lib/i18n";
 import { useQuery } from "../../lib/query";
@@ -48,10 +49,35 @@ function General({ settings, save }: { settings: S; save: (p: Partial<S>) => voi
   return <Segmented<Lang> label={t("Idioma")} value={resolveLang(settings.language)} onChange={(language) => save({ language })} options={langs.map((l) => ({ value: l.value, label: l.label }))} />;
 }
 
+/** Estado de la reconstrucción de la caché según el backend, y cómo pedir una. */
+function useRebuild() {
+  const [status, setStatus] = useState<RebuildStatus>({ state: "idle" });
+  useEffect(() => {
+    let mounted = true;
+    // La consulta inicial no pisa lo que ya llegó por aviso o al pedir una reconstrucción.
+    api.rebuildStatus().then(
+      (s) => mounted && setStatus((prev) => (prev.state === "idle" ? s : prev)),
+      () => {},
+    );
+    const off = listen<RebuildStatus>(REBUILD_STATUS, (e) => setStatus(e.payload));
+    return () => {
+      mounted = false;
+      void off.then((f) => f());
+    };
+  }, []);
+  const start = () => {
+    setStatus({ state: "running" });
+    api.rebuildCache().catch((e: unknown) => setStatus({ state: "failed", error: String(e) }));
+  };
+  return { status, start };
+}
+
 function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }) {
   const agents = useQuery<AgentRow[]>("list_agents", "{}", () => api.agents({}));
   const info = useQuery<DataInfo>("get_data_info", "", () => api.dataInfo());
   const [confirm, setConfirm] = useState(false);
+  const rebuild = useRebuild();
+  const running = rebuild.status.state === "running";
   return (
     <div className="settings-stack">
       <Switch label={t("Solo en memoria: no guarda la caché en disco")} checked={settings.memoryOnly} onChange={(memoryOnly) => save({ memoryOnly })} />
@@ -67,10 +93,22 @@ function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }
         </ul>
       </div>
       <div>
-        <button type="button" className="btn" onClick={() => setConfirm(true)}>
-          {t("Reconstruir caché…")}
+        <button type="button" className="btn" disabled={running} onClick={() => setConfirm(true)}>
+          {running ? t("Reconstruyendo…") : t("Reconstruir caché…")}
         </button>
       </div>
+      {rebuild.status.state === "failed" && (
+        <div className="settings-stack">
+          <p role="alert" className="field-error">
+            {t("No se pudo reconstruir la caché: {error}", { error: rebuild.status.error })}
+          </p>
+          <div>
+            <button type="button" className="btn" onClick={rebuild.start}>
+              {t("Reintentar")}
+            </button>
+          </div>
+        </div>
+      )}
       <Dialog open={confirm} title={t("Reconstruir la caché")} onClose={() => setConfirm(false)}>
         <p>{t("Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
         <div className="dialog-actions">
@@ -82,7 +120,7 @@ function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }
             className="btn btn-danger"
             onClick={() => {
               setConfirm(false);
-              void api.rebuildCache();
+              rebuild.start();
             }}
           >
             {t("Reconstruir")}

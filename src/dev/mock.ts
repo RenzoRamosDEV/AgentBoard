@@ -4,7 +4,7 @@
  */
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { AgentRow, BreakdownRow, Filter, Point } from "../lib/api";
+import { REBUILD_STATUS, type AgentRow, type BreakdownRow, type Filter, type Point, type RebuildStatus } from "../lib/api";
 
 const DAY = 864e5;
 const now = Date.now();
@@ -211,6 +211,11 @@ export function createMockHandler() {
   // `?history=<días>`: con «Todo» (sin `from`), series de ese número de días (medición con historial largo).
   const history = Math.max(0, Math.floor(Number(new URLSearchParams(location.search).get("history")) || 0));
   const longHistory = (f: { from?: number }) => history > 0 && f.from == null;
+  let rebuild: RebuildStatus = { state: "idle" };
+  const setRebuild = (s: RebuildStatus) => {
+    rebuild = s;
+    void emit(REBUILD_STATUS, s);
+  };
   const handle = (cmd: string, args: unknown): unknown => {
     const a = args as Record<string, unknown>;
     // Todos los apartados del Resumen en una petición.
@@ -463,11 +468,18 @@ export function createMockHandler() {
         localStorage.setItem("mockSettings", JSON.stringify(saved));
         return saved;
       }
+      case "rebuild_status":
+        return rebuild;
       case "rebuild_cache":
-        // Como el backend: avisa de que pudo cambiar todo y la relectura termina un poco
-        // después con `ingest://done`.
+        // Como el backend: una sola a la vez; avisa de que pudo cambiar todo y la relectura
+        // termina un poco después con `ingest://done` y el estado «terminada».
+        if (rebuild.state === "running") return null;
+        setRebuild({ state: "running" });
         setTimeout(() => void emit("data:changed", { generation: ++generation, agents: [], days: [] }), 400);
-        setTimeout(() => void emit("ingest://done", { files: 212, lines: 0, records: 0, errors: 0, full: true }), 800);
+        setTimeout(() => {
+          void emit("ingest://done", { files: 212, lines: 0, records: 0, errors: 0, full: true });
+          setRebuild({ state: "done" });
+        }, 800);
         return null;
     }
     console.warn("mock sin implementar:", cmd, args);

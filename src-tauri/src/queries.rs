@@ -136,7 +136,7 @@ pub struct Summary {
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 
-fn ratio(num: i64, den: i64) -> f64 {
+pub(crate) fn ratio(num: i64, den: i64) -> f64 {
     if den > 0 {
         num as f64 / den as f64
     } else {
@@ -922,6 +922,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(none.calls, 0);
+    }
+
+    #[test]
+    fn ratio_divide_solo_si_el_denominador_es_positivo() {
+        assert_eq!(ratio(1, 2), 0.5);
+        assert_eq!(ratio(1, 1), 1.0);
+        assert_eq!(ratio(1, 0), 0.0);
+        assert_eq!(ratio(1, -1), 0.0);
     }
 
     #[test]

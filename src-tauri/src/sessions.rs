@@ -66,14 +66,6 @@ pub(crate) fn time_bounds(f: &Filter, col: &str) -> String {
     s
 }
 
-fn ratio(num: i64, den: i64) -> f64 {
-    if den > 0 {
-        num as f64 / den as f64
-    } else {
-        0.0
-    }
-}
-
 /// Métricas por sesión de las llamadas que casan con `where_sql`, más recientes primero.
 /// `f` acota también turnos, herramientas, compactaciones, modelo y final de sesión al
 /// periodo del filtro: todo lo que se presenta pertenece al mismo intervalo.
@@ -143,7 +135,7 @@ fn query_sessions(
                 model: r.get(8)?,
                 cost_usd: r.get(9)?,
                 calls: r.get(10)?,
-                cache_hit: ratio(r.get(11)?, r.get(12)?),
+                cache_hit: queries::ratio(r.get(11)?, r.get(12)?),
                 input_tokens: r.get(12)?,
                 output_tokens: r.get(13)?,
                 has_price: r.get(14)?,
@@ -1008,6 +1000,29 @@ mod tests {
         );
         assert_eq!(s1.project.as_deref(), Some("web"));
         assert!(!l.sessions[0].has_price); // s3 usa un modelo sin precio
+    }
+
+    #[test]
+    fn listado_calcula_el_cache_hit_de_cada_sesion() {
+        let conn = crate::db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        conn.execute_batch(
+            "UPDATE calls SET input_tokens = 1, cache_read = 1 WHERE session_id = 's1';
+             UPDATE calls SET input_tokens = 0, cache_read = 0, output_tokens = 1 WHERE session_id = 's2';",
+        )
+        .unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
+        let result = list_sessions(&conn, &Filter::default(), None).unwrap();
+        let cache_hit = |id| {
+            result
+                .sessions
+                .iter()
+                .find(|row| row.id == id)
+                .unwrap()
+                .cache_hit
+        };
+        assert_eq!(cache_hit("s1"), 0.5);
+        assert_eq!(cache_hit("s2"), 0.0);
     }
 
     #[test]

@@ -21,7 +21,7 @@ AgentBoard lo reúne en un único panel, sin enviar tus datos fuera de la máqui
 - **Caché local reconstruible.** Lo leído de los logs se guarda en una caché SQLite en la carpeta
   de datos del usuario (solo legible por él) para que el arranque lea solo lo nuevo. Solo contiene
   lo que ya está en los logs y se puede borrar o reconstruir en cualquier momento; con «Solo
-  memoria» no se guarda en disco.
+  memoria» no se guarda en disco (solo quedan los ajustes y el catálogo público de precios).
 - **Multiplataforma.** Se compila y ejecuta en Linux, Windows y macOS (Tauri + Rust + React).
 
 ## Licencia

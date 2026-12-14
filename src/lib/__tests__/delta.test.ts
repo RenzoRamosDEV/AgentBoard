@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ppDelta, relDelta, signedDelta } from "../delta";
+import { relDelta, signedDelta } from "../delta";
 
 describe("relDelta", () => {
   it("coste al alza es desfavorable", () => {
@@ -14,12 +14,6 @@ describe("relDelta", () => {
   });
   it("sin cambio", () => {
     expect(relDelta(100, 100.2, false)).toEqual({ text: "= 0%", tone: "neutral" });
-  });
-});
-
-describe("ppDelta", () => {
-  it("cache hit a la baja en puntos", () => {
-    expect(ppDelta(0.964, 0.976, true)).toEqual({ text: "▼ 1.2 pp", tone: "bad" });
   });
 });
 

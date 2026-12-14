@@ -394,11 +394,7 @@ export const api = {
   summary: (filter: Filter) => invoke<Summary>("get_summary", { filter }),
   timeseries: (filter: Filter, bucket: "day" | "hour") =>
     invoke<Point[]>("get_timeseries", { filter, bucket, tz: tzName() }),
-  timeseriesBy: (filter: Filter, by: "agent" | "model" | "project" | "branch" | "tool") =>
-    invoke<SeriesPoint[]>("get_timeseries_by", { filter, by, tz: tzName() }),
   breakdown: (filter: Filter, by: BreakdownBy) => invoke<BreakdownRow[]>("get_breakdown", { filter, by }),
-  activity: (filter: Filter) => invoke<ActivityReport>("get_activity", { filter }),
-  activityDaily: (filter: Filter) => invoke<ActivityDay[]>("get_activity_daily", { filter, tz: tzName() }),
   agents: (filter: Filter) => invoke<AgentRow[]>("list_agents", { filter }),
   projects: (filter: Filter) => invoke<ProjectRow[]>("list_projects", { filter }),
   prices: (filter: Filter) => invoke<PriceRow[]>("list_prices", { filter }),
@@ -428,5 +424,4 @@ export const api = {
   githubLogout: () => invoke<{ revokeUrl: string }>("github_logout"),
   /** Abre en el navegador del sistema la verificación o la revocación de la app. */
   githubOpen: (target: "device" | "revoke") => invoke<void>("github_open", { target }),
-  exportData: (filter: Filter, format: "csv" | "json") => invoke<string>("export_data", { filter, format }),
 };

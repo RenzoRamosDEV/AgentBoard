@@ -272,7 +272,6 @@
 .progress-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--accent); }
 .progress-error .progress-fill { background: var(--error); }
 .progress-warning .progress-fill { background: var(--warning); }
-.progress-line .progress-fill { background: var(--accent-line); }
 .progress-indeterminate .progress-fill { width: 35%; animation: ab-indeterminate 1.4s ease-in-out infinite; }
 @keyframes ab-indeterminate {
   0% { left: -35%; }

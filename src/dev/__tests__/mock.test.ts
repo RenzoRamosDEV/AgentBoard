@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { api } from "../../lib/api";
+import type { DashboardSnapshot } from "../../lib/useData";
 import { createMockHandler, installMocks } from "../mock";
 
 beforeEach(() => {
@@ -53,5 +54,33 @@ describe("createMockHandler", () => {
     const handle = createMockHandler();
     expect((handle("get_settings", {}) as { accent: string }).accent).toBe("#f2a33a");
     expect(handle("no_existe", {})).toBeNull();
+  });
+
+  it.each([
+    { filter: {}, branchView: true, days: 30, key: "feat/dashboard" },
+    { filter: { from: 0 }, branchView: false, days: 14, key: "/w" },
+  ])("genera las series y la actividad del snapshot con $days días", ({ filter, branchView, days, key }) => {
+    const url = window.location.href;
+    window.history.replaceState(null, "", "?history=30");
+    try {
+      const handle = createMockHandler();
+      const { dailyByAgent, dailyByModel, dailyByProject, dailyByTool, activity, activityDaily } =
+        handle("get_dashboard_snapshot", {
+          request: { filter, tz: "UTC", monthFrom: 0, branchView, previous: null },
+        }) as DashboardSnapshot;
+
+      expect(new Set(dailyByAgent.map((point) => point.ts)).size).toBe(days);
+      expect(dailyByModel.some((point) => point.key === "gpt-5-codex")).toBe(true);
+      expect(dailyByProject.some((point) => point.key === key)).toBe(true);
+      expect(dailyByTool.some((point) => point.key === "Bash")).toBe(true);
+      expect(activity.activities.some((row) => row.key === "coding")).toBe(true);
+      expect(new Set(activityDaily.map((point) => point.ts)).size).toBe(days);
+
+      for (const command of ["get_timeseries_by", "get_activity", "get_activity_daily", "export_data"]) {
+        expect(handle(command, {})).toBeNull();
+      }
+    } finally {
+      window.history.replaceState(null, "", url);
+    }
   });
 });

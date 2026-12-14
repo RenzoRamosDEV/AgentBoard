@@ -98,7 +98,7 @@ con su tabla y su gráfico.
 | **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
 | | ✨ Skills & Agents · MCP Servers · Agent Types | Skills, subagentes y servidores MCP |
 | **Configuración** | 🏷️ Precios y presupuestos | Precios por modelo y presupuestos |
-| | ⚙️ Ajustes | Idioma, datos (caché) y exportar |
+| | ⚙️ Ajustes | Idioma y datos (caché) |
 
 ### Filtrar y moverse
 
@@ -133,7 +133,6 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 
 - **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón, el de hoy en el
   menú y un **panel de hoy** emergente. Al cerrar la ventana, la app sigue ahí.
-- **Exportar** las llamadas del periodo y filtros actuales a CSV o JSON.
 - **Un único tema oscuro** (Grafito) e interfaz en español, inglés, portugués o francés (o el
   idioma del sistema).
 

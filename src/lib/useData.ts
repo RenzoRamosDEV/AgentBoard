@@ -1,7 +1,5 @@
-import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { tzName, type ActivityDay, type ActivityReport, type BreakdownRow, type Filter, type Point, type SeriesPoint, type Summary } from "./api";
-import { monthStart } from "./period";
-import { filterKey, useQuery } from "./query";
+import { filterKey } from "./query";
 
 export interface DashboardData {
   /** Filtro con el que se cargó (para rellenar días sin actividad). */
@@ -64,13 +62,4 @@ export async function loadDashboard(
 /** Clave del Resumen en la caché de consultas. */
 export function dashboardKey(filter: Filter, singleProject: string | null, prevFilter: Filter | null, monthFrom: number): string {
   return `${filterKey(filter)}|${singleProject ?? ""}|${prevFilter ? filterKey(prevFilter) : "-"}|${monthFrom}`;
-}
-
-/** Carga todos los apartados para el filtro activo (de la caché si ya están). */
-export function useDashboardData(filter: Filter, singleProject: string | null, prevFilter: Filter | null = null) {
-  const monthFrom = monthStart().getTime();
-  const { data, error } = useQuery("get_dashboard_snapshot", dashboardKey(filter, singleProject, prevFilter, monthFrom), () =>
-    loadDashboard(tauriInvoke, filter, singleProject, prevFilter, monthFrom),
-  );
-  return { data: data ?? null, error };
 }

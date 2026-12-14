@@ -97,7 +97,6 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   Hosts consultados: `github.com` (solo para iniciar sesión), `api.github.com` y
   `avatars.githubusercontent.com` (avatar, nunca con token). El token solo viaja a
   `https://api.github.com/` y no aparece en registros, cachés ni errores.
-- **Exportar.** Las llamadas del filtro activo a CSV o JSON desde la barra superior o Ajustes.
 - **Aspecto e idiomas.** Un único tema oscuro (Grafito); interfaz en español, inglés, portugués
   o francés (o el idioma del sistema).
 - **Buscador Ctrl+K.** Salta a cualquier apartado, deja solo un proyecto o abre una sesión reciente.

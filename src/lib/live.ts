@@ -46,11 +46,6 @@ export function subscribeTray(listen: Listen, bump: () => void): () => void {
   return releaseAll([listen<DataChanged>(DATA_CHANGED, bump), listen(PANEL_SHOWN, bump)]);
 }
 
-/** Ejecuta `fn` solo con la ventana visible: oculta no hay nadie mirando. */
-export function whenVisible(doc: { visibilityState: string }, fn: () => void) {
-  if (doc.visibilityState !== "hidden") fn();
-}
-
 /** Lo que usa `reflectVisibility` de `document` (inyectable en los tests). */
 export interface VisibilityRoot {
   visibilityState: string;

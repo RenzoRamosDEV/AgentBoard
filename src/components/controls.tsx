@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { agentStyle } from "../lib/agents";
 import type { Delta } from "../lib/delta";
 
@@ -47,10 +47,6 @@ export const Chip = ({ tone = "neutral", children, title }: { tone?: Tone; child
     {children}
   </span>
 );
-
-export function Button({ variant = "secondary", className, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: "primary" | "secondary" | "ghost" | "danger" }) {
-  return <button type="button" className={`btn btn-${variant} ${className ?? ""}`} {...rest} />;
-}
 
 export function Segmented<V extends string>(p: { label: string; value: V | null; onChange: (v: V) => void; options: { value: V; label: ReactNode; title?: string }[]; className?: string }) {
   return (

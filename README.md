@@ -177,7 +177,10 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
   por su `message_id`, así que nunca duplica. Un único escritor confirma por lotes; la interfaz
   lee por conexiones aparte, de agregados diarios cuando el periodo son días completos.
 - **Caché fiel a los logs**: si un log desaparece, se sustituye o encoge, sus datos se retiran y
-  la caché dice lo mismo que leer los logs presentes desde cero.
+  la caché dice lo mismo que leer los logs presentes desde cero. Con **«Conservar el historial»**
+  (Ajustes → Datos, desactivado por defecto) lo ya leído se queda aunque el agente borre o rote
+  sus logs o se elimine una sesión de OpenCode; un log sustituido o truncado se relee y lo nuevo
+  se añade sin duplicar. **«Reconstruir caché»** pierde lo conservado de logs que ya no existen.
 - **Consultas** agregadas (SQL) que alimentan cada apartado, respetando el filtro común.
 - **Precios** por modelo del catálogo de LiteLLM (caché de 24 h o integrado) para calcular coste
   y ahorro por caché.

@@ -52,7 +52,8 @@ pub fn run() {
         .setup(|app| {
             db::remove_legacy_db();
             // Los ajustes se leen antes de que la migración del token reescriba el archivo.
-            let memory_only = settings::load().memory_only;
+            let loaded = settings::load();
+            let memory_only = loaded.memory_only;
             if let Some(path) = settings::default_path() {
                 startup::migrate_token_in_background(
                     Arc::new(github::secrets::KeyringStore::default()),
@@ -147,6 +148,8 @@ pub fn run() {
             ingest.on_rebuild_status(move |status| {
                 handle.emit("rebuild://status", status).ok();
             });
+            // Antes del escaneo inicial (lo pide el hilo de precios): ya escanea con la retención.
+            ingest.set_retention(loaded.retention());
             app.manage(AppState {
                 readers,
                 ingest: ingest.clone(),

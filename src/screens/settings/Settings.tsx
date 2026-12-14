@@ -84,6 +84,10 @@ function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }
     <div className="settings-stack">
       <Switch label={t("Solo en memoria: no guarda la caché en disco")} checked={settings.memoryOnly} onChange={(memoryOnly) => save({ memoryOnly })} />
       <div>
+        <Switch label={t("Conservar el historial aunque se borren los logs")} checked={settings.keepHistory} onChange={(keepHistory) => save({ keepHistory })} />
+        <p className="muted">{t("Guarda el gasto y las sesiones ya leídos aunque el agente borre o rote sus logs. «Reconstruir caché» lo borra.")}</p>
+      </div>
+      <div>
         <p className="field-label">{t("Carpetas de logs detectadas")}</p>
         <ul className="folders">
           {(agents.data ?? []).map((a) => (
@@ -113,6 +117,7 @@ function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }
       )}
       <Dialog open={confirm} title={t("Reconstruir la caché")} onClose={() => setConfirm(false)}>
         <p>{t("Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
+        {settings.keepHistory && <p>{t("Tienes activado «Conservar el historial»: se perderá lo conservado de logs que ya no existen.")}</p>}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={() => setConfirm(false)}>
             {t("Cancelar")}

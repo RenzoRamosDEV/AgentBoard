@@ -26,6 +26,13 @@ binario nativo para Linux, Windows y macOS.
   guardan en memoria por consulta y filtro mientras no cambie la generación de datos.
 - **Caché fiel a los logs.** Cada archivo leído recuerda a qué sesiones aportó; si desaparece, se
   sustituye o encoge, sus datos se retiran y esas sesiones se rehacen con sus otros archivos.
+  Con «Conservar el historial» (`keepHistory`, `ingest::Retention::KeepHistory`) no se retira
+  nada: un archivo desaparecido (o una sesión que falta en la base de OpenCode) deja de
+  rastrearse y sus filas se quedan; uno sustituido o encogido se desvincula de sus sesiones y se
+  relee de cero, y lo nuevo se suma por id sin duplicar. Desactivar la opción no borra lo
+  conservado; «Reconstruir caché» sí. El hilo de ingesta recibe la política al arrancar y al
+  guardar los ajustes (`IngestHandle::set_retention`). El servidor MCP lee los logs a memoria al
+  arrancar, así que no ve lo conservado.
 - **Providers.** Cada agente es un módulo en `providers/` que implementa el trait `Provider`:
   detecta si el agente está instalado, dice dónde están sus logs y parsea sus registros a unos
   tipos comunes (sesiones, llamadas, turnos, usos de herramienta). Las fuentes pueden ser JSONL

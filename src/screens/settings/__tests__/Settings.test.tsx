@@ -243,6 +243,34 @@ describe("Ajustes", () => {
       });
     });
 
+    it("conservar el historial: interruptor desactivado por defecto con su explicación, y guarda", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const s = section("Datos y privacidad");
+      const toggle = within(s).getByRole("switch", { name: /Conservar el historial/ });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(within(s).getByText(/«Reconstruir caché» lo borra/)).toBeTruthy();
+      fireEvent.click(toggle);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ keepHistory: true }));
+    });
+
+    it("reconstruir avisa de que se pierde el historial conservado solo si la opción está activa", async () => {
+      const opts = {
+        list_agents: () => [],
+        get_data_info: () => ({ firstTs: 1, calls: 1, watchedFiles: 3, lastScan: 1 }),
+      };
+      const warning = /se perderá lo conservado de logs que ya no existen/;
+      backend(opts);
+      const off = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(section("Datos y privacidad")).getByRole("button", { name: "Reconstruir caché…" }));
+      expect((await screen.findByRole("dialog")).textContent).not.toMatch(warning);
+      off.unmount();
+      backend(opts);
+      renderScreen(Settings, { settings: { ...saved, keepHistory: true } });
+      fireEvent.click(within(section("Datos y privacidad")).getByRole("button", { name: "Reconstruir caché…" }));
+      expect((await screen.findByRole("dialog")).textContent).toMatch(warning);
+    });
+
     it("modo solo en memoria", async () => {
       backend();
       const { saveSettings } = renderScreen(Settings, { settings: saved });

@@ -37,6 +37,9 @@ pub struct Settings {
     /// No guardar la caché en disco: los datos viven solo en memoria y al abrir la app se
     /// vuelven a leer todos los logs.
     pub memory_only: bool,
+    /// Conservar en la caché lo leído de logs que luego se borran (o de sesiones que OpenCode
+    /// elimina) en vez de retirarlo; «Reconstruir caché» lo pierde igualmente.
+    pub keep_history: bool,
     /// Color de acento de la interfaz en `#RRGGBB`.
     #[serde(default = "default_accent")]
     pub accent: String,
@@ -62,6 +65,7 @@ impl std::fmt::Debug for Settings {
             .field("alert_at_100", &self.alert_at_100)
             .field("tray_shows_today", &self.tray_shows_today)
             .field("memory_only", &self.memory_only)
+            .field("keep_history", &self.keep_history)
             .field("accent", &self.accent)
             .field("github_user", &self.github_user)
             .field("github_emails", &self.github_emails)
@@ -117,6 +121,7 @@ impl Default for Settings {
             alert_at_100: true,
             tray_shows_today: false,
             memory_only: false,
+            keep_history: false,
             accent: default_accent(),
             github_user: None,
             github_emails: Vec::new(),
@@ -132,6 +137,15 @@ impl Settings {
         self.github_user = blank_to_none(self.github_user);
         self.github_token = blank_to_none(self.github_token);
         self
+    }
+
+    /// Política de la ingesta con lo leído de logs que desaparecen.
+    pub fn retention(&self) -> crate::ingest::Retention {
+        if self.keep_history {
+            crate::ingest::Retention::KeepHistory
+        } else {
+            crate::ingest::Retention::FollowLogs
+        }
     }
 
     pub fn validate(&self) -> Result<()> {
@@ -551,6 +565,42 @@ mod tests {
     }
 
     #[test]
+    fn conservar_el_historial_esta_desactivado_por_defecto_y_se_guarda() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Un settings.json anterior a la opción: sin el campo es `false`.
+        std::fs::write(&path, r#"{"language":"es","memoryOnly":true}"#).unwrap();
+        let old = load_from(&path);
+        assert!(!old.keep_history);
+        assert!(old.memory_only, "el resto del archivo se sigue leyendo");
+        assert!(!Settings::default().keep_history);
+        save_to(
+            &path,
+            &Settings {
+                keep_history: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(load_from(&path).keep_history);
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("\"keepHistory\": true"));
+        assert!(format!("{:?}", load_from(&path)).contains("keep_history: true"));
+    }
+
+    #[test]
+    fn la_retencion_de_la_ingesta_sale_de_conservar_el_historial() {
+        use crate::ingest::Retention;
+        assert_eq!(Settings::default().retention(), Retention::FollowLogs);
+        let keep = Settings {
+            keep_history: true,
+            ..Default::default()
+        };
+        assert_eq!(keep.retention(), Retention::KeepHistory);
+    }
+
+    #[test]
     fn negativo_se_rechaza_y_se_mantiene_el_anterior() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
@@ -613,6 +663,7 @@ mod tests {
   "alertAt100": true,
   "trayShowsToday": false,
   "memoryOnly": false,
+  "keepHistory": false,
   "accent": "#3cc7c0",
   "githubUser": "octocat",
   "githubEmails": [

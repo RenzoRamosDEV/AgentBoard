@@ -8,7 +8,7 @@
 
 use crate::db::{CacheMode, ReadPool, SharedReaders, Storage};
 use crate::derived::Touched;
-use crate::ingest::{self, BatchHooks, ScanStats};
+use crate::ingest::{self, BatchHooks, Retention, ScanStats};
 use crate::pricing::source::{CatalogState, PricingStatus};
 use crate::providers::Provider;
 use anyhow::Result;
@@ -41,6 +41,8 @@ pub enum Job {
     },
     /// Vacía la caché (en el modo pedido o, sin él, el actual) y vuelve a leer todos los logs.
     Reconstruir(Option<CacheMode>, Option<Reply>),
+    /// Qué hacer en los escaneos siguientes con lo leído de logs que desaparecen.
+    Retencion(Retention),
 }
 
 /// Contador que sube tras cada transacción confirmada por el escritor (lote, precios…). Una
@@ -216,6 +218,11 @@ impl IngestHandle {
         self.tracker.on_change(f);
     }
 
+    /// Fija la política de los escaneos siguientes (los ya encolados también la usan).
+    pub fn set_retention(&self, retention: Retention) {
+        let _ = self.jobs.send(Job::Retencion(retention));
+    }
+
     /// Si `e` es de una base dañada, pide reconstruir la caché (sin esperar).
     pub fn report(&self, e: &anyhow::Error) {
         if crate::db::is_corruption(e) {
@@ -233,6 +240,7 @@ struct WriterState {
     readers: SharedReaders,
     on_change: Box<OnChange>,
     catalog: CatalogSync,
+    retention: Retention,
 }
 
 /// De dónde saca el escritor el catálogo vigente.
@@ -313,6 +321,7 @@ impl IngestThread {
             readers,
             on_change: Box::new(on_change),
             catalog: CatalogSync::of_current(),
+            retention: Retention::default(),
         };
         let tracker = Arc::new(RebuildTracker::default());
         let shared = tracker.clone();
@@ -522,6 +531,10 @@ fn run(
                 );
                 continue;
             }
+            Job::Retencion(r) => {
+                state.retention = r;
+                continue;
+            }
             Job::Reconstruir(mode, reply) => {
                 tracker.set(RebuildStatus::Running);
                 let result = rebuild(&mut state, mode, generation);
@@ -548,6 +561,7 @@ fn run(
             match job {
                 Job::Scan(o) => pending = pending.absorb(Pending::Full(o)),
                 Job::Rescan(paths) => pending = pending.absorb(Pending::Paths(paths)),
+                Job::Retencion(r) => state.retention = r,
                 Job::SincronizarPrecios { candidate, reply } => sync_catalog(
                     &mut state.catalog,
                     &state.storage.writer,
@@ -575,9 +589,11 @@ fn run(
         };
         let conn = &mut state.storage.writer;
         let result = match &pending {
-            Pending::Full(_) => ingest::scan_with_hooks(conn, providers, &mut hooks),
+            Pending::Full(_) => {
+                ingest::scan_with_hooks(conn, providers, &mut hooks, state.retention)
+            }
             Pending::Paths(paths) => {
-                ingest::scan_paths_with_hooks(conn, providers, paths, &mut hooks)
+                ingest::scan_paths_with_hooks(conn, providers, paths, &mut hooks, state.retention)
             }
         };
         match result {
@@ -768,6 +784,47 @@ mod tests {
     }
 
     #[test]
+    fn el_escritor_conserva_el_historial_solo_si_se_le_pide() {
+        for (retention, full, given) in [(None, 1, 0), (Some(Retention::KeepHistory), 2, 2)] {
+            let (fx, writer) = fixture(&[("a.log", "m1\n"), ("b.log", "m2\n")]);
+            let (tx, rx) = mpsc::channel();
+            let handle = spawn(writer, fake(&fx), Default::default(), move |_, _| {
+                tx.send(()).unwrap();
+            });
+            if let Some(r) = retention {
+                handle.set_retention(r);
+            }
+            handle.request(Origen::EscaneoInicial);
+            rx.recv_timeout(WAIT).unwrap();
+            std::fs::remove_file(fx.root.join("b.log")).unwrap();
+            handle.request(Origen::Vigilante);
+            rx.recv_timeout(WAIT).unwrap();
+            assert_eq!(calls(&fx), full, "escaneo completo, {retention:?}");
+            std::fs::remove_file(fx.root.join("a.log")).unwrap();
+            handle.rescan([fx.root.join("a.log")].into());
+            rx.recv_timeout(WAIT).unwrap();
+            assert_eq!(calls(&fx), given, "relectura dirigida, {retention:?}");
+        }
+    }
+
+    #[test]
+    fn la_retencion_pedida_tras_un_escaneo_encolado_vale_para_el() {
+        let (fx, mut writer) = fixture(&[("a.log", "m1\n"), ("b.log", "m2\n")]);
+        crate::ingest::scan_all(&mut writer.writer, &fake(&fx)).unwrap();
+        std::fs::remove_file(fx.root.join("b.log")).unwrap();
+        let done = run_jobs(
+            &fx,
+            writer,
+            vec![
+                Job::Scan(Origen::Vigilante),
+                Job::Retencion(Retention::KeepHistory),
+            ],
+        );
+        assert_eq!(done.len(), 1);
+        assert_eq!(calls(&fx), 2);
+    }
+
+    #[test]
     fn las_peticiones_acumuladas_se_agrupan_en_un_escaneo() {
         let (fx, writer) = fixture(&[("a.log", "m1\n")]);
         let (tx, rx) = mpsc::channel();
@@ -782,6 +839,7 @@ mod tests {
             readers,
             on_change: Box::new(|_, _| {}),
             catalog: CatalogSync::of_current(),
+            retention: Retention::default(),
         };
         run(
             rx,
@@ -811,6 +869,7 @@ mod tests {
             readers,
             on_change: Box::new(|_, _| {}),
             catalog: CatalogSync::of_current(),
+            retention: Retention::default(),
         };
         run(
             rx,
@@ -1048,7 +1107,13 @@ mod tests {
             fx: &fx,
             seen: Vec::new(),
         };
-        crate::ingest::scan_with_hooks(&mut writer.writer, &providers, &mut check).unwrap();
+        crate::ingest::scan_with_hooks(
+            &mut writer.writer,
+            &providers,
+            &mut check,
+            Retention::FollowLogs,
+        )
+        .unwrap();
         drop(dummy_tx);
         let seen = check.seen;
         assert!(!seen.is_empty());
@@ -1321,6 +1386,7 @@ mod tests {
                 current: catalogs(vec![misma_fecha, otra_fecha, otro_tipo.clone(), otro_tipo]),
                 synced: vigente.status(),
             },
+            retention: Retention::default(),
         };
         run(
             rx,

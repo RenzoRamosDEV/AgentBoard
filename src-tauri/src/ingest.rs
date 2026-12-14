@@ -25,6 +25,8 @@ pub struct ScanStats {
     pub lines: usize,
     pub records: usize,
     pub errors: usize,
+    /// Carpetas de logs (o raíces) que no se pudieron leer enteras: sus archivos se conservan.
+    pub unreadable: usize,
     /// Escaneo completo de las raíces (`false` en una relectura dirigida).
     pub full: bool,
 }
@@ -88,7 +90,12 @@ pub fn scan_all_with_threads(
     providers: &[Box<dyn Provider>],
     threads: usize,
 ) -> Result<ScanStats> {
-    scan(&mut Sink { conn, hooks: None }, providers, threads)
+    scan(
+        &mut Sink { conn, hooks: None },
+        providers,
+        threads,
+        &list_dir,
+    )
 }
 
 /// `scan_all` avisando a `hooks` entre lotes: tras confirmar cada uno y mientras se espera a los
@@ -105,6 +112,7 @@ pub fn scan_with_hooks(
         },
         providers,
         default_threads(),
+        &list_dir,
     )
 }
 
@@ -194,15 +202,32 @@ struct Job {
 type ReadResult = Result<Option<ParsedFile>>;
 
 #[tracing::instrument(name = "scan_all", level = "info", skip_all, fields(files = Empty, lines = Empty, records = Empty, errors = Empty))]
-fn scan(db: &mut Sink, providers: &[Box<dyn Provider>], threads: usize) -> Result<ScanStats> {
+fn scan(
+    db: &mut Sink,
+    providers: &[Box<dyn Provider>],
+    threads: usize,
+    list: &dyn Fn(&Path) -> Entries,
+) -> Result<ScanStats> {
     let mut found: Vec<(usize, PathBuf)> = Vec::new();
+    let mut unreadable: Vec<PathBuf> = Vec::new();
     for (i, p) in providers.iter().enumerate() {
-        for root in p.log_roots().into_iter().filter(|r| r.is_dir()) {
+        let before = unreadable.len();
+        for root in p.log_roots() {
+            let w = walk_with(&root, list);
             found.extend(
-                walk(&root)
+                w.files
                     .into_iter()
                     .filter(|path| p.matches(path))
                     .map(|path| (i, path)),
+            );
+            unreadable.extend(w.unreadable);
+        }
+        let failed = unreadable.len() - before;
+        if failed > 0 {
+            tracing::warn!(
+                proveedor = p.id(),
+                carpetas = failed,
+                "agentboard: carpetas de logs que no se pudieron leer; sus datos se conservan"
             );
         }
     }
@@ -212,7 +237,15 @@ fn scan(db: &mut Sink, providers: &[Box<dyn Provider>], threads: usize) -> Resul
         let conn = &mut *db.conn;
         register_agents(conn, providers)?;
         let tracked = load_tracked(conn)?;
-        let forgot = forget_stale_files(conn, providers, &found, &seen, &index, &tracked)?;
+        let forgot = forget_stale_files(
+            conn,
+            providers,
+            &found,
+            &seen,
+            &index,
+            &unreadable,
+            &tracked,
+        )?;
         let states = if forgot.is_some() {
             load_file_states(conn)?
         } else {
@@ -239,6 +272,7 @@ fn scan(db: &mut Sink, providers: &[Box<dyn Provider>], threads: usize) -> Resul
     let stats = read_and_write(db, providers, found, seen, &states, threads)?;
     Ok(ScanStats {
         full: true,
+        unreadable: unreadable.len(),
         ..stats
     })
 }
@@ -256,7 +290,8 @@ fn scan_given(
         let conn = &mut *db.conn;
         let tracked = load_tracked_paths(conn, paths.iter())?;
         let index = path_index(&found);
-        if let Some(related) = forget_stale_files(conn, providers, &found, &seen, &index, &tracked)?
+        if let Some(related) =
+            forget_stale_files(conn, providers, &found, &seen, &index, &[], &tracked)?
         {
             let extra: Vec<PathBuf> = related
                 .into_iter()
@@ -562,25 +597,85 @@ fn write_batch(
     db.committed(&touched)
 }
 
+/// Qué es una entrada de carpeta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Dir,
+    File,
+    Other,
+}
+
+/// Lo que da listar una carpeta: la carpeta entera puede fallar, o solo alguna entrada.
+pub type Entries = std::io::Result<Vec<std::io::Result<(PathBuf, Kind)>>>;
+
+/// Archivos encontrados y carpetas que no se pudieron leer enteras.
+#[derive(Debug, Default, PartialEq)]
+pub struct Walk {
+    pub files: Vec<PathBuf>,
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// Lista `dir` en el sistema de archivos, sin seguir enlaces.
+pub fn list_dir(dir: &Path) -> Entries {
+    Ok(fs::read_dir(dir)?
+        .map(|e| {
+            let e = e?;
+            let t = e.file_type()?;
+            let kind = if t.is_dir() {
+                Kind::Dir
+            } else if t.is_file() {
+                Kind::File
+            } else {
+                Kind::Other
+            };
+            Ok((e.path(), kind))
+        })
+        .collect())
+}
+
 /// Archivos bajo `root`, recursivo, sin seguir enlaces.
-#[tracing::instrument(level = "debug", skip_all, fields(raiz = %root.display(), files = Empty))]
 pub fn walk(root: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
+    walk_with(root, &list_dir).files
+}
+
+/// Recorre `root` listando con `list`.
+#[tracing::instrument(name = "walk", level = "debug", skip_all, fields(raiz = %root.display(), files = Empty))]
+pub fn walk_with(root: &Path, list: &dyn Fn(&Path) -> Entries) -> Walk {
+    let mut out = Walk::default();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
+        let entries = match list(&dir) {
+            Ok(entries) => entries,
+            // Lo que no existe (o no es carpeta) no tiene archivos que conservar.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
+            Err(_) => {
+                out.unreadable.push(dir);
+                continue;
+            }
         };
-        for e in entries.flatten() {
-            match e.file_type() {
-                Ok(t) if t.is_dir() => stack.push(e.path()),
-                Ok(t) if t.is_file() => out.push(e.path()),
-                _ => {}
+        let mut complete = true;
+        for entry in entries {
+            match entry {
+                Ok((path, Kind::Dir)) => stack.push(path),
+                Ok((path, Kind::File)) => out.files.push(path),
+                Ok((_, Kind::Other)) => {}
+                Err(_) => complete = false,
             }
         }
+        if !complete {
+            out.unreadable.push(dir);
+        }
     }
-    out.sort();
-    tracing::Span::current().record("files", out.len());
+    out.files.sort();
+    out.unreadable.sort();
+    tracing::Span::current().record("files", out.files.len());
     out
 }
 
@@ -666,7 +761,8 @@ fn load_tracked(conn: &Connection) -> Result<Vec<Tracked>> {
 /// Archivos leídos antes que ya no están, o que se sustituyeron (otra identidad) o encogieron:
 /// sus datos se retiran y las sesiones a las que aportaban se rehacen leyendo de cero sus otros
 /// archivos, para que la caché diga lo mismo que leer los logs presentes desde cero (D10). Solo
-/// mira los archivos de los proveedores de este escaneo. Si retiró algo, devuelve las rutas de los
+/// mira los archivos de los proveedores de este escaneo, y no da por desaparecidos los que están
+/// bajo `unreadable`. Si retiró algo, devuelve las rutas de los
 /// archivos relacionados que se releerán desde el principio.
 fn forget_stale_files(
     conn: &mut Connection,
@@ -674,6 +770,7 @@ fn forget_stale_files(
     found: &[(usize, PathBuf)],
     seen: &[Option<(String, i64)>],
     index: &HashMap<&std::ffi::OsStr, usize>,
+    unreadable: &[PathBuf],
     tracked: &[Tracked],
 ) -> Result<Option<Vec<String>>> {
     let agents: Vec<&str> = providers.iter().map(|p| p.id()).collect();
@@ -683,6 +780,8 @@ fn forget_stale_files(
             continue;
         }
         match index.get(std::ffi::OsStr::new(&t.path)) {
+            // Bajo una carpeta que no se pudo leer no se sabe si sigue: se conserva.
+            None if unreadable.iter().any(|d| Path::new(&t.path).starts_with(d)) => {}
             None => gone.push(t.id),
             Some(k) if providers[found[*k].0].source() == Source::Jsonl => {
                 let replaced = seen[*k].as_ref().is_some_and(|(identity, len)| {
@@ -3139,5 +3238,184 @@ mod tests {
             );
         }
         assert_eq!(named("ingest.tx").len(), 2, "{spans:?}");
+    }
+
+    // ---------------------------------------------------------------- carpetas ilegibles
+
+    fn denied() -> std::io::Error {
+        std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+    }
+
+    /// Lista de verdad salvo las carpetas de `fail`, que fallan como sin permiso.
+    fn failing(fail: Vec<PathBuf>) -> impl Fn(&Path) -> Entries {
+        move |dir| {
+            if fail.iter().any(|f| f == dir) {
+                Err(denied())
+            } else {
+                list_dir(dir)
+            }
+        }
+    }
+
+    /// `raiz/a/x.jsonl`, `raiz/b/y.jsonl` y `raiz/z.jsonl`.
+    fn tree() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("raiz");
+        for sub in ["a", "b"] {
+            fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        for f in ["a/x.jsonl", "b/y.jsonl", "z.jsonl"] {
+            fs::write(root.join(f), "").unwrap();
+        }
+        (dir, root)
+    }
+
+    #[test]
+    fn el_recorrido_sin_errores_no_anota_carpetas() {
+        let (_d, root) = tree();
+        let w = walk_with(&root, &list_dir);
+        assert_eq!(
+            w.files,
+            vec![
+                root.join("a").join("x.jsonl"),
+                root.join("b").join("y.jsonl"),
+                root.join("z.jsonl")
+            ]
+        );
+        assert!(w.unreadable.is_empty());
+    }
+
+    #[test]
+    fn el_recorrido_anota_la_subcarpeta_que_no_pudo_leer_y_sigue_con_el_resto() {
+        let (_d, root) = tree();
+        let w = walk_with(&root, &failing(vec![root.join("a")]));
+        assert_eq!(
+            w.files,
+            vec![root.join("b").join("y.jsonl"), root.join("z.jsonl")]
+        );
+        assert_eq!(w.unreadable, vec![root.join("a")]);
+    }
+
+    #[test]
+    fn el_recorrido_anota_la_raiz_que_no_pudo_leer() {
+        let (_d, root) = tree();
+        let w = walk_with(&root, &failing(vec![root.clone()]));
+        assert_eq!(
+            w,
+            Walk {
+                files: vec![],
+                unreadable: vec![root]
+            }
+        );
+    }
+
+    #[test]
+    fn una_entrada_ilegible_deja_incompleta_su_carpeta() {
+        let root = PathBuf::from("raiz");
+        let file = root.join("x.jsonl");
+        let list = |dir: &Path| -> Entries {
+            assert_eq!(dir, Path::new("raiz"));
+            Ok(vec![
+                Ok((PathBuf::from("raiz").join("x.jsonl"), Kind::File)),
+                Err(denied()),
+            ])
+        };
+        let w = walk_with(&root, &list);
+        assert_eq!(
+            w,
+            Walk {
+                files: vec![file],
+                unreadable: vec![root]
+            }
+        );
+    }
+
+    #[test]
+    fn una_raiz_o_subcarpeta_que_no_existe_no_es_ilegible() {
+        let (d, root) = tree();
+        let missing = walk_with(&d.path().join("no-existe"), &list_dir);
+        assert_eq!(missing, Walk::default());
+        // Un archivo donde se esperaba una carpeta tampoco: no hay nada que leer.
+        let not_dir = walk_with(&root.join("z.jsonl"), &list_dir);
+        assert_eq!(not_dir, Walk::default());
+        // Una subcarpeta borrada entre listar su padre y leerla.
+        let gone = |dir: &Path| -> Entries {
+            if dir == Path::new("raiz") {
+                Ok(vec![Ok((PathBuf::from("raiz").join("ida"), Kind::Dir))])
+            } else {
+                Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+            }
+        };
+        assert_eq!(walk_with(Path::new("raiz"), &gone), Walk::default());
+    }
+
+    /// `p/a.jsonl` (sesión s1) y `q/b.jsonl` (s2), en carpetas distintas.
+    fn two_dirs() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, q) = (dir.path().join("p"), dir.path().join("q"));
+        fs::create_dir_all(&p).unwrap();
+        fs::create_dir_all(&q).unwrap();
+        let (a, b) = (p.join("a.jsonl"), q.join("b.jsonl"));
+        fs::write(
+            &a,
+            session_line("s1", "a1", "2026-09-25T10:00:00Z", "/h/uno"),
+        )
+        .unwrap();
+        fs::write(
+            &b,
+            session_line("s2", "b1", "2026-09-26T10:00:00Z", "/h/dos"),
+        )
+        .unwrap();
+        (dir, a, b)
+    }
+
+    fn scan_listing(
+        conn: &mut Connection,
+        root: &Path,
+        list: &dyn Fn(&Path) -> Entries,
+    ) -> ScanStats {
+        let providers: Vec<Box<dyn Provider>> =
+            vec![Box::new(ClaudeCode::with_roots(vec![root.to_path_buf()]))];
+        scan(&mut Sink { conn, hooks: None }, &providers, 1, list).unwrap()
+    }
+
+    #[test]
+    fn una_carpeta_ilegible_no_retira_los_datos_de_sus_archivos() {
+        let (dir, a, _b) = two_dirs();
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        scan_listing(&mut conn, root, &list_dir);
+        let before = dump(&conn);
+        assert!(before.contains("a1") && before.contains("b1"), "{before}");
+
+        let stats = scan_listing(&mut conn, root, &failing(vec![root.join("p")]));
+        assert_eq!(dump(&conn), before, "subcarpeta ilegible");
+        assert_eq!((stats.unreadable, stats.errors), (1, 0));
+
+        let stats = scan_listing(&mut conn, root, &failing(vec![root.to_path_buf()]));
+        assert_eq!(dump(&conn), before, "raíz ilegible");
+        assert_eq!(stats.unreadable, 1);
+
+        // Legible otra vez y el log de verdad ya no está: se retira (caché fiel a los logs).
+        fs::remove_file(&a).unwrap();
+        let stats = scan_listing(&mut conn, root, &list_dir);
+        assert_eq!(stats.unreadable, 0);
+        assert_eq!(dump(&conn), from_scratch(root));
+    }
+
+    #[test]
+    fn una_carpeta_ilegible_avisa_con_el_recuento_por_proveedor_sin_la_ruta() {
+        let (dir, _a, _b) = two_dirs();
+        let root = dir.path();
+        let mut conn = db::open_in_memory().unwrap();
+        scan_listing(&mut conn, root, &list_dir);
+        let fail = failing(vec![root.join("p"), root.join("q")]);
+        let out = crate::telemetry::tests::captured(None, || {
+            scan_listing(&mut conn, root, &fail);
+        });
+        assert!(out.contains("WARN"), "{out}");
+        assert!(out.contains("claude-code"), "{out}");
+        assert!(out.contains("carpetas=2"), "{out}");
+        assert!(!out.contains(&root.display().to_string()), "{out}");
     }
 }

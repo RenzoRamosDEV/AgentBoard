@@ -620,6 +620,54 @@ pub async fn refresh_prices(
     .await
 }
 
+#[derive(Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AgentGroup {
+    Hour,
+    Tool,
+    Model,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(untagged)]
+pub enum AgentGroups {
+    Hourly(Vec<SeriesPoint>),
+    Categories(std::collections::BTreeMap<String, Vec<String>>),
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_agent_groups", level = "info", skip_all)]
+pub async fn get_agent_groups(
+    state: tauri::State<'_, AppState>,
+    filter: Filter,
+    group: AgentGroup,
+    tz: Option<String>,
+) -> CmdResult<AgentGroups> {
+    let key = result_cache::key("agent_groups", &(&filter, group, &tz));
+    cached(&state, key, move |c| match group {
+        AgentGroup::Hour => queries::hourly_by_agent(c, &filter, tz.as_deref().unwrap_or("UTC"))
+            .map(AgentGroups::Hourly),
+        AgentGroup::Tool => {
+            queries::categories_by_agent(c, &filter, "tool").map(AgentGroups::Categories)
+        }
+        AgentGroup::Model => {
+            queries::categories_by_agent(c, &filter, "model").map(AgentGroups::Categories)
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_today_live", level = "info", skip_all)]
+pub async fn get_today_live(
+    state: tauri::State<'_, AppState>,
+    filter: Filter,
+    at: i64,
+    tz: String,
+) -> CmdResult<queries::TodayLive> {
+    with_reader(&state, move |c| queries::today_live(c, &filter, at, &tz)).await
+}
+
 #[tauri::command]
 #[tracing::instrument(name = "cmd.get_settings", level = "info", skip_all)]
 pub async fn get_settings() -> CmdResult<Settings> {

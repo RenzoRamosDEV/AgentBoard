@@ -44,6 +44,14 @@ export interface SeriesPoint {
   outputTokens: number;
 }
 
+export interface TodayLiveData {
+  today: number;
+  lastMinute: number;
+  lastHour: number;
+  hourly: { ts: number; costUsd: number }[];
+  session: Pick<SessionRow, "id" | "agentId" | "agentName" | "project" | "branch" | "startedAt" | "endedAt" | "model" | "costUsd"> | null;
+}
+
 export interface BreakdownRow {
   key: string;
   label: string;
@@ -394,6 +402,12 @@ export const api = {
   summary: (filter: Filter) => invoke<Summary>("get_summary", { filter }),
   timeseries: (filter: Filter, bucket: "day" | "hour") =>
     invoke<Point[]>("get_timeseries", { filter, bucket, tz: tzName() }),
+  hourlyByAgent: (filter: Filter) =>
+    invoke<SeriesPoint[]>("get_agent_groups", { filter, group: "hour", tz: tzName() }),
+  categoriesByAgent: (filter: Filter, group: "tool" | "model") =>
+    invoke<Record<string, string[]>>("get_agent_groups", { filter, group }),
+  todayLive: (filter: Filter, at: number) =>
+    invoke<TodayLiveData>("get_today_live", { filter, at, tz: tzName() }),
   timeseriesBy: (filter: Filter, by: "agent" | "model" | "project" | "branch" | "tool") =>
     invoke<SeriesPoint[]>("get_timeseries_by", { filter, by, tz: tzName() }),
   breakdown: (filter: Filter, by: BreakdownBy) => invoke<BreakdownRow[]>("get_breakdown", { filter, by }),

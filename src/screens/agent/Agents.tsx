@@ -15,12 +15,14 @@ import { ScreenHeader, useDashboard } from "../common";
 const rate = (r: BreakdownRow) => (r.calls ? r.errors / r.calls : 0);
 const share = (cost: number, total: number) => (total > 0 ? cost / total : 0);
 
-/** Modelos de cada agente (una consulta por agente, en paralelo). */
+/** Modelos de cada agente presente en la comparativa. */
 function useModelsPerAgent(filter: Filter, ids: string[]) {
-  const key = `${filterKey(filter)}|${ids.join(",")}`;
+  const scope = { ...filter, agents: ids };
+  const key = filterKey(scope);
   return useQuery<Record<string, string[]>>("model_names_per_agent", key, async () => {
-    const lists = await Promise.all(ids.map((id) => api.breakdown({ ...filter, agents: [id] }, "model").then((rows) => [id, rows.map((r) => modelName(r.key))] as const)));
-    return Object.fromEntries(lists);
+    if (!ids.length) return {};
+    const groups = await api.categoriesByAgent(scope, "model");
+    return Object.fromEntries(Object.entries(groups).map(([id, models]) => [id, models.map(modelName)]));
   });
 }
 

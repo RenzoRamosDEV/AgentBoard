@@ -20,11 +20,7 @@ const row = (key: string, label: string, costUsd: number, calls: number, session
 function setup() {
   return backend({
     list_agents: () => agentRows,
-    get_breakdown: (a) => {
-      const f = a.filter as { agents?: string[] };
-      if (a.by === "model") return f.agents?.[0] === "codex" ? [row("gpt-5-codex", "gpt-5-codex", 4.1, 332, 6)] : [row("claude-opus-5-5", "claude-opus-5-5", 40, 2000, 40), row("claude-sonnet-5", "claude-sonnet-5", 11.9, 1460, 18)];
-      return [];
-    },
+    get_agent_groups: () => ({ codex: ["gpt-5-codex"], "claude-code": ["claude-opus-5-5", "claude-sonnet-5"] }),
     get_dashboard_snapshot: (a) => {
       const agents = ((a.request as { filter: { agents?: string[] } }).filter.agents ?? ["claude-code", "codex"]).map((id) =>
         id === "codex" ? row("codex", "Codex CLI", 4.1, 332, 6, 33) : row("claude-code", "Claude Code", 51.9, 3460, 58, 0),
@@ -49,7 +45,7 @@ describe("Por agente", () => {
   it("sin gasto: ningún tramo en la barra y 0% del total en las tarjetas", async () => {
     backend({
       list_agents: () => agentRows,
-      get_breakdown: () => [],
+      get_agent_groups: () => ({ codex: [] }),
       get_dashboard_snapshot: () => ({ summary: { costUsd: 0, unpricedModels: [] }, agents: [row("codex", "Codex CLI", 0, 0, 0)], models: [], daily: [], dailyByAgent: [], dailyByModel: [], month: [], prev: null }),
     });
     renderScreen(Agents);
@@ -82,13 +78,14 @@ describe("Por agente", () => {
   });
 
   it("comparativa con modelos por agente y fila de totales", async () => {
-    setup();
+    const calls = setup();
     renderScreen(Agents);
     const table = (await screen.findByRole("heading", { name: "Comparativa" })).closest("section")!;
     expect(table.textContent).toContain("Mismas métricas, una fila por agente");
     const lastCell = (name: RegExp) => [...within(table).getByRole("rowheader", { name }).closest("tr")!.querySelectorAll("td")].at(-1)!.textContent;
     await waitFor(() => expect(lastCell(/Claude Code/)).toBe("Opus 5.5, Sonnet 5"));
     expect(lastCell(/Codex CLI/)).toBe("gpt-5-codex");
+    expect(calls.filter((c) => c.cmd === "get_agent_groups").map((c) => c.args.group)).toEqual(["model"]);
     const codex = within(table).getByRole("rowheader", { name: /Codex CLI/ }).closest("tr")!;
     expect(codex.textContent).toContain("$0.68");
     expect(codex.textContent).toContain("9.9%");

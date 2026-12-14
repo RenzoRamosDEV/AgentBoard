@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Overview } from "../Overview";
 import { backend, cachedAs, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
@@ -134,9 +134,9 @@ describe("Resumen", () => {
   it("error aislado en una tarjeta con «Reintentar»", async () => {
     let fail = true;
     backend({
-      list_sessions: () => {
+      get_today_live: () => {
         if (fail) throw new Error("boom");
-        return { rows: [], total: 0, offset: 0 };
+        return { today: 0, lastMinute: 0, lastHour: 0, hourly: [], session: null };
       },
     });
     renderScreen(Overview);
@@ -182,7 +182,7 @@ describe("Resumen", () => {
   it("Hoy en vivo: sesión activa con «Ver sesión»", async () => {
     const now = Date.now();
     const session = { id: "live-1", agentId: "claude-code", agentName: "Claude Code", projectId: 1, project: "agentboard", branch: "main", startedAt: now - 3_600_000, endedAt: now - 5 * 60_000, model: "claude-opus-5-5", costUsd: 3.2, calls: 40, cacheHit: 0.9, inputTokens: 0, outputTokens: 0, hasPrice: true, turns: 4 };
-    backend({ list_sessions: () => ({ rows: [session], total: 1, offset: 0 }) });
+    backend({ get_today_live: () => ({ today: 3.2, lastMinute: 0, lastHour: 3.2, hourly: [], session }) });
     const { nav } = renderScreen(Overview);
     fireEvent.click(await screen.findByRole("button", { name: "Ver sesión" }));
     expect(nav.openSession).toHaveBeenCalledWith("live-1");
@@ -191,16 +191,17 @@ describe("Resumen", () => {
   it("Hoy en vivo: minigráfico del gasto por hora de hoy", async () => {
     const hour = new Date();
     hour.setMinutes(0, 0, 0);
-    const calls = backend({ get_timeseries: (a) => (a.bucket === "hour" ? [{ ts: hour.getTime(), costUsd: 2, calls: 1, sessions: 1, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0 }] : []) });
+    const calls = backend({ get_today_live: () => ({ today: 2, lastMinute: 0, lastHour: 2, hourly: [{ ts: hour.getTime(), costUsd: 2 }], session: null }) });
     renderScreen(Overview);
     const spark = await screen.findByRole("img", { name: "Gasto por hora hoy" });
     const [area, line] = [...spark.querySelectorAll("path")];
     expect(line.getAttribute("d")).toMatch(/,4\.0$/);
     expect(line.getAttribute("stroke")).toBe("var(--accent)");
     expect(area.getAttribute("d")).toMatch(/^M0,56L.*Z$/);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    expect(calls.some((c) => c.cmd === "get_timeseries" && c.args.bucket === "hour" && (c.args.filter as { from?: number }).from === today.getTime())).toBe(true);
+    expect(calls.filter((c) => c.cmd === "get_today_live")).toEqual([
+      { cmd: "get_today_live", args: expect.objectContaining({ at: expect.any(Number) }) },
+    ]);
+    expect(calls.some((c) => ["get_summary", "get_timeseries", "list_sessions"].includes(c.cmd))).toBe(false);
   });
 
   it("Hoy en vivo: un dato anterior sin gasto por hora en la caché no se lee", async () => {
@@ -215,7 +216,20 @@ describe("Resumen", () => {
     const calls = backend();
     renderScreen(Overview);
     await screen.findByText("$56.00", { selector: ".kpi-value" });
-    expect(calls.some((c) => c.cmd === "list_sessions")).toBe(false);
+    expect(calls.some((c) => c.cmd === "get_today_live")).toBe(false);
+  });
+
+  it("Hoy en vivo oculta las cifras del ámbito anterior hasta cargar el nuevo", async () => {
+    let respond!: (data: unknown) => void;
+    const pending = new Promise((resolve) => { respond = resolve; });
+    const data = { today: 123.45, lastMinute: 0, lastHour: 0, hourly: [], session: null };
+    backend({ get_today_live: ({ filter }) => (filter as { projects?: number[] }).projects ? pending : data });
+    renderScreen(Overview);
+    expect(await screen.findByText("$123.45")).toBeTruthy();
+    act(() => filterStore.onlyProject(1, [1, 2, 3, 4]));
+    expect(screen.queryByText("$123.45")).toBeNull();
+    respond({ ...data, today: 12.34 });
+    expect(await screen.findByText("$12.34")).toBeTruthy();
   });
 
   it("gasto en el tiempo: un área y una línea por agente de la leyenda, sin barras", async () => {
@@ -231,7 +245,7 @@ describe("Resumen", () => {
   });
 
   it("gasto en el tiempo: por horas con Hoy y por días en otro caso", async () => {
-    backend();
+    const calls = backend();
     const { unmount } = renderScreen(Overview);
     const chart = await screen.findByRole("img", { name: /Gasto en el tiempo/ });
     expect(chart.getAttribute("aria-label")).toContain("por día");
@@ -239,5 +253,6 @@ describe("Resumen", () => {
     filterStore.setPeriod({ kind: "today" });
     renderScreen(Overview);
     await waitFor(() => expect(screen.getByRole("img", { name: /Gasto en el tiempo/ }).getAttribute("aria-label")).toContain("por hora"));
+    await waitFor(() => expect(calls.filter((c) => c.cmd === "get_agent_groups").map((c) => c.args.group)).toEqual(["hour"]));
   });
 });

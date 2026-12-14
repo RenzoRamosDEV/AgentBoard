@@ -26,14 +26,17 @@ export function RateBar({ r }: { r: BreakdownRow }) {
   );
 }
 
-/** Agentes que usan cada herramienta (una consulta por agente, en paralelo). */
+/** Agentes que usan cada herramienta, en el orden de la lista de agentes. */
 function useAgentsPerTool(filter: Filter, agents: AgentRow[]) {
-  const visible = filter.agents ? agents.filter((a) => filter.agents!.includes(a.id)) : agents;
-  const key = `${filterKey(filter)}|${visible.map((a) => a.id).join(",")}`;
-  return useQuery<Record<string, AgentRow[]>>("agents_per_tool", key, async () => {
-    const lists = await Promise.all(visible.map((a) => api.breakdown({ ...filter, agents: [a.id] }, "tool").then((rows) => rows.map((r) => [r.key, a] as const))));
-    const out: Record<string, AgentRow[]> = {};
-    for (const [tool, a] of lists.flat()) (out[tool] ??= []).push(a);
+  const visible = agents.filter((a) => !filter.agents || filter.agents.includes(a.id));
+  const scope = { ...filter, agents: visible.map((a) => a.id) };
+  return useQuery("agents_per_tool", filterKey(scope), async () => {
+    const out: Record<string, AgentRow[]> = Object.create(null);
+    if (!visible.length) return out;
+    const categories = await api.categoriesByAgent(scope, "tool");
+    for (const agent of visible) {
+      for (const tool of categories[agent.id] ?? []) (out[tool] ??= []).push(agent);
+    }
     return out;
   });
 }

@@ -378,10 +378,29 @@ pub(crate) fn timeseries_by_from(
     if let Source::Days { .. } = src {
         return timeseries_by_days(conn, f, by, tz, src);
     }
+    timeseries_by_detail(conn, f, by, tz, false)
+}
+
+/// Serie horaria de todos los agentes del filtro en una única lectura de llamadas.
+pub fn hourly_by_agent(conn: &Connection, f: &Filter, tz: &str) -> Result<Vec<SeriesPoint>> {
+    timeseries_by_detail(conn, f, "agent", tz, true)
+}
+
+fn timeseries_by_detail(
+    conn: &Connection,
+    f: &Filter,
+    by: &str,
+    tz: &str,
+    hourly: bool,
+) -> Result<Vec<SeriesPoint>> {
     let zone = crate::tz::parse(tz);
     let mut acc: BTreeMap<(i64, String), SeriesPoint> = BTreeMap::new();
     let mut add = |ts: i64, key: String, label: String, cost: f64, out: i64| {
-        let b = crate::tz::day_start(ts, &zone);
+        let b = if hourly {
+            crate::tz::hour_start(ts, &zone)
+        } else {
+            crate::tz::day_start(ts, &zone)
+        };
         let e = acc.entry((b, key.clone())).or_insert_with(|| SeriesPoint {
             ts: b,
             key,
@@ -522,6 +541,156 @@ fn timeseries_by_days(
         .collect::<rusqlite::Result<_>>()?;
     sort_series(&mut out);
     Ok(out)
+}
+
+/// Categorías de cada agente, con el mismo orden y límite que el desglose individual.
+pub fn categories_by_agent(
+    conn: &Connection,
+    f: &Filter,
+    by: &str,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let src = source(conn, f, None)?;
+    let days = src != Source::Detail;
+    let (table, time, total) = match (by, days) {
+        ("model", true) => ("daily_stats", "c.day", "SUM(c.calls)"),
+        ("model", false) => ("call_costs", "c.ts", "COUNT(*)"),
+        ("tool", true) => ("tool_stats", "c.day", "SUM(c.uses)"),
+        ("tool", false) => ("tool_calls", "c.ts", "COUNT(*)"),
+        _ => anyhow::bail!("agrupación por agente desconocida: {by}"),
+    };
+    let (w, args) = src.where_sql(f, time);
+    let sql = if by == "tool" {
+        format!(
+            r"WITH ranked AS (
+                 SELECT s.agent_id, c.tool, ROW_NUMBER() OVER (
+                     PARTITION BY s.agent_id ORDER BY {total} DESC, c.tool DESC
+                 ) AS rank
+                 FROM {table} c JOIN sessions s ON s.id = c.session_id
+                 WHERE {w} AND c.tool NOT LIKE 'mcp\_\_%' ESCAPE '\'
+                 GROUP BY s.agent_id, c.tool
+             )
+             SELECT agent_id, tool FROM ranked WHERE rank <= 50 ORDER BY agent_id, rank"
+        )
+    } else {
+        format!(
+            "SELECT s.agent_id, c.model FROM {table} c JOIN sessions s ON s.id = c.session_id
+             WHERE {w} GROUP BY s.agent_id, c.model
+             ORDER BY s.agent_id, SUM(c.cost_usd) DESC, {total} DESC, c.model"
+        )
+    };
+    let mut groups: BTreeMap<_, Vec<_>> = f
+        .agents
+        .iter()
+        .flatten()
+        .map(|id| (id.clone(), Vec::new()))
+        .collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args.iter()))?;
+    while let Some(row) = rows.next()? {
+        groups.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(groups)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSession {
+    pub id: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub project: Option<String>,
+    pub branch: Option<String>,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub model: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyCost {
+    pub ts: i64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayLive {
+    pub today: f64,
+    pub last_minute: f64,
+    pub last_hour: f64,
+    pub hourly: Vec<HourlyCost>,
+    pub session: Option<LiveSession>,
+}
+
+/// Lee como máximo el día en curso y la parte de la última hora anterior a medianoche.
+pub fn today_live(conn: &Connection, scope: &Filter, at: i64, tz: &str) -> Result<TodayLive> {
+    let zone = crate::tz::parse(tz);
+    let today = crate::tz::day_start(at, &zone);
+    let last_minute = at.saturating_sub(60_000);
+    let last_hour = at.saturating_sub(HOUR_MS);
+    let active_since = at.saturating_sub(15 * 60_000);
+    let filter = Filter {
+        from: Some(today.min(last_hour)),
+        to: Some(at.saturating_add(1)),
+        ..scope.clone()
+    };
+    let (w, args) = filter.sql("c.ts");
+    let sql = format!(
+        "WITH scoped AS MATERIALIZED (
+             SELECT c.session_id, c.ts, c.cost_usd, c.model, MIN(s.ended_at, {at}) AS ended_at
+             FROM call_costs c JOIN sessions s ON s.id = c.session_id WHERE {w}
+         ), latest AS (
+             SELECT session_id, MIN(ts) AS start, MAX(MAX(ts, ended_at)) AS end, SUM(cost_usd) AS cost
+             FROM scoped WHERE ts >= {today} GROUP BY session_id
+             HAVING end > {active_since}
+             ORDER BY end DESC, start DESC, session_id LIMIT 1
+         )
+         SELECT ts, cost_usd, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM scoped
+         UNION ALL
+         SELECT NULL, l.cost, s.id, s.agent_id, COALESCE(a.name, s.agent_id), p.name,
+                s.git_branch, l.start, l.end,
+                (SELECT model FROM scoped WHERE session_id = s.id AND ts >= {today}
+                 GROUP BY model ORDER BY SUM(cost_usd) DESC, COUNT(*) DESC, model LIMIT 1)
+         FROM latest l JOIN sessions s ON s.id = l.session_id
+         LEFT JOIN agents a ON a.id = s.agent_id LEFT JOIN projects p ON p.id = s.project_id"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args.iter()))?;
+    let mut live = TodayLive::default();
+    let mut hourly = BTreeMap::<i64, f64>::new();
+    while let Some(row) = rows.next()? {
+        let cost_usd = row.get(1)?;
+        if let Some(ts) = row.get::<_, Option<i64>>(0)? {
+            if ts >= last_hour {
+                live.last_hour += cost_usd;
+            }
+            if ts >= last_minute {
+                live.last_minute += cost_usd;
+            }
+            if ts >= today {
+                live.today += cost_usd;
+                *hourly.entry(crate::tz::hour_start(ts, &zone)).or_default() += cost_usd;
+            }
+        } else {
+            live.session = Some(LiveSession {
+                id: row.get(2)?,
+                agent_id: row.get(3)?,
+                agent_name: row.get(4)?,
+                project: row.get(5)?,
+                branch: row.get(6)?,
+                started_at: row.get(7)?,
+                ended_at: row.get(8)?,
+                model: row.get(9)?,
+                cost_usd,
+            });
+        }
+    }
+    live.hourly = hourly
+        .into_iter()
+        .map(|(ts, cost_usd)| HourlyCost { ts, cost_usd })
+        .collect();
+    Ok(live)
 }
 
 #[derive(Debug, Serialize, PartialEq, Clone)]
@@ -846,6 +1015,158 @@ pub(crate) mod testdata {
 mod tests {
     use super::*;
     use crate::db;
+
+    #[test]
+    fn consultas_agrupadas_equivalen_a_las_individuales() {
+        let conn = db::open_in_memory().unwrap();
+        db::set_cache_tz(&conn, "UTC").unwrap();
+        testdata::seed(&conn);
+        conn.execute_batch(
+            "INSERT INTO projects (id,name,cwd,repo_root) VALUES (3,'web','/w/child','/w');
+             UPDATE sessions SET project_id=3 WHERE id='s3';
+             WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<51)
+             INSERT INTO tool_calls (call_id, session_id, ts, tool, is_error)
+             SELECT 't'||i, 's1', 4000, printf('Tool%02d',i), 0 FROM n;
+             INSERT INTO tool_calls (call_id, session_id, ts, tool, is_error) VALUES
+                ('mcp','s1',4000,'mcp__test__tool',0),('read','s3',9000,'Read',0);",
+        )
+        .unwrap();
+        crate::derived::refresh(&conn).unwrap();
+        let scope = Filter {
+            agents: Some(vec!["claude-code".into(), "codex".into(), "vacio".into()]),
+            projects: Some(vec![1]),
+            ..Default::default()
+        };
+        for filter in [
+            Filter {
+                from: Some(1000),
+                to: Some(9500),
+                ..scope.clone()
+            },
+            Filter {
+                from: Some(0),
+                to: Some(DAY_MS),
+                ..scope
+            },
+            Filter {
+                agents: Some(Vec::new()),
+                ..Default::default()
+            },
+        ] {
+            let hourly = hourly_by_agent(&conn, &filter, "Asia/Kathmandu").unwrap();
+            let tools = categories_by_agent(&conn, &filter, "tool").unwrap();
+            let models = categories_by_agent(&conn, &filter, "model").unwrap();
+            for id in filter.agents.as_ref().unwrap() {
+                let f = Filter {
+                    agents: Some(vec![id.clone()]),
+                    ..filter.clone()
+                };
+                let expected = timeseries(&conn, &f, "hour", "Asia/Kathmandu").unwrap();
+                let actual = hourly
+                    .iter()
+                    .filter(|p| &p.key == id)
+                    .map(|p| (p.ts, p.cost_usd, p.calls, p.output_tokens))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    actual,
+                    expected
+                        .into_iter()
+                        .map(|p| (p.ts, p.cost_usd, p.calls, p.output_tokens))
+                        .collect::<Vec<_>>(),
+                    "{id}"
+                );
+                for (kind, category) in [("tool", &tools), ("model", &models)] {
+                    let expected = breakdown(&conn, &f, kind)
+                        .unwrap()
+                        .into_iter()
+                        .map(|r| r.key)
+                        .collect::<Vec<_>>();
+                    assert_eq!(category[id], expected, "{id} {kind}");
+                }
+            }
+            if filter.agents.as_ref().is_some_and(Vec::is_empty) {
+                assert!(hourly.is_empty() && tools.is_empty() && models.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn hoy_en_vivo_cortes_y_sesion_mas_reciente() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        let at = HOUR_MS + 30_000;
+        conn.execute_batch(&format!(
+            "UPDATE sessions SET ended_at={at} WHERE id='s1';
+             UPDATE calls SET cost_usd=1, has_price=1;
+             INSERT INTO calls (message_id,session_id,ts,model,cost_usd,has_price) VALUES
+               ('outside','s1',29999,'old',2,1),('hour','s1',30000,'today',4,1),
+               ('minute','s1',{},'today',8,1),('now','s1',{at},'now',16,1),
+               ('future','s1',{},'future',32,1);",
+            at - 60_000,
+            at + 1
+        ))
+        .unwrap();
+        let f = Filter {
+            projects: Some(vec![1]),
+            ..Default::default()
+        };
+        let live = today_live(&conn, &f, at, "UTC").unwrap();
+        assert_eq!(
+            (live.today, live.last_minute, live.last_hour),
+            (33.0, 24.0, 28.0)
+        );
+        assert_eq!(
+            live.hourly
+                .iter()
+                .map(|p| (p.ts, p.cost_usd))
+                .collect::<Vec<_>>(),
+            [(0, 17.0), (HOUR_MS, 16.0)]
+        );
+        let s = live.session.unwrap();
+        assert_eq!(
+            (
+                s.id.as_str(),
+                s.model.as_str(),
+                s.started_at,
+                s.ended_at,
+                s.cost_usd
+            ),
+            ("s1", "now", 1000, at, 32.0)
+        );
+        let idle = today_live(&conn, &f, at + 1 + 15 * 60_000, "UTC").unwrap();
+        assert!(idle.session.is_none());
+    }
+
+    #[test]
+    fn hoy_en_vivo_cuenta_ventanas_moviles_antes_de_medianoche() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        // En 2024 Katmandú usa UTC+05:45; en enero de 1970 aún usaba UTC+05:30.
+        let midnight = 20_000 * DAY_MS - 5 * HOUR_MS - 45 * 60_000;
+        let at = midnight + 30_000;
+        for (id, ts, cost) in [
+            ("before_minute", at - 60_000 - 1, 1),
+            ("minute", at - 60_000, 2),
+            ("midnight", midnight, 3),
+        ] {
+            conn.execute(
+                "INSERT INTO calls (message_id,session_id,ts,model,cost_usd,has_price)
+                 VALUES (?1,'s1',?2,'model',?3,1)",
+                rusqlite::params![id, ts, cost],
+            )
+            .unwrap();
+        }
+        let live = today_live(&conn, &Filter::default(), at, "Asia/Kathmandu").unwrap();
+        assert_eq!(
+            (live.today, live.last_minute, live.last_hour),
+            (3.0, 5.0, 6.0)
+        );
+        assert_eq!(
+            (live.hourly[0].ts, live.hourly[0].cost_usd),
+            (midnight, 3.0)
+        );
+        assert_eq!(live.session.unwrap().started_at, midnight);
+    }
 
     #[test]
     fn resumen_general() {

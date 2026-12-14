@@ -7,13 +7,16 @@ use super::{
     prompt_intent, CallRec, DbInventory, Provider, Record, SessionRec, Source, ToolUseRec, TurnRec,
 };
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OpenFlags};
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, Transaction};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Ventana que se relee antes del cursor en cada lectura incremental (ms).
 const OVERLAP_MS: i64 = 2_000;
+
+/// Límite conservador de parámetros SQL por consulta de texto.
+const TEXT_BATCH_SIZE: usize = 500;
 
 #[derive(Default)]
 pub struct OpenCode {
@@ -70,9 +73,7 @@ fn canonical_tool(name: &str) -> String {
 /// nunca vería estas llamadas. Si `raw` empieza por uno de los servidores configurados en
 /// `opencode.jsonc`, lo reescribimos a esa convención común; si no, es una tool nativa normal.
 fn resolve_tool_name(raw: &str, mcp_servers: &[String]) -> String {
-    let mut servers: Vec<&String> = mcp_servers.iter().collect();
-    servers.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    for server in servers {
+    for server in mcp_servers {
         if let Some(rest) = raw
             .strip_prefix(server.as_str())
             .and_then(|r| r.strip_prefix('_'))
@@ -245,207 +246,24 @@ impl Provider for OpenCode {
     }
 
     fn read_db(&self, path: &Path, since: i64) -> Result<(Vec<Record>, i64)> {
-        let conn = open_read_only(path)?;
-        let mut out = Vec::new();
-        let mut cursor = since;
-        // Se relee un poco antes del cursor: OpenCode puede escribir otra fila con el mismo
-        // `time_updated` justo después de nuestra lectura (p. ej. subagentes en paralelo) y con
-        // `> cursor` se perdería. Releer es idempotente (todo va por id).
-        let from = if since > 0 { since - OVERLAP_MS } else { 0 };
-        let mcp_servers = configured_mcp_servers();
-
-        // Sesiones: carpeta y si son hijas (subagentes). Se cargan todas: son pocas y hacen
-        // falta para resolver las de los mensajes nuevos.
-        let mut sessions: HashMap<String, (String, bool, i64)> = HashMap::new();
-        let mut stmt = conn.prepare(
-            "SELECT id, directory, parent_id IS NOT NULL, time_created, time_updated FROM session",
-        )?;
-        for row in stmt.query_map([], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, bool>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-            ))
-        })? {
-            let (id, dir, child, created, updated) = row?;
-            sessions.insert(id.clone(), (dir.clone(), child, created));
-            if updated > from {
-                cursor = cursor.max(updated);
-                out.push(Record::Session(SessionRec {
-                    id,
-                    cwd: Some(dir),
-                    git_branch: None,
-                    ts: created,
-                    is_subagent: child,
-                }));
-            }
-        }
-
-        // Mensajes nuevos o actualizados: assistant → llamada, user → turno.
-        let mut stmt = conn.prepare("SELECT id, session_id, time_created, time_updated, data FROM message WHERE time_updated > ?1 ORDER BY time_created")?;
-        let mut text_parts = conn.prepare("SELECT data FROM part WHERE message_id = ?1")?;
-        for row in stmt.query_map(params![from], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, String>(4)?,
-            ))
-        })? {
-            let (id, session_id, created, updated, data) = row?;
-            cursor = cursor.max(updated);
-            let Ok(d) = serde_json::from_str::<Value>(&data) else {
-                continue;
-            };
-            let Some((dir, child, s_created)) = sessions.get(&session_id) else {
-                continue;
-            };
-            out.push(Record::Session(SessionRec {
-                id: session_id.clone(),
-                cwd: Some(dir.clone()),
-                git_branch: None,
-                ts: created.min(*s_created),
-                is_subagent: *child,
-            }));
-            match d["role"].as_str() {
-                Some("assistant") => {
-                    let model = format!(
-                        "{}/{}",
-                        d["providerID"].as_str().unwrap_or(""),
-                        d["modelID"].as_str().unwrap_or("")
-                    );
-                    let t = &d["tokens"];
-                    let n = |v: &Value| v.as_i64().unwrap_or(0);
-                    out.push(Record::Call(CallRec {
-                        message_id: id,
-                        session_id: session_id.clone(),
-                        ts: d["time"]["created"].as_i64().unwrap_or(created),
-                        model: crate::pricing::normalize_model(model.trim_start_matches('/')),
-                        input_tokens: n(&t["input"]),
-                        output_tokens: n(&t["output"]) + n(&t["reasoning"]),
-                        cache_read: n(&t["cache"]["read"]),
-                        cache_write: n(&t["cache"]["write"]),
-                        cache_write_1h: 0,
-                        reasoning_tokens: n(&t["reasoning"]),
-                        activity: None,
-                        is_sidechain: *child,
-                        agent_id: child.then(|| session_id.clone()),
-                        cost_reported: d["cost"].as_f64(),
-                    }));
-                }
-                Some("user") if !*child => {
-                    // Intención por el texto del prompt; el texto no se guarda.
-                    let mut text = String::new();
-                    for p in text_parts.query_map(params![&id], |r| r.get::<_, String>(0))? {
-                        if let Ok(v) = serde_json::from_str::<Value>(&p?) {
-                            if v["type"] == "text" {
-                                text.push_str(v["text"].as_str().unwrap_or(""));
-                            }
-                        }
-                    }
-                    out.push(Record::Turn(TurnRec {
-                        id,
-                        session_id: session_id.clone(),
-                        ts: created,
-                        intent: prompt_intent(&text),
-                    }));
-                }
-                _ => {}
-            }
-        }
-
-        // Partes de herramienta nuevas o actualizadas.
-        let mut stmt = conn.prepare("SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE time_updated > ?1 ORDER BY time_created")?;
-        for row in stmt.query_map(params![from], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-                r.get::<_, i64>(4)?,
-                r.get::<_, String>(5)?,
-            ))
-        })? {
-            let (id, message_id, session_id, created, updated, data) = row?;
-            cursor = cursor.max(updated);
-            let Ok(d) = serde_json::from_str::<Value>(&data) else {
-                continue;
-            };
-            if d["type"] != "tool" {
-                continue;
-            }
-            let raw = d["tool"].as_str().unwrap_or("?");
-            let tool = resolve_tool_name(raw, &mcp_servers);
-            let input = &d["state"]["input"];
-            let target = [
-                "command",
-                "filePath",
-                "file_path",
-                "path",
-                "pattern",
-                "query",
-                "url",
-                "description",
-            ]
-            .iter()
-            .find_map(|k| input[*k].as_str())
-            .map(|s| s.chars().take(500).collect::<String>());
-            let detail = match tool.as_str() {
-                "Agent" => Some(
-                    input["subagent_type"]
-                        .as_str()
-                        .or(input["description"].as_str())
-                        .unwrap_or("general-purpose")
-                        .to_string(),
-                ),
-                "Skill" => input["name"]
-                    .as_str()
-                    .or(input["skill"].as_str())
-                    .map(str::to_string),
-                _ => None,
-            };
-            let ts = d["state"]["time"]["start"].as_i64().unwrap_or(created);
-            let end = d["state"]["time"]["end"].as_i64();
-            let is_error = d["state"]["status"] == "error";
-            out.push(Record::ToolUse(ToolUseRec {
-                call_id: d["callID"].as_str().unwrap_or(&id).to_string(),
-                message_id,
-                session_id,
-                ts,
-                tool,
-                target,
-                detail,
-            }));
-            if let Some(end) = end {
-                out.push(Record::ToolResult {
-                    call_id: d["callID"].as_str().unwrap_or(&id).to_string(),
-                    ts: end,
-                    is_error,
-                    agent_id: d["state"]["metadata"]["sessionId"]
-                        .as_str()
-                        .map(str::to_string),
-                });
-            }
-        }
-        Ok((out, cursor))
+        read_db_with_servers(path, since, configured_mcp_servers())
     }
 
     fn db_inventory(&self, path: &Path) -> Result<Option<DbInventory>> {
-        let conn = open_read_only(path)?;
-        let sessions = conn
+        let mut conn = open_read_only(path)?;
+        let tx = conn.transaction()?;
+        let sessions = tx
             .prepare("SELECT id FROM session")?
             .query_map([], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
-        let newest: Option<i64> = conn.query_row(
+        let newest: Option<i64> = tx.query_row(
             "SELECT MAX(t) FROM (SELECT MAX(time_updated) AS t FROM session
                UNION ALL SELECT MAX(time_updated) FROM message
                UNION ALL SELECT MAX(time_updated) FROM part)",
             [],
             |r| r.get(0),
         )?;
+        tx.commit()?;
         Ok(Some(DbInventory {
             sessions,
             newest: newest.unwrap_or(0),
@@ -453,9 +271,241 @@ impl Provider for OpenCode {
     }
 }
 
+fn read_db_with_servers(
+    path: &Path,
+    since: i64,
+    mut mcp_servers: Vec<String>,
+) -> Result<(Vec<Record>, i64)> {
+    mcp_servers.sort_by_key(|server| std::cmp::Reverse(server.len()));
+    let mut conn = open_read_only(path)?;
+    let tx = conn.transaction()?;
+    let records = read_records(&tx, since, &mcp_servers)?;
+    tx.commit()?;
+    Ok(records)
+}
+
+fn read_records(
+    tx: &Transaction<'_>,
+    since: i64,
+    mcp_servers: &[String],
+) -> Result<(Vec<Record>, i64)> {
+    let mut out = Vec::new();
+    let mut cursor = since;
+    // Se relee un poco antes del cursor: OpenCode puede escribir otra fila con el mismo
+    // `time_updated` justo después de nuestra lectura (p. ej. subagentes en paralelo) y con
+    // `> cursor` se perdería. Releer es idempotente (todo va por id).
+    let from = if since > 0 { since - OVERLAP_MS } else { 0 };
+    // Las sesiones que han cambiado por sí mismas también cuentan para el cursor.
+    let mut stmt = tx.prepare(
+        "SELECT id, directory, parent_id IS NOT NULL, time_created, time_updated
+             FROM session WHERE time_updated > ?1 ORDER BY rowid",
+    )?;
+    for row in stmt.query_map([from], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, bool>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
+        ))
+    })? {
+        let (id, dir, child, created, updated) = row?;
+        cursor = cursor.max(updated);
+        out.push(Record::Session(SessionRec {
+            id,
+            cwd: Some(dir),
+            git_branch: None,
+            ts: created,
+            is_subagent: child,
+        }));
+    }
+
+    // El LEFT JOIN conserva el avance del cursor para mensajes huérfanos.
+    let mut stmt = tx.prepare(
+        "SELECT m.id, m.session_id, m.time_created, m.time_updated, m.data,
+                    s.directory, s.parent_id IS NOT NULL, s.time_created
+             FROM message m LEFT JOIN session s ON s.id = m.session_id
+             WHERE m.time_updated > ?1 ORDER BY m.time_created",
+    )?;
+    let mut rows = stmt.query([from])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get(0)?;
+        let session_id: String = row.get(1)?;
+        let created: i64 = row.get(2)?;
+        let updated: i64 = row.get(3)?;
+        let data: String = row.get(4)?;
+        cursor = cursor.max(updated);
+        let Ok(d) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        let Some(dir) = row.get::<_, Option<String>>(5)? else {
+            continue;
+        };
+        let child: bool = row.get(6)?;
+        let session_created: i64 = row.get(7)?;
+        out.push(Record::Session(SessionRec {
+            id: session_id.clone(),
+            cwd: Some(dir),
+            git_branch: None,
+            ts: created.min(session_created),
+            is_subagent: child,
+        }));
+        match d["role"].as_str() {
+            Some("assistant") => {
+                let model = format!(
+                    "{}/{}",
+                    d["providerID"].as_str().unwrap_or(""),
+                    d["modelID"].as_str().unwrap_or("")
+                );
+                let t = &d["tokens"];
+                let n = |v: &Value| v.as_i64().unwrap_or(0);
+                out.push(Record::Call(CallRec {
+                    message_id: id,
+                    session_id: session_id.clone(),
+                    ts: d["time"]["created"].as_i64().unwrap_or(created),
+                    model: crate::pricing::normalize_model(model.trim_start_matches('/')),
+                    input_tokens: n(&t["input"]),
+                    output_tokens: n(&t["output"]) + n(&t["reasoning"]),
+                    cache_read: n(&t["cache"]["read"]),
+                    cache_write: n(&t["cache"]["write"]),
+                    cache_write_1h: 0,
+                    reasoning_tokens: n(&t["reasoning"]),
+                    activity: None,
+                    is_sidechain: child,
+                    agent_id: child.then(|| session_id.clone()),
+                    cost_reported: d["cost"].as_f64(),
+                }));
+            }
+            Some("user") if !child => {
+                out.push(Record::Turn(TurnRec {
+                    id,
+                    session_id: session_id.clone(),
+                    ts: created,
+                    intent: None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    fill_prompt_intents(tx, &mut out)?;
+
+    // Partes de herramienta nuevas o actualizadas.
+    let mut stmt = tx.prepare("SELECT id, message_id, session_id, time_created, time_updated, data FROM part WHERE time_updated > ?1 ORDER BY time_created")?;
+    for row in stmt.query_map(params![from], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+            r.get::<_, i64>(4)?,
+            r.get::<_, String>(5)?,
+        ))
+    })? {
+        let (id, message_id, session_id, created, updated, data) = row?;
+        cursor = cursor.max(updated);
+        let Ok(d) = serde_json::from_str::<Value>(&data) else {
+            continue;
+        };
+        if d["type"] != "tool" {
+            continue;
+        }
+        let raw = d["tool"].as_str().unwrap_or("?");
+        let tool = resolve_tool_name(raw, mcp_servers);
+        let input = &d["state"]["input"];
+        let target = [
+            "command",
+            "filePath",
+            "file_path",
+            "path",
+            "pattern",
+            "query",
+            "url",
+            "description",
+        ]
+        .iter()
+        .find_map(|k| input[*k].as_str())
+        .map(|s| s.chars().take(500).collect::<String>());
+        let detail = match tool.as_str() {
+            "Agent" => Some(
+                input["subagent_type"]
+                    .as_str()
+                    .or(input["description"].as_str())
+                    .unwrap_or("general-purpose")
+                    .to_string(),
+            ),
+            "Skill" => input["name"]
+                .as_str()
+                .or(input["skill"].as_str())
+                .map(str::to_string),
+            _ => None,
+        };
+        let ts = d["state"]["time"]["start"].as_i64().unwrap_or(created);
+        let end = d["state"]["time"]["end"].as_i64();
+        let is_error = d["state"]["status"] == "error";
+        out.push(Record::ToolUse(ToolUseRec {
+            call_id: d["callID"].as_str().unwrap_or(&id).to_string(),
+            message_id,
+            session_id,
+            ts,
+            tool,
+            target,
+            detail,
+        }));
+        if let Some(end) = end {
+            out.push(Record::ToolResult {
+                call_id: d["callID"].as_str().unwrap_or(&id).to_string(),
+                ts: end,
+                is_error,
+                agent_id: d["state"]["metadata"]["sessionId"]
+                    .as_str()
+                    .map(str::to_string),
+            });
+        }
+    }
+    Ok((out, cursor))
+}
+
+fn fill_prompt_intents(tx: &Transaction<'_>, records: &mut [Record]) -> Result<()> {
+    let mut turns: Vec<_> = records
+        .iter_mut()
+        .filter_map(|record| match record {
+            Record::Turn(turn) => Some(turn),
+            _ => None,
+        })
+        .collect();
+    for batch in turns.chunks_mut(TEXT_BATCH_SIZE) {
+        let placeholders = vec!["?"; batch.len()].join(",");
+        // Un turno actualizado puede tener partes de texto anteriores al cursor.
+        let mut stmt = tx.prepare_cached(&format!(
+            "SELECT message_id, data FROM part WHERE message_id IN ({placeholders})"
+        ))?;
+        let mut rows = stmt.query(params_from_iter(batch.iter().map(|turn| &turn.id)))?;
+        let mut texts: HashMap<String, String> = HashMap::with_capacity(batch.len());
+        while let Some(row) = rows.next()? {
+            let data: String = row.get(1)?;
+            if let Ok(part) = serde_json::from_str::<Value>(&data) {
+                if part["type"] == "text" {
+                    let id: String = row.get(0)?;
+                    texts
+                        .entry(id)
+                        .or_default()
+                        .push_str(part["text"].as_str().unwrap_or(""));
+                }
+            }
+        }
+        // Solo se conserva la etiqueta, nunca el texto del prompt.
+        for turn in batch {
+            turn.intent = texts.get(&turn.id).and_then(|text| prompt_intent(text));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod lectura;
 
     fn inventory_of(sql: &str) -> DbInventory {
         let dir = tempfile::tempdir().unwrap();
@@ -576,16 +626,6 @@ mod tests {
         assert_eq!(resolve_tool_name("bash", &servers), "Bash");
         // Prefijo de servidor sin resto tras el "_": no es una tool MCP válida.
         assert_eq!(resolve_tool_name("agentboard_", &servers), "agentboard_");
-    }
-
-    #[test]
-    fn elige_el_servidor_mas_largo_que_encaje() {
-        // "foo" y "foo-bar" son ambos prefijos válidos de "foo-bar_tool"; debe ganar el más largo.
-        let servers = vec!["foo".to_string(), "foo-bar".to_string()];
-        assert_eq!(
-            resolve_tool_name("foo-bar_tool", &servers),
-            "mcp__foo-bar__tool"
-        );
     }
 
     #[test]

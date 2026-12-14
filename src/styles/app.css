@@ -10,7 +10,7 @@
 }
 
 .muted { color: var(--text-label); }
-.faint { color: var(--text-faint); }
+.faint { color: var(--text-muted); }
 .accent { color: var(--accent); }
 .num { text-align: right; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }

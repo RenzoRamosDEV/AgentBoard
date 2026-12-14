@@ -1188,3 +1188,274 @@ mod own_emails {
         assert!(git.calls().is_empty());
     }
 }
+
+mod lector_y_plazo {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// Lector que anota cuántas veces se presta y si está prestado ahora.
+    struct WatchedReader<'a> {
+        conn: &'a Connection,
+        busy: Arc<AtomicBool>,
+        borrows: AtomicUsize,
+    }
+
+    impl Reader for WatchedReader<'_> {
+        fn read<T>(&self, f: impl FnOnce(&Connection) -> anyhow::Result<T>) -> anyhow::Result<T> {
+            self.borrows.fetch_add(1, Ordering::SeqCst);
+            self.busy.store(true, Ordering::SeqCst);
+            let out = f(self.conn);
+            self.busy.store(false, Ordering::SeqCst);
+            out
+        }
+    }
+
+    /// `FakeGit` que ejecuta `hook` antes de cada invocación.
+    struct HookedGit {
+        inner: FakeGit,
+        hook: Box<dyn Fn() + Send + Sync>,
+    }
+
+    impl GitCli for HookedGit {
+        fn run(&self, repo: &std::path::Path, args: &[&str]) -> Result<String, GitError> {
+            (self.hook)();
+            self.inner.run(repo, args)
+        }
+    }
+
+    /// Reloj simulado en milisegundos y el plazo que lo lee.
+    fn fake_clock(limit_ms: u64) -> (Arc<AtomicU64>, Budget) {
+        let clock = Arc::new(AtomicU64::new(0));
+        let read = clock.clone();
+        let budget = Budget::new(
+            Box::new(move || Duration::from_millis(read.load(Ordering::SeqCst))),
+            Duration::from_millis(limit_ms),
+        );
+        (clock, budget)
+    }
+
+    /// Git que tarda `step_ms` del reloj simulado en cada invocación.
+    fn slow_git(inner: FakeGit, clock: &Arc<AtomicU64>, step_ms: u64) -> HookedGit {
+        let clock = clock.clone();
+        HookedGit {
+            inner,
+            hook: Box::new(move || {
+                clock.fetch_add(step_ms, Ordering::SeqCst);
+            }),
+        }
+    }
+
+    fn three_repos(w: &World) -> (String, String, String, FakeGit) {
+        let (a, b, c) = (w.root("a"), w.root("b"), w.root("c"));
+        w.active_project(1, "a", &a);
+        w.active_project(2, "b", &b);
+        w.active_project(3, "c", &c);
+        let git = [&a, &b, &c]
+            .iter()
+            .fold(FakeGit::default(), |git, root| git_repo(git, root));
+        (a, b, c, git)
+    }
+
+    fn within(w: &World, git: &dyn GitCli, budget: &Budget) -> GitOverview {
+        overview_within(
+            &w.conn,
+            git,
+            &Filter::default(),
+            &[OWN.to_string()],
+            "UTC",
+            NOW,
+            budget,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn el_lector_se_suelta_antes_de_lanzar_git_y_se_presta_dos_veces_como_mucho() {
+        let w = World::new();
+        let (_, _, _, inner) = three_repos(&w);
+        let expected = w.overview(&inner, &Filter::default());
+        let busy = Arc::new(AtomicBool::new(false));
+        let held_during_git = Arc::new(AtomicUsize::new(0));
+        let (seen_busy, held) = (busy.clone(), held_during_git.clone());
+        let git = HookedGit {
+            inner,
+            hook: Box::new(move || {
+                if seen_busy.load(Ordering::SeqCst) {
+                    held.fetch_add(1, Ordering::SeqCst);
+                }
+            }),
+        };
+        let reader = WatchedReader {
+            conn: &w.conn,
+            busy,
+            borrows: AtomicUsize::new(0),
+        };
+        let (_, budget) = fake_clock(u64::MAX);
+        let o = overview_within(
+            &reader,
+            &git,
+            &Filter::default(),
+            &[OWN.to_string()],
+            "UTC",
+            NOW,
+            &budget,
+        )
+        .unwrap();
+        assert_eq!(o, expected);
+        assert_eq!(o.repos, 3);
+        assert_eq!(held_during_git.load(Ordering::SeqCst), 0);
+        assert!(reader.borrows.load(Ordering::SeqCst) <= 2);
+    }
+
+    /// Sentencias que ejecuta la conexión mientras corre `f`.
+    fn count_statements<T>(conn: &Connection, f: impl FnOnce() -> T) -> (T, usize) {
+        use rusqlite::ffi;
+        use std::os::raw::{c_int, c_uint, c_void};
+        unsafe extern "C" fn on_statement(
+            _: c_uint,
+            ctx: *mut c_void,
+            _: *mut c_void,
+            _: *mut c_void,
+        ) -> c_int {
+            (*(ctx as *const AtomicUsize)).fetch_add(1, Ordering::SeqCst);
+            0
+        }
+        let counter = AtomicUsize::new(0);
+        let ctx = &counter as *const AtomicUsize as *mut c_void;
+        unsafe {
+            ffi::sqlite3_trace_v2(
+                conn.handle(),
+                ffi::SQLITE_TRACE_STMT as c_uint,
+                Some(on_statement),
+                ctx,
+            );
+        }
+        let out = f();
+        unsafe {
+            ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut());
+        }
+        (out, counter.load(Ordering::SeqCst))
+    }
+
+    /// Dos repos con la misma rama fusionada y costes distintos; uno con dos carpetas.
+    fn merged_world() -> (World, FakeGit) {
+        let w = World::new();
+        let (a, b) = (w.root("a"), w.root("b"));
+        let tip = NOW - DAY;
+        w.project(1, "a", &a);
+        w.project(2, "b", &b);
+        w.project(3, "b-wt", &b);
+        w.session_call("a1", "claude-code", 1, Some("fix/x"), tip - HOUR, 1.0);
+        w.session_call("a2", "claude-code", 1, Some("fix/y"), tip - HOUR, 2.0);
+        w.session_call("a2", "claude-code", 1, Some("fix/y"), tip + HOUR, 40.0);
+        w.session_call("b1", "claude-code", 2, Some("fix/x"), tip - HOUR, 4.0);
+        w.session_call("b2", "claude-code", 3, Some("fix/x"), tip - 2 * HOUR, 8.0);
+        let git = RepoGit::new(&a)
+            .branch("fix/x", tip)
+            .branch("fix/y", tip)
+            .merged("fix/x")
+            .merged("fix/y")
+            .commit("ax", tip, Some("fix/x"))
+            .commit("ay", tip, Some("fix/y"))
+            .fake(FakeGit::default());
+        let git = RepoGit::new(&b)
+            .branch("fix/x", tip)
+            .merged("fix/x")
+            .commit("bx", tip, Some("fix/x"))
+            .fake(git);
+        (w, git)
+    }
+
+    #[test]
+    fn el_coste_de_ramas_fusionadas_de_varios_repos_se_suma_por_repo_y_rama() {
+        let (w, git) = merged_world();
+        let o = w.overview(&git, &Filter::default());
+        assert_eq!(o.merged_branches, 3);
+        // a/fix/x 1, a/fix/y 2 (la llamada tras la punta no cuenta), b/fix/x 4 + 8 (dos carpetas).
+        assert_eq!(o.cost_per_merged_branch_usd, Some((1.0 + 2.0 + 12.0) / 3.0));
+    }
+
+    #[test]
+    fn el_coste_de_las_ramas_fusionadas_se_calcula_en_una_sola_consulta() {
+        let (w, git) = merged_world();
+        let (o, statements) = count_statements(&w.conn, || w.overview(&git, &Filter::default()));
+        assert_eq!(o.merged_branches, 3);
+        // Candidatos, llamadas del periodo y costes de las fusionadas.
+        assert_eq!(statements, 3);
+    }
+
+    #[test]
+    fn el_plazo_se_agota_al_alcanzar_el_limite_y_no_antes() {
+        for (elapsed, exhausted) in [(99, false), (100, true), (101, true)] {
+            let (clock, budget) = fake_clock(100);
+            clock.store(elapsed, Ordering::SeqCst);
+            assert_eq!(budget.exhausted(), exhausted, "{elapsed} ms");
+        }
+    }
+
+    #[test]
+    fn el_pool_de_lectura_presta_una_de_sus_conexiones() {
+        let storage = crate::db::Storage::open(crate::db::CacheMode::Memoria).unwrap();
+        let pool = storage.readers(1).unwrap();
+        let n: i64 = pool
+            .read(|c| Ok(c.query_row("SELECT 7", [], |r| r.get(0))?))
+            .unwrap();
+        assert_eq!(n, 7);
+    }
+
+    #[test]
+    fn el_plazo_real_cuenta_desde_su_creacion() {
+        assert!(Budget::starting_now(Duration::ZERO).exhausted());
+        assert!(!Budget::starting_now(Duration::from_secs(3600)).exhausted());
+        let short = Budget::starting_now(Duration::from_millis(50));
+        assert!(!short.exhausted());
+        std::thread::sleep(Duration::from_millis(60));
+        assert!(short.exhausted());
+    }
+
+    #[test]
+    fn con_plazo_de_sobra_el_resumen_es_el_de_siempre_sin_pendientes() {
+        let w = World::new();
+        let (_, _, _, git) = three_repos(&w);
+        let (_, budget) = fake_clock(60_000);
+        let o = within(&w, &git, &budget);
+        assert_eq!(o, w.overview(&git, &Filter::default()));
+        assert_eq!(o.repos, 3);
+        assert!(o.unread.is_empty());
+    }
+
+    #[test]
+    fn al_agotarse_el_plazo_los_repos_restantes_se_devuelven_sin_leer() {
+        let w = World::new();
+        let (a, _, _, inner) = three_repos(&w);
+        let (clock, budget) = fake_clock(1);
+        let git = slow_git(inner, &clock, 1);
+        let o = within(&w, &git, &budget);
+        assert_eq!(o.repos, 1);
+        assert_eq!(o.unread, vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(roots_invoked(&git.inner), vec![a]);
+        assert_eq!(o.daily.iter().map(|d| d.cost_usd).sum::<f64>(), 1.0);
+    }
+
+    #[test]
+    fn con_el_plazo_agotado_desde_el_inicio_no_se_lanza_git() {
+        let w = World::new();
+        let (_, _, _, git) = three_repos(&w);
+        let (_, budget) = fake_clock(0);
+        let o = within(&w, &git, &budget);
+        assert_eq!(o.repos, 0);
+        assert_eq!(o.unread, vec!["a", "b", "c"]);
+        assert!(git.calls().is_empty());
+    }
+
+    #[test]
+    fn las_carpetas_inexistentes_no_cuentan_como_pendientes() {
+        let w = World::new();
+        let (_, _, _, git) = three_repos(&w);
+        w.active_project(4, "borrada", "/no/existe/agentboard");
+        let (_, budget) = fake_clock(0);
+        assert_eq!(within(&w, &git, &budget).unread, vec!["a", "b", "c"]);
+    }
+}

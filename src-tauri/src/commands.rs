@@ -218,30 +218,35 @@ pub async fn get_git_overview(
 ) -> CmdResult<crate::git::GitOverview> {
     let filter = filter.unwrap_or_default();
     // Sin la caché de resultados: se invalida con los datos de la base y el estado de los
-    // repos cambia sin que la base cambie.
-    with_reader(&state, move |c| {
+    // repos cambia sin que la base cambie. El informe toma el lector solo para leer la base,
+    // no mientras corre git, para no dejar sin lectores al resto de pantallas.
+    let (readers, ingest) = (state.readers.clone(), state.ingest.clone());
+    run_blocking(move || {
         let emails = settings::load().github_emails;
+        let pool = current(&readers)?;
         git_overview_at(
-            c,
+            &*pool,
             &crate::git::ProcessGit::default(),
             &filter,
             &emails,
             &tz,
             now_ms,
         )
+        .inspect_err(|e| ingest.report(e))
     })
     .await
 }
 
-fn git_overview_at(
-    conn: &Connection,
+fn git_overview_at<R: crate::git::Reader + ?Sized>(
+    reader: &R,
     git: &dyn crate::git::GitCli,
     filter: &Filter,
     own_emails: &[String],
     tz: &str,
     clock: impl Fn() -> i64,
 ) -> anyhow::Result<crate::git::GitOverview> {
-    crate::git::overview(conn, git, filter, own_emails, tz, clock())
+    let budget = crate::git::Budget::starting_now(crate::git::REPORT_BUDGET);
+    crate::git::overview_within(reader, git, filter, own_emails, tz, clock(), &budget)
 }
 
 /// Perfil de GitHub de la cuenta conectada; `None` = sin cuenta.

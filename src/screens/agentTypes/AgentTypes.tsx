@@ -1,7 +1,7 @@
 import type { BreakdownRow } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { t } from "../../lib/i18n";
-import type { DashboardData } from "../../lib/useData";
+import type { DashboardPart } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
@@ -11,6 +11,10 @@ import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { pct1 } from "../tools/Tools";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["agentTypes", "agents"] as const;
+type Data = DashboardPart<(typeof SECTIONS)[number]>;
+
 interface Split {
   agent: BreakdownRow;
   main: number;
@@ -18,7 +22,7 @@ interface Split {
 }
 
 /** Por agente: gasto de la conversación principal (el total menos sus subagentes) y de cada tipo. */
-function splits(d: DashboardData, colorOf: (label: string) => string): Split[] {
+function splits(d: Data, colorOf: (label: string) => string): Split[] {
   return d.agents
     .map((agent) => {
       const types = d.agentTypes.filter((x) => x.agent === agent.key).sort((a, b) => b.costUsd - a.costUsd);
@@ -47,7 +51,7 @@ function SplitBar({ s }: { s: Split }) {
   );
 }
 
-function Content({ d }: { d: DashboardData }) {
+function Content({ d }: { d: Data }) {
   const labels = [...new Set([...d.agentTypes].sort((a, b) => b.costUsd - a.costUsd).map((x) => x.label))];
   const colorOf = (label: string) => `var(--cat-${(labels.indexOf(label) % 8) + 1})`;
   const rows = splits(d, colorOf);
@@ -113,7 +117,7 @@ function Content({ d }: { d: DashboardData }) {
 }
 
 export function AgentTypes(_: ScreenProps) {
-  const { snap, retry } = useDashboard();
+  const { snap, retry } = useDashboard(SECTIONS);
   const d = snap.data;
   return (
     <>

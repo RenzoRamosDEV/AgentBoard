@@ -7,13 +7,17 @@ import { fmt } from "../../lib/format";
 import { msg, t } from "../../lib/i18n";
 import { BRANDS, brandOf, compareModels, type Brand } from "../../lib/modelBrand";
 import { filterKey, queryStore, retryQuery, useQuery } from "../../lib/query";
-import type { DashboardData } from "../../lib/useData";
+import type { DashboardPart } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Switch } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import { ProgressBar } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
+
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["month"] as const;
+type Data = DashboardPart<(typeof SECTIONS)[number]>;
 
 const PRICE_LABELS = [msg("Entrada"), msg("Salida"), msg("Caché lect."), msg("Caché 5 min"), msg("Caché 1 h")];
 
@@ -78,7 +82,7 @@ function Groups({ rows }: { rows: PriceRow[] }) {
   );
 }
 
-function Budgets({ d, monthly, daily, nav }: { d: DashboardData; monthly: number | null; daily: number | null; nav: Nav }) {
+function Budgets({ d, monthly, daily, nav }: { d: Data; monthly: number | null; daily: number | null; nav: Nav }) {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const monthSpent = d.month.reduce((a, p) => a + p.costUsd, 0);
@@ -142,7 +146,7 @@ export function Pricing({ nav, settings }: ScreenProps) {
   const [showUnused, setShowUnused] = useState(false);
   const allTime = useQuery<PriceRow[]>("list_prices", showUnused ? "{}" : "-", () => (showUnused ? api.prices({}) : Promise.resolve([])));
   const status = useQuery<PricingStatus>("pricing_status", "", () => api.pricingStatus());
-  const dash = useDashboard();
+  const dash = useDashboard(SECTIONS);
   const [refreshing, setRefreshing] = useState(false);
   const [failed, setFailed] = useState(false);
 

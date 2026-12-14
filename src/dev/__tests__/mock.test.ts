@@ -64,6 +64,15 @@ describe("createMockHandler", () => {
     expect(handle("no_existe", {})).toBeNull();
   });
 
+  it("el snapshot devuelve solo los apartados pedidos, como el backend", () => {
+    const handle = createMockHandler();
+    const request = (sections: string[], extra: object = {}) => ({ request: { filter: {}, tz: "UTC", monthFrom: 0, branchView: false, previous: null, sections, ...extra } });
+    expect(Object.keys(handle("get_dashboard_snapshot", request([])) as object)).toEqual([]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["month", "summary"])) as object).sort()).toEqual(["month", "summary"]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["branches", "prev"])) as object)).toEqual([]);
+    expect(Object.keys(handle("get_dashboard_snapshot", request(["branches", "prev"], { branchView: true, previous: { to: 5 } })) as object).sort()).toEqual(["branches", "prev"]);
+  });
+
   it.each([
     { filter: {}, branchView: true, days: 30, key: "feat/dashboard" },
     { filter: { from: 0 }, branchView: false, days: 14, key: "/w" },
@@ -74,8 +83,8 @@ describe("createMockHandler", () => {
       const handle = createMockHandler();
       const { dailyByAgent, dailyByModel, dailyByProject, dailyByTool, activity, activityDaily } =
         handle("get_dashboard_snapshot", {
-          request: { filter, tz: "UTC", monthFrom: 0, branchView, previous: null },
-        }) as DashboardSnapshot;
+          request: { filter, tz: "UTC", monthFrom: 0, branchView, previous: null, sections: ["dailyByAgent", "dailyByModel", "dailyByProject", "dailyByTool", "activity", "activityDaily"] },
+        }) as Required<DashboardSnapshot>;
 
       expect(new Set(dailyByAgent.map((point) => point.ts)).size).toBe(days);
       expect(dailyByModel.some((point) => point.key === "gpt-5-codex")).toBe(true);

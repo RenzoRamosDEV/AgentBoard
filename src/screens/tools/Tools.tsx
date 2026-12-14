@@ -8,6 +8,9 @@ import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["tools", "summary"] as const;
+
 export const HIGH_ERROR_RATE = 0.1;
 export const errorRate = (r: { calls: number; errors: number }) => (r.calls ? r.errors / r.calls : 0);
 export const pct1 = (x: number) => `${(x * 100).toFixed(1)}%`;
@@ -63,7 +66,7 @@ function columns(perTool: Record<string, AgentRow[]> | undefined): Column<Breakd
 }
 
 export function Tools(_: ScreenProps) {
-  const { snap, retry, filter, agents } = useDashboard();
+  const { snap, retry, filter, agents } = useDashboard(SECTIONS);
   const perTool = useAgentsPerTool(filter, agents);
   const d = snap.data;
   const rows = d?.tools ?? [];

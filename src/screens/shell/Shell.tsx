@@ -10,6 +10,9 @@ import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { errorRate, RateCell } from "../tools/Tools";
 
+/** Los apartados del Resumen que lee esta pantalla. */
+const SECTIONS = ["commands"] as const;
+
 const columns = (maxCalls: number): Column<BreakdownRow>[] => [
   { key: "command", label: t("Comando"), sortValue: (r) => r.label, render: (r) => <span className="mono">{`$ ${r.label}`}</span> },
   {
@@ -29,7 +32,7 @@ const columns = (maxCalls: number): Column<BreakdownRow>[] => [
 ];
 
 export function Shell(_: ScreenProps) {
-  const { snap, retry } = useDashboard();
+  const { snap, retry } = useDashboard(SECTIONS);
   const [query, setQuery] = useState("");
   const d = snap.data;
   const q = normalize(query);

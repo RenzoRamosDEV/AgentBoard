@@ -218,14 +218,14 @@ export function createMockHandler() {
   };
   const handle = (cmd: string, args: unknown): unknown => {
     const a = args as Record<string, unknown>;
-    // Todos los apartados del Resumen en una petición.
+    // El Resumen en una petición: los apartados pedidos, como los comandos sueltos.
     if (cmd === "get_dashboard_snapshot") {
-      const r = a.request as { filter: { from?: number }; tz: string; monthFrom: number; branchView: boolean; previous: object | null };
+      const r = a.request as { filter: { from?: number }; tz: string; monthFrom: number; branchView: boolean; previous: object | null; sections: string[] };
       const q = (c: string, extra: Record<string, unknown> = {}, filter: object = r.filter) => handle(c, { filter, tz: r.tz, ...extra });
       const by = (k: string) => q("get_breakdown", { by: k });
       const project = r.branchView ? "branch" : "project";
       const days = longHistory(r.filter ?? {}) ? history : 14;
-      return {
+      const all: Record<string, unknown> = {
         summary: q("get_summary"),
         agents: by("agent"),
         daily: q("get_timeseries", { bucket: "day" }),
@@ -253,6 +253,8 @@ export function createMockHandler() {
             }
           : null,
       };
+      // Como el backend: sin los no pedidos ni los que no aplican (ramas, periodo anterior).
+      return Object.fromEntries(r.sections.filter((k) => all[k] != null).map((k) => [k, all[k]]));
     }
     // Un filtro con `to` es el periodo anterior (comparación): cifras algo distintas.
     const f = (a.filter ?? {}) as Filter;

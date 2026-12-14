@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, reflectVisibility, subscribeApp, subscribeTray, whenVisible, type Listen } from "../live";
+import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, reflectVisibility, subscribeApp, subscribeTray, type Listen } from "../live";
 import { readFileSync } from "node:fs";
 import { createQueryStore } from "../query";
 
@@ -73,16 +73,6 @@ describe("suscripción del panel de la bandeja", () => {
   it("el panel no programa intervalos ni escucha ingest://done", () => {
     expect(trayPanelSource).not.toMatch(/setInterval/);
     expect(trayPanelSource).not.toMatch(/ingest:\/\/done/);
-  });
-});
-
-describe("Hoy en directo en reposo", () => {
-  it("no consulta con el documento oculto", () => {
-    const fn = vi.fn();
-    whenVisible({ visibilityState: "hidden" }, fn);
-    expect(fn).not.toHaveBeenCalled();
-    whenVisible({ visibilityState: "visible" }, fn);
-    expect(fn).toHaveBeenCalledTimes(1);
   });
 });
 

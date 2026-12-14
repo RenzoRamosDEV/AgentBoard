@@ -59,7 +59,7 @@ export function HBars(p: { items: { key: string; label: ReactNode; value: number
 }
 
 /** Barra de progreso acotada a 0–100 %. */
-export function ProgressBar({ value, max, label, tone = "accent" }: { value: number; max: number; label: string; tone?: "accent" | "error" | "warning" | "line" }) {
+export function ProgressBar({ value, max, label, tone = "accent" }: { value: number; max: number; label: string; tone?: "accent" | "error" | "warning" }) {
   const pct = max > 0 ? Math.max(0, Math.min(100, Math.round((value / max) * 100))) : 0;
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} className={`progress progress-${tone}`}>

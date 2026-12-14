@@ -155,6 +155,57 @@ function mockGithubProfile() {
   };
 }
 
+function mockSeriesBy(by: string, days: number) {
+  const keys: Record<string, [string, string][]> = {
+    // Gemini con coste 0 (instalado, sin precio): como en una máquina real.
+    agent: [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"]],
+    model: [["claude-fable-5-1", "claude-fable-5-1"], ["claude-opus-5-5", "claude-opus-5-5"], ["claude-sonnet-5", "claude-sonnet-5"], ["gpt-5-codex", "gpt-5-codex"]],
+    project: [["/w", "AgentBoard"], ["/t", "tuio-web"], ["/i", "infra"], ["/s", "scripts"]],
+    branch: [["main", "main"], ["feat/dashboard", "feat/dashboard"]],
+    tool: [["Bash", "Bash"], ["Read", "Read"], ["Edit", "Edit"], ["Grep", "Grep"], ["Write", "Write"]],
+  };
+  const out: { ts: number; key: string; label: string; costUsd: number; calls: number; outputTokens: number }[] = [];
+  for (let d = days - 1; d >= 0; d--) {
+    const ts = Math.floor((now - d * DAY) / DAY) * DAY;
+    (keys[by] ?? []).forEach(([key, label], i) => {
+      if ((d + i) % 4 === 3) return;
+      const w = 1 / (i + 1);
+      out.push({ ts, key, label, costUsd: by === "tool" || key === "gemini" ? 0 : (1 + ((d * 37) % 11) * 0.5) * w, calls: Math.round(80 * w) + (d % 3) * 5, outputTokens: Math.round(30000 * w) });
+    });
+  }
+  return out;
+}
+
+function mockActivity() {
+  return {
+    activities: [
+      { key: "coding", costUsd: 24.3, turns: 268, editTurns: 250, oneShot: 0.96 },
+      { key: "exploration", costUsd: 14.2, turns: 31, editTurns: 0, oneShot: null },
+      { key: "testing", costUsd: 9.9, turns: 30, editTurns: 0, oneShot: null },
+      { key: "delegation", costUsd: 2.6, turns: 9, editTurns: 0, oneShot: null },
+      { key: "conversation", costUsd: 1.2, turns: 90, editTurns: 0, oneShot: null },
+      { key: "build", costUsd: 1.1, turns: 7, editTurns: 0, oneShot: null },
+      { key: "feature", costUsd: 0.9, turns: 4, editTurns: 4, oneShot: 1 },
+      { key: "debugging", costUsd: 0.8, turns: 6, editTurns: 6, oneShot: 0.83 },
+      { key: "brainstorming", costUsd: 0.6, turns: 6, editTurns: 0, oneShot: null },
+      { key: "other", costUsd: 0.4, turns: 9, editTurns: 0, oneShot: null },
+    ],
+    models: [{ model: "claude-opus-5-5", editTurns: 200, oneShot: 0.92 }, { model: "claude-fable-5-1", editTurns: 60, oneShot: 1 }],
+  };
+}
+
+function mockActivityDaily(days: number) {
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const ts = Math.floor((now - i * DAY) / DAY) * DAY;
+    out.push({ ts, activity: "coding", costUsd: 1 + ((i * 7) % 5) * 0.5, turns: 10 });
+    out.push({ ts, activity: "exploration", costUsd: 0.4 + ((i * 3) % 4) * 0.3, turns: 3 });
+    out.push({ ts, activity: "testing", costUsd: 0.3 + (i % 3) * 0.3, turns: 2 });
+    out.push({ ts, activity: "conversation", costUsd: 0.1, turns: 4 });
+  }
+  return out;
+}
+
 /** Respuestas de ejemplo de cada comando (también para los tests de pantallas). */
 export function createMockHandler() {
   // `?history=<días>`: con «Todo» (sin `from`), series de ese número de días (medición con historial largo).
@@ -162,27 +213,28 @@ export function createMockHandler() {
   const longHistory = (f: { from?: number }) => history > 0 && f.from == null;
   const handle = (cmd: string, args: unknown): unknown => {
     const a = args as Record<string, unknown>;
-    // El Resumen en una petición: los mismos apartados que los comandos sueltos.
+    // Todos los apartados del Resumen en una petición.
     if (cmd === "get_dashboard_snapshot") {
-      const r = a.request as { filter: object; tz: string; monthFrom: number; branchView: boolean; previous: object | null };
+      const r = a.request as { filter: { from?: number }; tz: string; monthFrom: number; branchView: boolean; previous: object | null };
       const q = (c: string, extra: Record<string, unknown> = {}, filter: object = r.filter) => handle(c, { filter, tz: r.tz, ...extra });
       const by = (k: string) => q("get_breakdown", { by: k });
       const project = r.branchView ? "branch" : "project";
+      const days = longHistory(r.filter ?? {}) ? history : 14;
       return {
         summary: q("get_summary"),
         agents: by("agent"),
         daily: q("get_timeseries", { bucket: "day" }),
         hourly: q("get_timeseries", { bucket: "hour" }),
-        dailyByAgent: q("get_timeseries_by", { by: "agent" }),
-        dailyByModel: q("get_timeseries_by", { by: "model" }),
-        dailyByProject: q("get_timeseries_by", { by: project }),
-        dailyByTool: q("get_timeseries_by", { by: "tool" }),
+        dailyByAgent: mockSeriesBy("agent", days),
+        dailyByModel: mockSeriesBy("model", days),
+        dailyByProject: mockSeriesBy(project, days),
+        dailyByTool: mockSeriesBy("tool", days),
         month: q("get_timeseries", { bucket: "day" }, { ...r.filter, from: r.monthFrom, to: undefined }),
         projects: by("project"),
         branches: r.branchView ? by("branch") : null,
         models: by("model"),
-        activity: q("get_activity"),
-        activityDaily: q("get_activity_daily"),
+        activity: mockActivity(),
+        activityDaily: mockActivityDaily(days),
         tools: by("tool"),
         commands: by("command"),
         skills: by("skill"),
@@ -272,26 +324,6 @@ export function createMockHandler() {
           session: session ?? null,
         };
       }
-      case "get_timeseries_by": {
-        const keys: Record<string, [string, string][]> = {
-          // Gemini con coste 0 (instalado, sin precio): como en una máquina real.
-          agent: [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"]],
-          model: [["claude-fable-5-1", "claude-fable-5-1"], ["claude-opus-5-5", "claude-opus-5-5"], ["claude-sonnet-5", "claude-sonnet-5"], ["gpt-5-codex", "gpt-5-codex"]],
-          project: [["/w", "AgentBoard"], ["/t", "tuio-web"], ["/i", "infra"], ["/s", "scripts"]],
-          branch: [["main", "main"], ["feat/dashboard", "feat/dashboard"]],
-          tool: [["Bash", "Bash"], ["Read", "Read"], ["Edit", "Edit"], ["Grep", "Grep"], ["Write", "Write"]],
-        };
-        const out: { ts: number; key: string; label: string; costUsd: number; calls: number; outputTokens: number }[] = [];
-        for (let d = longHistory(f) ? history - 1 : 13; d >= 0; d--) {
-          const ts = Math.floor((now - d * DAY) / DAY) * DAY;
-          (keys[String(a.by)] ?? []).forEach(([key, label], i) => {
-            if ((d + i) % 4 === 3) return;
-            const w = 1 / (i + 1);
-            out.push({ ts, key, label, costUsd: a.by === "tool" || key === "gemini" ? 0 : (1 + ((d * 37) % 11) * 0.5) * w, calls: Math.round(80 * w) + (d % 3) * 5, outputTokens: Math.round(30000 * w) });
-          });
-        }
-        return out;
-      }
       case "get_breakdown":
         switch (a.by) {
           case "agent": return [row("Claude Code", 51.9, 3460, 0, 58).key === "Claude Code" ? { ...row("Claude Code", 51.9, 3460, 0, 58), key: "claude-code" } : row("x", 0, 0), { ...row("Codex CLI", 4.1, 332, 0, 6), key: "codex" }, { ...row("OpenCode", 0, 84, 0, 3), key: "opencode" }];
@@ -313,33 +345,6 @@ export function createMockHandler() {
           case "command": return [row("git", 0, 402, 3), row("cargo", 0, 310, 44), row("npm", 0, 280, 20), row("ls", 0, 150, 0), row("rg", 0, 62, 1)].map((r) => ({ ...r, costUsd: 0 }));
         }
         return [];
-      case "get_activity":
-        return {
-          activities: [
-            { key: "coding", costUsd: 24.3, turns: 268, editTurns: 250, oneShot: 0.96 },
-            { key: "exploration", costUsd: 14.2, turns: 31, editTurns: 0, oneShot: null },
-            { key: "testing", costUsd: 9.9, turns: 30, editTurns: 0, oneShot: null },
-            { key: "delegation", costUsd: 2.6, turns: 9, editTurns: 0, oneShot: null },
-            { key: "conversation", costUsd: 1.2, turns: 90, editTurns: 0, oneShot: null },
-            { key: "build", costUsd: 1.1, turns: 7, editTurns: 0, oneShot: null },
-            { key: "feature", costUsd: 0.9, turns: 4, editTurns: 4, oneShot: 1 },
-            { key: "debugging", costUsd: 0.8, turns: 6, editTurns: 6, oneShot: 0.83 },
-            { key: "brainstorming", costUsd: 0.6, turns: 6, editTurns: 0, oneShot: null },
-            { key: "other", costUsd: 0.4, turns: 9, editTurns: 0, oneShot: null },
-          ],
-          models: [{ model: "claude-opus-5-5", editTurns: 200, oneShot: 0.92 }, { model: "claude-fable-5-1", editTurns: 60, oneShot: 1 }],
-        };
-      case "get_activity_daily": {
-        const out = [];
-        for (let i = longHistory(f) ? history - 1 : 13; i >= 0; i--) {
-          const ts = Math.floor((now - i * DAY) / DAY) * DAY;
-          out.push({ ts, activity: "coding", costUsd: 1 + ((i * 7) % 5) * 0.5, turns: 10 });
-          out.push({ ts, activity: "exploration", costUsd: 0.4 + ((i * 3) % 4) * 0.3, turns: 3 });
-          out.push({ ts, activity: "testing", costUsd: 0.3 + (i % 3) * 0.3, turns: 2 });
-          out.push({ ts, activity: "conversation", costUsd: 0.1, turns: 4 });
-        }
-        return out;
-      }
       case "list_agents":
         return [
           { id: "claude-code", name: "Claude Code", logRoot: "~/.claude/projects", costUsd: 51.9, calls: 3460 },
@@ -432,8 +437,6 @@ export function createMockHandler() {
       }
       case "get_data_info":
         return { firstTs: now - 42 * DAY, calls: 3792, watchedFiles: 212, lastScan: now - 60_000 };
-      case "export_data":
-        return a.format === "json" ? "[]" : "ts,iso,agent,project,branch,model,input_tokens,output_tokens,cost_usd\n";
       case "get_git_overview":
         return mockGitOverview();
       case "get_github_profile":

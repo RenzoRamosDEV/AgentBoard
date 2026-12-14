@@ -3,10 +3,7 @@
 use crate::db::ReadPool;
 use crate::ingest::now_ms;
 use crate::ingest_thread::{DataGeneration, IngestHandle};
-use crate::insights::{self, ActivityDay, ActivityReport};
-use crate::queries::{
-    self, AgentRow, BreakdownRow, DataInfo, Filter, Point, ProjectRow, SeriesPoint, Summary,
-};
+use crate::queries::{self, AgentRow, BreakdownRow, DataInfo, Filter, Point, ProjectRow, Summary};
 use crate::result_cache::{self, ResultCache};
 use crate::sessions::{self, Page, PageRequest, SessionOverview, SessionRow, TurnPage, TurnRow};
 use crate::settings::{self, Settings};
@@ -134,22 +131,6 @@ pub async fn get_timeseries(
 }
 
 #[tauri::command]
-#[tracing::instrument(name = "cmd.get_timeseries_by", level = "info", skip_all)]
-pub async fn get_timeseries_by(
-    state: tauri::State<'_, AppState>,
-    filter: Option<Filter>,
-    by: String,
-    tz: String,
-) -> CmdResult<Vec<SeriesPoint>> {
-    let filter = filter.unwrap_or_default();
-    let key = result_cache::key("timeseries_by", &(&filter, &by, &tz));
-    cached(&state, key, move |c| {
-        queries::timeseries_by(c, &filter, &by, &tz)
-    })
-    .await
-}
-
-#[tauri::command]
 #[tracing::instrument(name = "cmd.get_breakdown", level = "info", skip_all)]
 pub async fn get_breakdown(
     state: tauri::State<'_, AppState>,
@@ -159,54 +140,6 @@ pub async fn get_breakdown(
     let filter = filter.unwrap_or_default();
     let key = result_cache::key("breakdown", &(&filter, &by));
     cached(&state, key, move |c| queries::breakdown(c, &filter, &by)).await
-}
-
-#[tauri::command]
-#[tracing::instrument(name = "cmd.get_activity", level = "info", skip_all)]
-pub async fn get_activity(
-    state: tauri::State<'_, AppState>,
-    filter: Option<Filter>,
-) -> CmdResult<ActivityReport> {
-    let filter = filter.unwrap_or_default();
-    let key = result_cache::key("activity", &filter);
-    cached(&state, key, move |c| insights::activity(c, &filter)).await
-}
-
-#[tauri::command]
-#[tracing::instrument(name = "cmd.get_activity_daily", level = "info", skip_all)]
-pub async fn get_activity_daily(
-    state: tauri::State<'_, AppState>,
-    filter: Option<Filter>,
-    tz: String,
-) -> CmdResult<Vec<ActivityDay>> {
-    let filter = filter.unwrap_or_default();
-    let key = result_cache::key("activity_daily", &(&filter, &tz));
-    cached(&state, key, move |c| {
-        insights::activity_daily(c, &filter, &tz)
-    })
-    .await
-}
-
-/// Avisos y recomendaciones del filtro, del más grave al menos.
-#[tauri::command]
-#[tracing::instrument(name = "cmd.get_insights", level = "info", skip_all)]
-pub async fn get_insights(
-    state: tauri::State<'_, AppState>,
-    filter: Option<Filter>,
-    tz: String,
-) -> CmdResult<Vec<crate::findings::Finding>> {
-    let (filter, now) = (filter.unwrap_or_default(), now_ms());
-    let key = result_cache::key_at_minute("insights", &(&filter, &tz), now);
-    cached(&state, key, move |c| insights_at(c, &filter, &tz, || now)).await
-}
-
-fn insights_at(
-    conn: &Connection,
-    filter: &Filter,
-    tz: &str,
-    clock: impl Fn() -> i64,
-) -> anyhow::Result<Vec<crate::findings::Finding>> {
-    crate::findings::compute(conn, filter, clock(), tz)
 }
 
 /// Coste en IA por rama y por commit de los repos locales del filtro.
@@ -546,19 +479,6 @@ pub async fn list_projects(
 #[tracing::instrument(name = "cmd.get_data_info", level = "info", skip_all)]
 pub async fn get_data_info(state: tauri::State<'_, AppState>) -> CmdResult<DataInfo> {
     with_reader(&state, queries::data_info).await
-}
-
-#[tauri::command]
-#[tracing::instrument(name = "cmd.export_data", level = "info", skip_all)]
-pub async fn export_data(
-    state: tauri::State<'_, AppState>,
-    filter: Option<Filter>,
-    format: String,
-) -> CmdResult<String> {
-    with_reader(&state, move |c| {
-        queries::export(c, &filter.unwrap_or_default(), &format)
-    })
-    .await
 }
 
 #[tauri::command]
@@ -1318,23 +1238,6 @@ mod tests {
         *readers.write().unwrap() = Arc::new(ReadPool::open(&other, 1).unwrap());
         assert_eq!(count(&readers), 1);
         drop(writer);
-    }
-    #[test]
-    fn los_insights_son_los_de_findings_con_el_reloj_dado() {
-        let conn = crate::db::open_in_memory().unwrap();
-        conn.execute_batch(
-            "INSERT INTO agents VALUES ('a','A','/',0);
-             INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('s','a',0,0);
-             INSERT INTO tool_calls (call_id,session_id,ts,tool,target,is_error) VALUES
-               ('u1','s',1000,'Bash','npm test',1),('u2','s',1001,'Bash','npm test',1),
-               ('u3','s',1002,'Bash','npm test',1),('u4','s',1003,'Bash','npm test',0);",
-        )
-        .unwrap();
-        let f = Filter::default();
-        let now = 5_000_000;
-        let got = insights_at(&conn, &f, "UTC", || now).unwrap();
-        let expected = crate::findings::compute(&conn, &f, now, "UTC").unwrap();
-        assert_eq!(got, expected);
     }
 
     #[test]

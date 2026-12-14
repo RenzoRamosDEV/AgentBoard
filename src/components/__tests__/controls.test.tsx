@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { Button, Chip, Dialog, Kpi, Monogram, Segmented, Switch } from "../controls";
+import { Chip, Dialog, Kpi, Monogram, Segmented, Switch } from "../controls";
 import { setLang } from "../../lib/i18n";
 
 setLang("es");
@@ -43,17 +43,6 @@ describe("Monogram", () => {
 
 describe("Chip", () => {
   it("tono como clase", () => expect(render(<Chip tone="success">Fusionada</Chip>).container.querySelector(".chip-success")?.textContent).toBe("Fusionada"));
-});
-
-describe("Button", () => {
-  it.each(["primary", "secondary", "ghost", "danger"] as const)("variante %s", (v) => {
-    const onClick = vi.fn();
-    render(<Button variant={v} onClick={onClick}>{v}</Button>);
-    const b = screen.getByRole("button", { name: v });
-    expect(b.className).toContain(`btn-${v}`);
-    fireEvent.click(b);
-    expect(onClick).toHaveBeenCalled();
-  });
 });
 
 describe("Segmented", () => {

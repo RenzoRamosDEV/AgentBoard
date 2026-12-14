@@ -3533,4 +3533,131 @@ mod tests {
         assert_eq!(scan_all(&mut conn, &providers).unwrap().lines, 0);
         assert_eq!(call_ids(&conn), ["m1", "m2"]);
     }
+
+    // ---------------------------------------------------------------- bajas en OpenCode
+
+    const OC_SCHEMA: &str = "CREATE TABLE session (id TEXT PRIMARY KEY, parent_id TEXT,
+          directory TEXT NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL);
+        CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL,
+          time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+        CREATE TABLE part (id TEXT PRIMARY KEY, message_id TEXT NOT NULL,
+          session_id TEXT NOT NULL, time_created INTEGER NOT NULL,
+          time_updated INTEGER NOT NULL, data TEXT NOT NULL);";
+
+    /// Base sintética de OpenCode en `root` con una llamada por sesión: `(sesión, mensaje,
+    /// tokens de salida, time_updated)`.
+    fn opencode_db(root: &Path, rows: &[(&str, &str, i64, i64)]) {
+        let path = root.join("opencode.db");
+        let _ = fs::remove_file(&path);
+        let oc = Connection::open(&path).unwrap();
+        oc.execute_batch(OC_SCHEMA).unwrap();
+        for (session, msg, out, updated) in rows {
+            oc.execute(
+                "INSERT OR REPLACE INTO session VALUES (?1, NULL, '/p', 1790000000000, ?2)",
+                params![session, updated],
+            )
+            .unwrap();
+            let data = format!(
+                r#"{{"role":"assistant","providerID":"anthropic","modelID":"claude-sonnet-4-5",
+                    "tokens":{{"input":10,"output":{out},"reasoning":0,"cache":{{"read":0,"write":0}}}},
+                    "time":{{"created":1790000000500}}}}"#
+            );
+            oc.execute(
+                "INSERT INTO message VALUES (?1, ?2, 1790000000500, ?3, ?4)",
+                params![msg, session, updated, data],
+            )
+            .unwrap();
+        }
+    }
+
+    fn opencode_at(root: &Path) -> Vec<Box<dyn Provider>> {
+        vec![Box::new(crate::providers::opencode::OpenCode::with_roots(
+            vec![root.to_path_buf()],
+        ))]
+    }
+
+    fn opencode_from_scratch(root: &Path) -> String {
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &opencode_at(root)).unwrap();
+        dump(&conn)
+    }
+
+    #[test]
+    fn una_sesion_borrada_en_opencode_se_retira() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(
+            &root,
+            &[
+                ("s1", "m1", 5, 1790000009000),
+                ("s2", "m2", 5, 1790000005000),
+            ],
+        );
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+        let oc = Connection::open(root.join("opencode.db")).unwrap();
+        oc.execute_batch(
+            "DELETE FROM message WHERE session_id = 's2'; DELETE FROM session WHERE id = 's2';",
+        )
+        .unwrap();
+        drop(oc);
+        scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(call_ids(&conn), ["m1"]);
+        assert_eq!(dump(&conn), opencode_from_scratch(&root));
+    }
+
+    #[test]
+    fn una_base_de_opencode_restaurada_con_marcas_anteriores_se_relee_de_cero() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(&root, &[("s1", "m1", 80, 1790000009000)]);
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        // Copia anterior: la misma sesión y el mismo mensaje, con otros tokens y marcas antiguas.
+        opencode_db(&root, &[("s1", "m1", 40, 1790000003000)]);
+        scan_all(&mut conn, &providers).unwrap();
+        let out: i64 = conn
+            .query_row("SELECT output_tokens FROM calls", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(out, 40);
+        assert_eq!(dump(&conn), opencode_from_scratch(&root));
+    }
+
+    #[test]
+    fn una_base_de_opencode_ilegible_no_retira_nada() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(&root, &[("s1", "m1", 5, 1790000009000)]);
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        let before = dump(&conn);
+        fs::write(root.join("opencode.db"), "no es una base SQLite").unwrap();
+        let stats = scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(stats.errors, 1);
+        assert_eq!(dump(&conn), before);
+    }
+
+    #[test]
+    fn opencode_sin_bajas_sigue_desde_el_cursor() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let providers = opencode_at(&root);
+        opencode_db(
+            &root,
+            &[
+                ("s1", "m1", 5, 1790000001000),
+                ("s2", "m2", 5, 1790000009000),
+            ],
+        );
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        let again = scan_all(&mut conn, &providers).unwrap();
+        // Solo la ventana de solape (la sesión y el mensaje más recientes), no la base entera.
+        assert_eq!(again.records, 3, "{again:?}");
+        assert_eq!(call_ids(&conn), ["m1", "m2"]);
+    }
 }

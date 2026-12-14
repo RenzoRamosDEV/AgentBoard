@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import { CommandPalette, paletteItems, usePaletteHotkey, type PaletteAction } from "../CommandPalette";
 import { setLang } from "../../lib/i18n";
@@ -70,6 +71,67 @@ describe("CommandPalette", () => {
     expect(screen.getByText("Sin resultados. Prueba con el nombre de un proyecto o «7 días».")).toBeTruthy();
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onClose).toHaveBeenCalled();
+  });
+});
+
+describe("CommandPalette: foco", () => {
+  const items = paletteItems(projects, [session("abcdef123456", "agentboard")]);
+
+  /** La paleta dentro de una app mínima: botón que la abre y contenido cuya cabecera cambia al navegar. */
+  function Host() {
+    const [open, setOpen] = useState(false);
+    const [current, setCurrent] = useState("overview");
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(true)}>
+          Abrir paleta
+        </button>
+        <main>
+          <h1 key={current}>{current}</h1>
+        </main>
+        {open && <CommandPalette items={items} onPick={(a) => a.kind === "screen" && setCurrent(a.id)} onClose={() => setOpen(false)} />}
+      </>
+    );
+  }
+
+  const open = () => {
+    render(<Host />);
+    const trigger = screen.getByRole("button", { name: "Abrir paleta" });
+    trigger.focus();
+    fireEvent.click(trigger);
+    return { trigger, input: screen.getByRole("combobox") };
+  };
+
+  it("el tabulador no sale del diálogo", () => {
+    const { input } = open();
+    expect(document.activeElement).toBe(input);
+    expect(fireEvent.keyDown(input, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(input);
+    expect(fireEvent.keyDown(input, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(input);
+  });
+
+  it("al cerrar con Escape el foco vuelve a quien lo tenía", () => {
+    const { trigger, input } = open();
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("al cambiar de periodo el foco vuelve a quien lo tenía", () => {
+    const { trigger, input } = open();
+    fireEvent.change(input, { target: { value: "7 dias" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("al ir a otra pantalla el foco pasa a su encabezado", () => {
+    const { input } = open();
+    fireEvent.change(input, { target: { value: "gasto diario" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const heading = screen.getByRole("heading", { name: "daily" });
+    expect(document.activeElement).toBe(heading);
+    expect(heading.getAttribute("tabindex")).toBe("-1");
   });
 });
 

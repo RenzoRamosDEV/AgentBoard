@@ -5,6 +5,7 @@ import { msg, t } from "../lib/i18n";
 import { NAV_GROUPS, type ScreenId } from "../lib/nav";
 import { moveSelection, searchPalette, type PaletteItem } from "../lib/palette";
 import { PERIODS, type Period } from "../lib/period";
+import { useFocusTrap } from "../components/controls";
 import { Icon } from "./Sidebar";
 
 export type PaletteAction = { kind: "screen"; id: ScreenId } | { kind: "period"; period: Period } | { kind: "project"; key: string; name: string } | { kind: "session"; id: string };
@@ -45,20 +46,27 @@ export function usePaletteHotkey(toggle: () => void) {
   }, []);
 }
 
+/** Encabezado del contenido nuevo tras navegar (enfocable solo por código). */
+function contentHeading(): HTMLElement | null {
+  const el = document.querySelector<HTMLElement>("main h1") ?? document.querySelector<HTMLElement>("main");
+  if (el && !el.hasAttribute("tabindex")) el.tabIndex = -1;
+  return el;
+}
+
 export function CommandPalette({ items, onPick, onClose }: { items: PaletteItem<PaletteAction>[]; onPick: (a: PaletteAction) => void; onClose: () => void }) {
   const [query, setQuery] = useState("");
   const [sel, setSel] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
+  const navigated = useRef(false);
+  const { ref, onKeyDown } = useFocusTrap<HTMLDivElement>(true, () => (navigated.current ? contentHeading() : null));
   const base = useId();
   const groups = useMemo(() => searchPalette(items, query), [items, query]);
   const flat = groups.flatMap((g) => g.items);
   const optionId = (i: number) => `${base}-o${i}`;
 
-  useEffect(() => input.current?.focus(), []);
-
   const pick = (i: number) => {
     const item = flat[i];
     if (!item) return;
+    navigated.current = item.action.kind !== "period";
     onClose();
     onPick(item.action);
   };
@@ -66,11 +74,10 @@ export function CommandPalette({ items, onPick, onClose }: { items: PaletteItem<
   let index = 0;
   return (
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="palette" role="dialog" aria-modal="true" aria-label={t("Buscar")}>
+      <div ref={ref} className="palette" role="dialog" aria-modal="true" aria-label={t("Buscar")} onKeyDown={onKeyDown}>
         <div className="palette-input">
           <Icon d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4" />
           <input
-            ref={input}
             role="combobox"
             aria-label={t("Buscar")}
             aria-expanded="true"

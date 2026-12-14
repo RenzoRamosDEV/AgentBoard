@@ -22,14 +22,20 @@ concurrency:
   group: release
   cancel-in-progress: false
 
-# Crear la release, subir los instaladores y publicarla: necesita escritura.
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
   # Decide la versión y crea la release como borrador; se publica al final, cuando están todos
   # los instaladores, para que nunca quede a la vista una release a medias.
   prepare:
+    needs: ci
+    permissions:
+      contents: write
     runs-on: ubuntu-22.04
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -78,6 +84,8 @@ jobs:
 
   build:
     needs: prepare
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -121,6 +129,8 @@ jobs:
         run: bash scripts/set-version.sh "$VERSION"
       # El servidor MCP va dentro de cada instalador como sidecar (bundle.externalBin).
       # Compilarlo requiere el dist del frontend (generate_context! en la lib).
+      # En release Cargo actualiza las versiones locales del lockfile tras Aplicar versión.
+      # El job ci comprueba el lockfile de la revisión original con --locked.
       - name: Compilar servidor MCP (sidecar)
         shell: bash
         run: |
@@ -164,6 +174,8 @@ jobs:
   # como la última. Si algún sistema falla, la release se queda en borrador y no se publica.
   publish:
     needs: [prepare, build]
+    permissions:
+      contents: write
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4

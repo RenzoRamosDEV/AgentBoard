@@ -35,6 +35,16 @@ describe("contratos nuevos de api", () => {
   });
 });
 
+describe("estado de las fuentes", () => {
+  it("sourcesStatus pide sources_status y rescanSources lanza rescan_sources, sin argumentos", async () => {
+    const status = { sources: [], watcher: { state: "active" } };
+    const calls = fakeIpc((cmd) => (cmd === "sources_status" ? status : null));
+    expect(await api.sourcesStatus()).toEqual(status);
+    await api.rescanSources();
+    expect(calls.map((c) => c.cmd)).toEqual(["sources_status", "rescan_sources"]);
+  });
+});
+
 describe("cuenta de GitHub", () => {
   it("los ajustes ya no llevan el token y sí los emails de la cuenta", () => {
     expectTypeOf<Settings>().not.toHaveProperty("githubToken");

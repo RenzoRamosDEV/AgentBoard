@@ -424,6 +424,15 @@ export function createMockHandler() {
       case "set_settings":
         localStorage.setItem("mockSettings", JSON.stringify(a.settings));
         return a.settings;
+      case "sources_status":
+        return mockSourcesStatus();
+      case "rescan_sources":
+        // Como el backend: el estado nuevo llega al terminar el escaneo completo.
+        setTimeout(() => {
+          sourcesScan = Date.now();
+          void emit("sources://status", mockSourcesStatus());
+        }, 800);
+        return null;
       case "rebuild_cache":
         // Como el backend: avisa de que pudo cambiar todo y la relectura termina un poco
         // después con `ingest://done`.
@@ -456,6 +465,25 @@ export function installMocks() {
     const day = d.getFullYear() * 10_000 + (d.getMonth() + 1) * 100 + d.getDate();
     void emit("data:changed", { generation: ++generation, agents: ["claude-code"], days: [day] });
   }, 20_000);
+}
+
+/** Fin del último escaneo completo simulado. */
+let sourcesScan = now - 60_000;
+
+function mockSourcesStatus() {
+  const source = (id: string, name: string, health: string, files: number, errors = 0, unreadable = 0, lastError: string | null = null) => ({
+    id, name, health, lastScan: sourcesScan, files, errors, unreadable, lastError,
+  });
+  return {
+    sources: [
+      source("claude-code", "Claude Code", "ok", 184),
+      source("codex", "Codex CLI", "ok", 21),
+      source("opencode", "OpenCode", "warning", 1, 1, 0, "database"),
+      source("gemini", "Gemini CLI", "empty", 0),
+      source("cursor", "Cursor", "warning", 6, 0, 1),
+    ],
+    watcher: { state: "active" },
+  };
 }
 
 /** Generación de datos simulada de `data:changed`. */

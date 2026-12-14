@@ -190,9 +190,9 @@ impl Catalog {
         static EMBEDDED: OnceLock<Catalog> = OnceLock::new();
         EMBEDDED.get_or_init(|| {
             let snapshot = parse_litellm(SNAPSHOT_JSON, Origin::Snapshot)
-                .expect("el snapshot embebido es un objeto JSON");
+                .expect("el snapshot embebido es un objeto JSON (lo garantiza el test los_json_empaquetados_se_cargan)");
             let fallback = parse_litellm(FALLBACK_JSON, Origin::Manual)
-                .expect("el relleno embebido es un objeto JSON");
+                .expect("el relleno embebido es un objeto JSON (lo garantiza el test los_json_empaquetados_se_cargan)");
             snapshot.merge_missing(&fallback)
         })
     }
@@ -1046,6 +1046,21 @@ mod tests {
             Origin::Litellm,
             "solo en el relleno"
         );
+    }
+
+    /// Los `expect` de `Catalog::embedded` no pueden fallar en producción: los JSON van dentro
+    /// del binario y este test (que corre en CI) los parsea.
+    #[test]
+    fn los_json_empaquetados_se_cargan() {
+        let snapshot = parse_litellm(SNAPSHOT_JSON, Origin::Snapshot).unwrap();
+        let fallback = parse_litellm(FALLBACK_JSON, Origin::Manual).unwrap();
+        assert!(
+            snapshot.len() >= 100,
+            "snapshot con {} modelos",
+            snapshot.len()
+        );
+        assert!(!fallback.is_empty());
+        assert!(Catalog::embedded().len() >= snapshot.len());
     }
 
     #[test]

@@ -421,7 +421,9 @@ pub fn session_detail(conn: &Connection, id: &str) -> Result<SessionDetail> {
         let Some(key) = key_of.get(&tid) else {
             continue;
         };
-        let t = stats.get_mut(key).expect("turno indexado");
+        let t = stats
+            .get_mut(key)
+            .expect("invariante: cada clave de key_of se insertó en stats y nunca se quita");
         t.cost_usd += r.get::<_, f64>(2)?;
         let n: i64 = r.get(3)?;
         *t.models.entry(r.get(1)?).or_default() += n;
@@ -437,7 +439,9 @@ pub fn session_detail(conn: &Connection, id: &str) -> Result<SessionDetail> {
     while let Some(r) = rows.next()? {
         let tid: String = r.get(0)?;
         if let Some(key) = key_of.get(&tid) {
-            let t = stats.get_mut(key).expect("turno indexado");
+            let t = stats
+                .get_mut(key)
+                .expect("invariante: cada clave de key_of se insertó en stats y nunca se quita");
             t.tools.push((r.get(1)?, r.get(2)?, r.get(3)?));
         }
     }
@@ -985,6 +989,32 @@ mod tests {
         )
         .unwrap();
         crate::pricing::tests::sync_used_prices(conn);
+    }
+
+    #[test]
+    fn el_detalle_ignora_costes_y_herramientas_de_turnos_que_no_existen_sin_fallar() {
+        let conn = crate::db::open_in_memory().unwrap();
+        seed_detail(&conn);
+        // Turnos huérfanos (y un id que coincide en otra sesión): `key_of` no los tiene, así que
+        // los `expect` de stats nunca se alcanzan con una clave ausente.
+        conn.execute_batch(
+            "INSERT INTO turns (id, session_id, ts, intent) VALUES ('tz','s2',9000,NULL);
+             INSERT INTO calls (message_id,session_id,ts,model,input_tokens,output_tokens,turn_id)
+               VALUES ('mo','s1',4600,'claude-haiku-4-5',1000000,0,'tx'),
+                      ('mz','s1',4700,'claude-haiku-4-5',1000000,0,'tz');
+             INSERT INTO tool_calls (call_id,message_id,session_id,ts,tool,target,is_error,duration_ms,turn_id) VALUES
+               ('uo','mo','s1',4600,'Read','/b',0,10,'tx'),
+               ('uz','mz','s1',4700,'Read','/c',0,10,'tz');",
+        )
+        .unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
+        let d = session_detail(&conn, "s1").unwrap();
+        let ids: Vec<&str> = d.turns.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["t1", "t2"]);
+        let calls: i64 = d.turns.iter().map(|t| t.calls).sum();
+        assert_eq!(calls, 3, "m1, m2 y m5; ni mo ni mz");
+        let tools: i64 = d.turns.iter().flat_map(|t| &t.tools).map(|(_, n)| n).sum();
+        assert_eq!(tools, 4, "u1-u4; ni uo ni uz");
     }
 
     #[test]

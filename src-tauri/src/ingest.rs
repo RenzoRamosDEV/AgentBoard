@@ -277,25 +277,32 @@ fn scan_given(
     paths: &BTreeSet<PathBuf>,
     probe: &dyn Fn(&Path) -> std::io::Result<bool>,
 ) -> Result<ScanStats> {
-    let is_file = |p: &PathBuf| probe(p).unwrap_or(false);
     let roots: Vec<Vec<PathBuf>> = providers.iter().map(|p| p.log_roots()).collect();
-    let mut found = plan_paths(providers, &roots, paths.iter().filter(|p| is_file(p)));
+    let mut unreadable: Vec<PathBuf> = Vec::new();
+    let mut found = existing(plan_paths(providers, &roots, paths), probe, &mut unreadable);
     let mut seen = identities(providers, &found);
     let forgot = {
         let conn = &mut *db.conn;
         let tracked = load_tracked_paths(conn, paths.iter())?;
         let index = path_index(&found);
-        if let Some(related) = forget_stale_files(conn, providers, &seen, &index, &[], &tracked)? {
+        if let Some(related) =
+            forget_stale_files(conn, providers, &seen, &index, &unreadable, &tracked)?
+        {
             let extra: Vec<PathBuf> = related
                 .into_iter()
                 .map(PathBuf::from)
-                .filter(|p| !paths.contains(p) && is_file(p))
+                .filter(|p| !paths.contains(p))
                 .collect();
+            let extra = existing(
+                plan_paths(providers, &roots, &extra),
+                probe,
+                &mut unreadable,
+            );
             if !extra.is_empty() {
                 found = plan_paths(
                     providers,
                     &roots,
-                    paths.iter().filter(|p| is_file(p)).chain(&extra),
+                    found.iter().chain(&extra).map(|(_, p)| p),
                 );
                 seen = identities(providers, &found);
             }
@@ -305,6 +312,12 @@ fn scan_given(
             false
         }
     };
+    if !unreadable.is_empty() {
+        tracing::warn!(
+            archivos = unreadable.len(),
+            "agentboard: archivos de logs que no se pudieron comprobar; sus datos se conservan"
+        );
+    }
     if forgot {
         db.committed(&crate::derived::Touched::everything())?;
     }
@@ -321,7 +334,39 @@ fn scan_given(
         })
         .collect();
     let threads = default_threads();
-    read_and_write(db, providers, found, seen, &states, threads)
+    let stats = read_and_write(db, providers, found, seen, &states, threads)?;
+    Ok(ScanStats {
+        unreadable: unreadable.len(),
+        ..stats
+    })
+}
+
+/// Las rutas de `planned` que son archivos. Las que no se pudieron comprobar (por un error que no
+/// dice que no existen) van a `unreadable`: no se sabe si siguen, así que no se dan de baja.
+fn existing(
+    planned: Vec<(usize, PathBuf)>,
+    probe: &dyn Fn(&Path) -> std::io::Result<bool>,
+    unreadable: &mut Vec<PathBuf>,
+) -> Vec<(usize, PathBuf)> {
+    planned
+        .into_iter()
+        .filter(|(_, path)| match probe(path) {
+            Ok(file) => file,
+            Err(e) if is_missing(&e) => false,
+            Err(_) => {
+                unreadable.push(path.clone());
+                false
+            }
+        })
+        .collect()
+}
+
+/// ¿Dice el error que la ruta no existe (o que no es carpeta una de sus partes)?
+fn is_missing(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
 }
 
 /// Cada ruta con el primer proveedor que la reconoce bajo una de sus raíces, en el orden del
@@ -615,7 +660,7 @@ struct Walk {
     unreadable: Vec<PathBuf>,
 }
 
-/// ¿Es `path` un archivo? `Err` si no se pudo comprobar (también si no existe).
+/// ¿Es `path` un archivo (siguiendo enlaces)? `Err` si no se pudo comprobar o no existe.
 fn is_file(path: &Path) -> std::io::Result<bool> {
     fs::metadata(path).map(|m| m.is_file())
 }
@@ -652,14 +697,7 @@ fn walk_with(root: &Path, list: &dyn Fn(&Path) -> Entries) -> Walk {
         let entries = match list(&dir) {
             Ok(entries) => entries,
             // Lo que no existe (o no es carpeta) no tiene archivos que conservar.
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
-                ) =>
-            {
-                continue
-            }
+            Err(e) if is_missing(&e) => continue,
             Err(_) => {
                 out.unreadable.push(dir);
                 continue;

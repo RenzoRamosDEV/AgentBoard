@@ -11,7 +11,8 @@ use crate::result_cache::{self, ResultCache};
 use crate::sessions::{self, Page, PageRequest, SessionOverview, SessionRow, TurnPage, TurnRow};
 use crate::settings::{self, Settings};
 use rusqlite::Connection;
-use std::sync::Arc;
+use serde_json::{Map, Value};
+use std::sync::{Arc, OnceLock};
 
 /// Lectores que usa la interfaz; una reconstrucción de la caché sustituye el conjunto y las
 /// consultas en curso terminan con el anterior.
@@ -292,8 +293,8 @@ fn github_profile_for(
 
 /// Código de dispositivo y su cancelación; el `device_code` no sale del backend.
 pub struct LoginSession {
-    code: crate::github::device::DeviceCode,
-    cancel: Arc<crate::github::clock::Cancel>,
+    code: OnceLock<crate::github::device::DeviceCode>,
+    cancel: crate::github::clock::Cancel,
 }
 
 pub type LoginSlot = std::sync::Mutex<Option<Arc<LoginSession>>>;
@@ -317,18 +318,40 @@ fn login_start_for(
     http: &dyn crate::github::http::GithubHttp,
     now: i64,
 ) -> CmdResult<DeviceCodeView> {
-    login_cancel_for(slot);
-    let code = crate::github::device::request_code(http, now).map_err(|e| e.to_string())?;
+    use crate::github::device::{request_code, LoginError};
+    let session = Arc::new(LoginSession {
+        code: OnceLock::new(),
+        cancel: Default::default(),
+    });
+    {
+        let mut current = lock(slot);
+        cancel_session(&mut current);
+        *current = Some(session.clone());
+    }
+
+    let code = request_code(http, now);
+    let mut current = lock(slot);
+    if !is_current_login(&current, &session) {
+        return Err(LoginError::Cancelled.to_string());
+    }
+    let code = code.map_err(|e| {
+        *current = None;
+        e.to_string()
+    })?;
     let view = DeviceCodeView {
         user_code: code.user_code.clone(),
         verification_uri: code.verification_uri.clone(),
         expires_at: code.expires_at,
     };
-    *lock(slot) = Some(Arc::new(LoginSession {
-        code,
-        cancel: Arc::default(),
-    }));
+    session
+        .code
+        .set(code)
+        .map_err(|_| LoginError::Unexpected.to_string())?;
     Ok(view)
+}
+
+fn is_current_login(current: &Option<Arc<LoginSession>>, session: &Arc<LoginSession>) -> bool {
+    current.as_ref().is_some_and(|s| Arc::ptr_eq(s, session)) && !session.cancel.is_cancelled()
 }
 
 /// Sondea hasta que el usuario autoriza y conecta la cuenta; la sesión se libera al terminar.
@@ -339,23 +362,37 @@ fn login_wait_for(
     store: &dyn crate::github::secrets::SecretStore,
     settings_path: &std::path::Path,
 ) -> CmdResult<crate::github::account::GithubAccount> {
-    use crate::github::{account, device};
+    use crate::github::{account, device, identity};
     let session = lock(slot)
         .clone()
         .ok_or(device::LoginError::Unexpected.to_string())?;
-    let result = device::poll(http, clock, &session.code, &session.cancel)
-        .and_then(|token| account::complete_login(http, store, settings_path, &token));
+    let code = session
+        .code
+        .get()
+        .ok_or(device::LoginError::Unexpected.to_string())?;
+    let result = device::poll(http, clock, code, &session.cancel)
+        .and_then(|token| identity::fetch(http, &token).map(|identity| (token, identity)));
+
+    // Cancelar y desconectar usan el mismo bloqueo que confirma la cuenta.
     let mut current = lock(slot);
-    if current.as_ref().is_some_and(|s| Arc::ptr_eq(s, &session)) {
-        *current = None;
+    if !is_current_login(&current, &session) {
+        return Err(device::LoginError::Cancelled.to_string());
     }
-    result.map_err(|e| e.to_string())
+    let saved = result.and_then(|(token, identity)| {
+        account::complete_login(store, settings_path, &token, identity)
+    });
+    *current = None;
+    saved.map_err(|e| e.to_string())
+}
+
+fn cancel_session(current: &mut Option<Arc<LoginSession>>) {
+    if let Some(session) = current.take() {
+        session.cancel.cancel();
+    }
 }
 
 fn login_cancel_for(slot: &LoginSlot) {
-    if let Some(session) = lock(slot).take() {
-        session.cancel.cancel();
-    }
+    cancel_session(&mut lock(slot));
 }
 
 /// Las únicas URLs que la app abre en el navegador del sistema.
@@ -436,9 +473,11 @@ pub struct LogoutView {
 
 #[tauri::command]
 #[tracing::instrument(name = "cmd.github_logout", level = "info", skip_all)]
-pub async fn github_logout() -> CmdResult<LogoutView> {
-    run_blocking(|| {
-        let revoke_url = crate::github::account::logout(
+pub async fn github_logout(state: tauri::State<'_, AppState>) -> CmdResult<LogoutView> {
+    let slot = state.login.clone();
+    run_blocking(move || {
+        let revoke_url = login_logout_for(
+            &slot,
             &crate::github::secrets::KeyringStore::default(),
             &settings_path()?,
             crate::db::data_dir().as_deref(),
@@ -448,6 +487,18 @@ pub async fn github_logout() -> CmdResult<LogoutView> {
         Ok(LogoutView { revoke_url })
     })
     .await
+}
+
+fn login_logout_for(
+    slot: &LoginSlot,
+    store: &dyn crate::github::secrets::SecretStore,
+    path: &std::path::Path,
+    data_dir: Option<&std::path::Path>,
+    memory: &crate::github::cache::MemoryCache,
+) -> Result<String, crate::github::device::LoginError> {
+    let mut current = lock(slot);
+    cancel_session(&mut current);
+    crate::github::account::logout(store, path, data_dir, memory)
 }
 
 #[tauri::command]
@@ -677,14 +728,10 @@ pub async fn get_settings() -> CmdResult<Settings> {
 #[tracing::instrument(name = "cmd.set_settings", level = "info", skip_all)]
 pub async fn set_settings(
     state: tauri::State<'_, AppState>,
-    settings: Settings,
+    settings: Map<String, Value>,
 ) -> CmdResult<Settings> {
-    let (previous, saved) = run_blocking(move || {
-        let path = settings_path()?;
-        let previous = settings::load_from(&path);
-        Ok((previous, save_from_interface(&path, settings)?))
-    })
-    .await?;
+    let (previous, saved) =
+        run_blocking(move || save_from_interface(&settings_path()?, settings)).await?;
     // Al cambiar el presupuesto se vuelven a permitir los avisos.
     state.alerts.reset();
     if let Some(mode) = cache_mode_change(
@@ -701,15 +748,20 @@ pub async fn set_settings(
 
 /// La interfaz no decide la cuenta de GitHub: `githubUser` y `githubEmails` se conservan del
 /// archivo y solo los cambian los comandos de la cuenta.
-fn save_from_interface(path: &std::path::Path, received: Settings) -> anyhow::Result<Settings> {
-    let current = settings::load_from(path);
-    let merged = Settings {
-        github_user: current.github_user,
-        github_emails: current.github_emails,
-        ..received
-    };
-    settings::save_to(path, &merged)?;
-    Ok(settings::load_from(path))
+fn save_from_interface(
+    path: &std::path::Path,
+    mut patch: Map<String, Value>,
+) -> anyhow::Result<(Settings, Settings)> {
+    for field in ["githubUser", "githubEmails", "githubToken"] {
+        patch.remove(field);
+    }
+    settings::update(path, |current| {
+        let mut fields: Map<String, Value> =
+            serde_json::to_value(&*current).and_then(serde_json::from_value)?;
+        fields.extend(patch);
+        *current = serde_json::from_value(Value::Object(fields))?;
+        Ok(())
+    })
 }
 
 /// Modo al que pasa la caché si «Solo memoria» cambió: a memoria (la reconstrucción borra la del
@@ -871,11 +923,16 @@ mod tests {
     mod github_login {
         use super::*;
         use crate::github::clock::FakeLoginClock;
-        use crate::github::http::FakeGithubHttp;
+        use crate::github::http::{
+            BinaryResponse, FakeGithubHttp, GithubHttp, Headers, HttpResponse, NetError,
+        };
         use crate::github::secrets::{MemorySecretStore, SecretStore};
+        use std::{sync::mpsc, time::Duration};
 
         const CODE_URL: &str = "https://github.com/login/device/code";
         const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+        const USER_URL: &str = "https://api.github.com/user";
+        const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
         const T: i64 = 1_000;
 
         fn http() -> FakeGithubHttp {
@@ -890,11 +947,7 @@ mod tests {
                     200,
                     include_str!("github/fixtures/token-ok.json"),
                 )
-                .on_get(
-                    "https://api.github.com/user",
-                    200,
-                    include_str!("github/fixtures/user.json"),
-                )
+                .on_get(USER_URL, 200, include_str!("github/fixtures/user.json"))
                 .on_get(
                     "https://api.github.com/user/emails",
                     200,
@@ -931,7 +984,7 @@ mod tests {
                 crate::github::device::poll(
                     &http(),
                     &FakeLoginClock::new(T),
-                    &first.code,
+                    first.code.get().unwrap(),
                     &first.cancel
                 ),
                 Err(crate::github::device::LoginError::Cancelled)
@@ -1003,6 +1056,129 @@ mod tests {
             login_cancel_for(&LoginSlot::default());
         }
 
+        struct BlockingHttp {
+            inner: FakeGithubHttp,
+            blocked_url: &'static str,
+            entered: mpsc::Sender<()>,
+            resume: std::sync::Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl BlockingHttp {
+            fn at(url: &'static str) -> (Self, mpsc::Receiver<()>, mpsc::Sender<()>) {
+                let (entered, waiting) = mpsc::channel();
+                let (release, resume) = mpsc::channel();
+                let http = Self {
+                    inner: http(),
+                    blocked_url: url,
+                    entered,
+                    resume: std::sync::Mutex::new(resume),
+                };
+                (http, waiting, release)
+            }
+
+            fn wait_if_blocked(&self, url: &str) {
+                if url == self.blocked_url {
+                    self.entered.send(()).unwrap();
+                    self.resume
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(HTTP_TIMEOUT)
+                        .unwrap();
+                }
+            }
+        }
+
+        impl GithubHttp for BlockingHttp {
+            fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
+                self.wait_if_blocked(url);
+                self.inner.get(url, headers)
+            }
+
+            fn post_json(
+                &self,
+                url: &str,
+                headers: &Headers,
+                body: &str,
+            ) -> Result<HttpResponse, NetError> {
+                self.wait_if_blocked(url);
+                self.inner.post_json(url, headers, body)
+            }
+
+            fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
+                self.inner.get_bytes(url, headers)
+            }
+        }
+
+        fn interrumpir_login(blocked_url: &'static str, logout: bool) {
+            use crate::github::cache::MemoryCache;
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let slot = LoginSlot::default();
+            let store = MemorySecretStore::default();
+            let (http, waiting, release) = BlockingHttp::at(blocked_url);
+            login_start_for(&slot, &http, T).unwrap();
+            std::thread::scope(|scope| {
+                let worker = scope
+                    .spawn(|| login_wait_for(&slot, &http, &FakeLoginClock::new(T), &store, &path));
+                waiting.recv_timeout(HTTP_TIMEOUT).unwrap();
+                if logout {
+                    login_logout_for(&slot, &store, &path, None, &MemoryCache::default()).unwrap();
+                } else {
+                    login_cancel_for(&slot);
+                }
+                release.send(()).unwrap();
+                assert_eq!(worker.join().unwrap(), Err("cancelled".into()));
+            });
+            assert_eq!(store.get(), Ok(None));
+            assert_eq!(settings::load_from(&path).github_user, None);
+        }
+
+        #[test]
+        fn cancelar_mientras_se_pide_el_codigo_invalida_el_intento() {
+            let slot = LoginSlot::default();
+            let (http, waiting, release) = BlockingHttp::at(CODE_URL);
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(|| login_start_for(&slot, &http, T));
+                waiting.recv_timeout(HTTP_TIMEOUT).unwrap();
+                login_cancel_for(&slot);
+                release.send(()).unwrap();
+                assert_eq!(worker.join().unwrap(), Err("cancelled".into()));
+            });
+            assert!(slot.lock().unwrap().is_none());
+        }
+
+        #[test]
+        fn cancelar_durante_el_post_descarta_el_token() {
+            interrumpir_login(TOKEN_URL, false);
+        }
+
+        #[test]
+        fn cancelar_durante_la_identidad_descarta_el_token() {
+            interrumpir_login(USER_URL, false);
+        }
+
+        #[test]
+        fn desconectar_durante_la_identidad_descarta_el_token() {
+            interrumpir_login(USER_URL, true);
+        }
+
+        #[test]
+        fn desconectar_durante_la_consulta_de_cuenta_no_restaura_la_identidad() {
+            use crate::github::{account, cache::MemoryCache};
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            let store = MemorySecretStore::with("gho_x");
+            let (http, waiting, release) = BlockingHttp::at(USER_URL);
+            std::thread::scope(|scope| {
+                let worker = scope.spawn(|| account::account_status(&http, &store, &path));
+                waiting.recv_timeout(HTTP_TIMEOUT).unwrap();
+                account::logout(&store, &path, None, &MemoryCache::default()).unwrap();
+                release.send(()).unwrap();
+                assert_eq!(worker.join().unwrap(), None);
+            });
+            assert_eq!(settings::load_from(&path).github_user, None);
+        }
+
         #[test]
         fn solo_se_abren_las_dos_urls_fijas() {
             assert_eq!(
@@ -1023,6 +1199,31 @@ mod tests {
     }
 
     #[test]
+    fn dos_parches_concurrentes_de_campos_distintos_persisten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let barrier = std::sync::Barrier::new(2);
+        std::thread::scope(|scope| {
+            for value in [
+                serde_json::json!({"language": "fr"}),
+                serde_json::json!({"dailyBudget": 15}),
+            ] {
+                let (barrier, path) = (&barrier, &path);
+                scope.spawn(move || {
+                    let patch = serde_json::from_value(value).unwrap();
+                    barrier.wait();
+                    save_from_interface(path, patch).unwrap();
+                });
+            }
+        });
+        let saved = settings::load_from(&path);
+        assert_eq!(
+            (saved.language.as_str(), saved.daily_budget),
+            ("fr", Some(15.0))
+        );
+    }
+
+    #[test]
     fn guardar_desde_la_interfaz_conserva_la_cuenta_de_github() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
@@ -1032,13 +1233,11 @@ mod tests {
             ..Settings::default()
         };
         settings::save_to(&path, &account).unwrap();
-        let received = Settings {
-            accent: "#3cc7c0".into(),
-            github_user: None,
-            github_emails: vec![],
-            ..Settings::default()
-        };
-        let saved = save_from_interface(&path, received).unwrap();
+        let received = serde_json::from_value(serde_json::json!({
+            "accent": "#3cc7c0", "githubUser": null, "githubEmails": []
+        }))
+        .unwrap();
+        let (_, saved) = save_from_interface(&path, received).unwrap();
         assert_eq!(
             (
                 saved.accent.as_str(),
@@ -1048,12 +1247,12 @@ mod tests {
             ("#3cc7c0", Some("octocat"), vec!["yo@x.com".to_string()])
         );
         assert_eq!(settings::load_from(&path), saved);
-        let intruder = Settings {
-            github_user: Some("hubot".into()),
-            github_emails: vec!["hubot@x.com".into()],
-            ..Settings::default()
-        };
-        let saved = save_from_interface(&path, intruder).unwrap();
+        let intruder = serde_json::from_value(serde_json::json!({
+            "githubUser": "hubot", "githubEmails": ["hubot@x.com"], "githubToken": "fake"
+        }))
+        .unwrap();
+        let (_, saved) = save_from_interface(&path, intruder).unwrap();
+        assert_eq!(saved.github_token, None);
         assert_eq!(saved.github_user.as_deref(), Some("octocat"));
         assert_eq!(saved.github_emails, vec!["yo@x.com".to_string()]);
     }

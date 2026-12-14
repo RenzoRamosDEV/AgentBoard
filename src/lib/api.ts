@@ -279,6 +279,8 @@ export interface Settings {
   githubEmails: string[];
 }
 
+export type SettingsPatch = Partial<Omit<Settings, "githubUser" | "githubEmails">>;
+
 /** Cuenta de GitHub conectada. */
 export interface GithubAccount {
   login: string;
@@ -426,7 +428,7 @@ export const api = {
   sessionDetail: (id: string) => invoke<SessionDetail>("get_session_detail", { id }),
   dataInfo: () => invoke<DataInfo>("get_data_info"),
   settings: () => invoke<Settings>("get_settings"),
-  saveSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
+  saveSettings: (settings: SettingsPatch) => invoke<Settings>("set_settings", { settings }),
   /** Vacía la caché y relee todos los logs; al terminar llega `ingest://done`. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
   gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),

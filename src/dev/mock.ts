@@ -451,9 +451,15 @@ export function createMockHandler() {
         return { revokeUrl: "https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm" };
       case "get_settings":
         return mockSettings();
-      case "set_settings":
-        localStorage.setItem("mockSettings", JSON.stringify(a.settings));
-        return a.settings;
+      case "set_settings": {
+        const patch = { ...(a.settings as Record<string, unknown>) };
+        delete patch.githubUser;
+        delete patch.githubEmails;
+        delete patch.githubToken;
+        const saved = { ...mockSettings(), ...patch };
+        localStorage.setItem("mockSettings", JSON.stringify(saved));
+        return saved;
+      }
       case "rebuild_cache":
         // Como el backend: avisa de que pudo cambiar todo y la relectura termina un poco
         // después con `ingest://done`.

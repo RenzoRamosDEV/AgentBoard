@@ -4,7 +4,7 @@ import { render } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import type { ComponentType } from "react";
 import type { Nav, ScreenProps } from "../../app/App";
-import type { Settings } from "../../lib/api";
+import type { Settings, SettingsPatch } from "../../lib/api";
 import { createMockHandler } from "../../dev/mock";
 import { filterStore } from "../../lib/filterStore";
 import { setLang } from "../../lib/i18n";
@@ -63,7 +63,7 @@ export function fakeNav() {
 
 export function renderScreen(Screen: ComponentType<ScreenProps>, props: Partial<ScreenProps> = {}) {
   const nav = fakeNav();
-  const saveSettings = vi.fn(async (s: Settings) => s);
+  const saveSettings = vi.fn(async (patch: SettingsPatch) => ({ ...(props.settings ?? SETTINGS), ...patch }));
   const utils = render(<Screen nav={nav} settings={SETTINGS} saveSettings={saveSettings} {...props} />);
   return { ...utils, nav, saveSettings };
 }

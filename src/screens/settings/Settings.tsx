@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { api, type AgentRow, type DataInfo, type Settings as S } from "../../lib/api";
+import { api, type AgentRow, type DataInfo, type Settings as S, type SettingsPatch } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { LANGS, msg, resolveLang, t, type Lang } from "../../lib/i18n";
 import { useQuery } from "../../lib/query";
@@ -149,10 +149,8 @@ function About() {
 }
 
 export function Settings({ settings, saveSettings, section }: ScreenProps) {
-  const latest = useRef(settings);
-  latest.current = settings;
-  const save = useCallback((patch: Partial<S>) => {
-    if (latest.current) void saveSettings({ ...latest.current, ...patch });
+  const save = useCallback((patch: SettingsPatch) => {
+    void saveSettings(patch);
   }, [saveSettings]);
   const saveAccent = useCallback((accent: string) => save({ accent }), [save]);
 

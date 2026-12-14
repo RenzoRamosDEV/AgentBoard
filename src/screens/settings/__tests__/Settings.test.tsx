@@ -26,7 +26,7 @@ describe("Ajustes", () => {
   });
 
   describe("Apariencia", () => {
-    it("un preajuste se aplica al momento y se guarda con debounce conservando el resto", async () => {
+    it("un preajuste se aplica al momento y envía solo el acento tras el debounce", async () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       backend();
       const { saveSettings } = renderScreen(Settings, { settings: saved });
@@ -35,7 +35,7 @@ describe("Ajustes", () => {
       expect(saveSettings).not.toHaveBeenCalled();
       await act(async () => vi.advanceTimersByTime(500));
       expect(saveSettings).toHaveBeenCalledTimes(1);
-      expect(saveSettings.mock.calls[0][0]).toEqual({ ...saved, accent: "#57c785" });
+      expect(saveSettings.mock.calls[0][0]).toEqual({ accent: "#57c785" });
     });
 
     it("HEX inválido: aviso y no aplica ni guarda", async () => {
@@ -80,7 +80,7 @@ describe("Ajustes", () => {
       await act(async () => vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 2));
       expect(accent()).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 2)).accent);
       expect(saveSettings).toHaveBeenCalledTimes(1);
-      expect(saveSettings.mock.calls[0][0]).toEqual({ ...saved, accent: RAINBOW });
+      expect(saveSettings.mock.calls[0][0]).toEqual({ accent: RAINBOW });
 
       fireEvent.click(within(s).getByRole("button", { name: "Verde" }));
       expect(rainbow.getAttribute("aria-pressed")).toBe("false");
@@ -146,7 +146,7 @@ describe("Ajustes", () => {
       expect(radios.map((r) => r.textContent)).toEqual(["Español", "English", "Português", "Français"]);
       expect(radios.find((r) => r.getAttribute("aria-checked") === "true")!.textContent).toBe("English");
       fireEvent.click(radios[3]);
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, language: "fr" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ language: "fr" }));
     });
   });
 
@@ -174,7 +174,7 @@ describe("Ajustes", () => {
       backend();
       const { saveSettings } = renderScreen(Settings, { settings: saved });
       fireEvent.click(within(section("Datos y privacidad")).getByRole("switch", { name: /Solo en memoria/ }));
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, memoryOnly: true }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ memoryOnly: true }));
     });
   });
 
@@ -189,7 +189,7 @@ describe("Ajustes", () => {
       expect(saveSettings).not.toHaveBeenCalled();
       fireEvent.change(daily, { target: { value: "" } });
       fireEvent.blur(daily);
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, dailyBudget: null }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ dailyBudget: null }));
     });
 
     it("cambiar el mensual conserva los presupuestos por proyecto", async () => {
@@ -198,14 +198,14 @@ describe("Ajustes", () => {
       const monthly = within(section("Presupuesto")).getByLabelText("Presupuesto mensual (USD)");
       fireEvent.change(monthly, { target: { value: "300" } });
       fireEvent.blur(monthly);
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, monthlyBudget: 300 }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ monthlyBudget: 300 }));
     });
 
     it("aviso al 80 %", async () => {
       backend();
       const { saveSettings } = renderScreen(Settings, { settings: saved });
       fireEvent.click(within(section("Presupuesto")).getByRole("switch", { name: "Avisar al llegar al 80%" }));
-      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ ...saved, alertAt80: false }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ alertAt80: false }));
     });
   });
 

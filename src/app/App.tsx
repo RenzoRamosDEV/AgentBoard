@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState, type ComponentType } from "react";
-import { api, type Settings } from "../lib/api";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { api, type Settings, type SettingsPatch } from "../lib/api";
 import { filterStore, useFilter } from "../lib/filterStore";
 import { LangContext, LANGS, resolveLang, setLang, t, type LangSetting } from "../lib/i18n";
 import { subscribeApp, type Listen } from "../lib/live";
@@ -31,7 +31,7 @@ export interface ScreenProps {
   sessionId?: string;
   section?: string;
   settings: Settings | null;
-  saveSettings: (s: Settings) => Promise<Settings>;
+  saveSettings: (patch: SettingsPatch) => Promise<Settings>;
 }
 
 type View = { screen: ScreenId; project?: { key: string; name: string }; sessionId?: string; section?: string };
@@ -116,6 +116,7 @@ export function AppShell({
 }) {
   const [view, setView] = useState<View>(() => ({ screen: loadScreen(storage) }));
   const [settings, setSettings] = useState<Settings | null>(null);
+  const pendingSave = useRef<Promise<Settings | void>>(Promise.resolve());
   const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage));
   const [palette, setPalette] = useState(false);
   const [firstRun, setFirstRun] = useState(false);
@@ -178,13 +179,18 @@ export function AppShell({
   );
 
   const saveSettings = useCallback(
-    async (s: Settings) => {
-      const saved = await api.saveSettings(s);
-      setSettings(saved);
-      applyAccent(saved.accent, document.documentElement, storage);
-      rememberLang(saved.language, storage);
-      queryStore.invalidateAll();
-      return saved;
+    (patch: SettingsPatch) => {
+      // Aplica las respuestas en el orden de edición, incluso si un guardado reconstruye la caché.
+      const request = pendingSave.current.then(async () => {
+        const saved = await api.saveSettings(patch);
+        setSettings(saved);
+        applyAccent(saved.accent, document.documentElement, storage);
+        rememberLang(saved.language, storage);
+        queryStore.invalidateAll();
+        return saved;
+      });
+      pendingSave.current = request.catch(() => undefined);
+      return request;
     },
     [storage],
   );

@@ -6,11 +6,16 @@ use super::device::{revoke_url, LoginError};
 use super::http::GithubHttp;
 use super::identity::{self, Identity};
 use super::secrets::SecretStore;
-use crate::settings::{load_from, save_to, Settings};
+use crate::settings::{self, load_from};
 use serde::Serialize;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
-const TOKEN_FIELD: &str = "githubToken";
+static ACCOUNT: Mutex<()> = Mutex::new(());
+
+fn lock_account() -> MutexGuard<'static, ()> {
+    ACCOUNT.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Cuenta conectada tal y como la recibe la interfaz.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -20,15 +25,15 @@ pub struct GithubAccount {
     pub emails: Vec<String>,
 }
 
-/// Tras autorizar: identidad con el token, el token al almacén y la identidad a los ajustes.
+/// Tras consultar la identidad, guarda el token en el almacén y la identidad en los ajustes.
 /// Si algo falla no queda nada guardado de la cuenta.
 pub fn complete_login(
-    http: &dyn GithubHttp,
     store: &dyn SecretStore,
     settings_path: &Path,
     token: &str,
+    identity: Identity,
 ) -> Result<GithubAccount, LoginError> {
-    let identity = identity::fetch(http, token)?;
+    let _guard = lock_account();
     store.set(token).map_err(|_| LoginError::Keychain)?;
     save_identity(settings_path, identity).inspect_err(|_| {
         let _ = store.delete();
@@ -42,16 +47,22 @@ pub fn account_status(
     store: &dyn SecretStore,
     settings_path: &Path,
 ) -> Option<GithubAccount> {
-    let token = store.get().ok().flatten()?;
-    let settings = load_from(settings_path);
+    let (token, settings) = {
+        let _guard = lock_account();
+        (store.get().ok().flatten()?, load_from(settings_path))
+    };
     if let (Some(login), false) = (&settings.github_user, settings.github_emails.is_empty()) {
         return Some(GithubAccount {
             login: login.clone(),
             emails: settings.github_emails,
         });
     }
-    identity::fetch(http, &token)
-        .ok()
+    let identity = identity::fetch(http, &token).ok();
+    let _guard = lock_account();
+    if store.get().ok().flatten().as_deref() != Some(token.as_str()) {
+        return None;
+    }
+    identity
         .and_then(|identity| save_identity(settings_path, identity).ok())
         .or(Some(GithubAccount {
             login: settings.github_user.unwrap_or_default(),
@@ -67,13 +78,15 @@ pub fn logout(
     data_dir: Option<&Path>,
     memory: &MemoryCache,
 ) -> Result<String, LoginError> {
+    let _guard = lock_account();
     store.delete().map_err(|_| LoginError::Keychain)?;
-    let settings = Settings {
-        github_user: None,
-        github_emails: Vec::new(),
-        ..load_from(settings_path)
-    };
-    if save_to(settings_path, &settings).is_err() {
+    if settings::update(settings_path, |settings| {
+        settings.github_user = None;
+        settings.github_emails.clear();
+        Ok(())
+    })
+    .is_err()
+    {
         tracing::warn!("no se pudo quitar la cuenta de GitHub de los ajustes");
     }
     if let Some(dir) = data_dir {
@@ -86,12 +99,12 @@ pub fn logout(
 }
 
 fn save_identity(settings_path: &Path, identity: Identity) -> Result<GithubAccount, LoginError> {
-    let settings = Settings {
-        github_user: Some(identity.login.clone()),
-        github_emails: identity.emails.clone(),
-        ..load_from(settings_path)
-    };
-    save_to(settings_path, &settings).map_err(|_| LoginError::Unexpected)?;
+    settings::update(settings_path, |settings| {
+        settings.github_user = Some(identity.login.clone());
+        settings.github_emails.clone_from(&identity.emails);
+        Ok(())
+    })
+    .map_err(|_| LoginError::Unexpected)?;
     Ok(GithubAccount {
         login: identity.login,
         emails: identity.emails,
@@ -101,27 +114,15 @@ fn save_identity(settings_path: &Path, identity: Identity) -> Result<GithubAccou
 /// Mueve un `githubToken` en texto plano de `settings.json` al almacén y lo borra del archivo,
 /// aunque el almacén falle: no se dejan secretos en disco. Sin token no toca el archivo.
 pub fn migrate_plaintext_token(store: &dyn SecretStore, settings_path: &Path) {
-    let Ok(text) = std::fs::read_to_string(settings_path) else {
-        return;
-    };
-    let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str(&text) else {
-        return;
-    };
-    let token = match fields.get(TOKEN_FIELD) {
-        Some(serde_json::Value::String(t)) if !t.trim().is_empty() => t.clone(),
-        _ => return,
-    };
-    if store.set(&token).is_err() {
-        tracing::warn!(
-            "no se pudo guardar el token de GitHub en el almacén de credenciales; la cuenta queda desconectada"
-        );
-    }
-    fields.remove(TOKEN_FIELD);
-    let written = serde_json::to_string_pretty(&fields)
-        .map_err(std::io::Error::other)
-        .and_then(|json| std::fs::write(settings_path, json));
-    if written.is_err() {
-        tracing::warn!("no se pudo quitar el token de GitHub de los ajustes");
+    let _guard = lock_account();
+    if let Err(error) = settings::migrate_legacy_token(settings_path, |token| {
+        if store.set(token).is_err() {
+            tracing::warn!(
+                "no se pudo guardar el token de GitHub en el almacén de credenciales; la cuenta queda desconectada"
+            );
+        }
+    }) {
+        tracing::warn!(%error, "no se pudo quitar el token de GitHub de los ajustes");
     }
 }
 
@@ -258,6 +259,16 @@ mod migration_tests {
 #[cfg(test)]
 mod account_tests {
     use super::*;
+
+    fn login(
+        http: &dyn GithubHttp,
+        store: &dyn SecretStore,
+        settings_path: &Path,
+        token: &str,
+    ) -> Result<GithubAccount, LoginError> {
+        super::complete_login(store, settings_path, token, identity::fetch(http, token)?)
+    }
+
     use crate::github::cache::{CachedProfile, MemoryCache, ProfileCache};
     use crate::github::device::LoginError;
     use crate::github::http::FakeGithubHttp;
@@ -321,7 +332,7 @@ mod account_tests {
         fn guarda_el_token_en_el_almacen_y_la_identidad_en_los_ajustes() {
             let f = folder(other_settings());
             let store = MemorySecretStore::default();
-            let account = complete_login(&identity_ok(), &store, &f.settings, "gho_x").unwrap();
+            let account = login(&identity_ok(), &store, &f.settings, "gho_x").unwrap();
             assert_eq!(
                 account,
                 GithubAccount {
@@ -345,7 +356,7 @@ mod account_tests {
             let before = std::fs::read_to_string(&f.settings).unwrap();
             let store = MemorySecretStore::failing();
             assert_eq!(
-                complete_login(&identity_ok(), &store, &f.settings, "gho_x"),
+                login(&identity_ok(), &store, &f.settings, "gho_x"),
                 Err(LoginError::Keychain)
             );
             assert_eq!(std::fs::read_to_string(&f.settings).unwrap(), before);
@@ -358,7 +369,7 @@ mod account_tests {
             std::fs::write(&path, r#"{"accent":"no es un color"}"#).unwrap();
             let store = MemorySecretStore::default();
             assert_eq!(
-                complete_login(&identity_ok(), &store, &path, "gho_x"),
+                login(&identity_ok(), &store, &path, "gho_x"),
                 Err(LoginError::Unexpected)
             );
             assert_eq!(store.get(), Ok(None));
@@ -376,10 +387,7 @@ mod account_tests {
                 let f = folder(other_settings());
                 let before = std::fs::read_to_string(&f.settings).unwrap();
                 let store = MemorySecretStore::default();
-                assert_eq!(
-                    complete_login(&http, &store, &f.settings, "gho_x"),
-                    Err(error)
-                );
+                assert_eq!(login(&http, &store, &f.settings, "gho_x"), Err(error));
                 assert_eq!(store.get(), Ok(None));
                 assert_eq!(std::fs::read_to_string(&f.settings).unwrap(), before);
             }
@@ -572,7 +580,7 @@ mod account_tests {
             let code = device::request_code(&ok, 0).unwrap();
             let token =
                 device::poll(&ok, &FakeLoginClock::new(0), &code, &Cancel::default()).unwrap();
-            complete_login(&ok, &store, &f.settings, &token).unwrap();
+            login(&ok, &store, &f.settings, &token).unwrap();
             errors.push(format!("{code:?}"));
 
             let denied = FakeGithubHttp::default()
@@ -584,11 +592,10 @@ mod account_tests {
                 .unwrap_err();
             errors.push(format!("{failed} {failed:?}"));
             let unauthorized =
-                complete_login(&denied, &MemorySecretStore::failing(), &f.settings, "gho_x")
-                    .unwrap_err();
+                login(&denied, &MemorySecretStore::failing(), &f.settings, "gho_x").unwrap_err();
             errors.push(format!("{unauthorized} {unauthorized:?}"));
-            let keychain = complete_login(&ok, &MemorySecretStore::failing(), &f.settings, "gho_x")
-                .unwrap_err();
+            let keychain =
+                login(&ok, &MemorySecretStore::failing(), &f.settings, "gho_x").unwrap_err();
             errors.push(format!("{keychain} {keychain:?}"));
             account_status(&ok, &store, &f.settings);
             let revoke = logout(&store, &f.settings, Some(&f.data), &MemoryCache::default());

@@ -20,8 +20,6 @@ export interface Derived {
   key: string;
   /** Mismo filtro de agentes y proyectos sobre el periodo anterior (no hay con «Todo» ni con un rango personalizado). */
   prevFilter: Filter | null;
-  /** Nombre del proyecto si solo hay uno visible. */
-  singleProject: string | null;
 }
 
 type Storage = { getItem(k: string): string | null; setItem(k: string, v: string): void };
@@ -98,14 +96,12 @@ export function createFilterStore(storage: Storage | null) {
         agents: visibleAgents(hiddenAgents, agents),
         projects: hiddenProjects.size ? projects.filter((p) => !hiddenProjects.has(p.id)).map((p) => p.id) : undefined,
       };
-      const visible = projects.filter((p) => !hiddenProjects.has(p.id));
-      const singleProject = hiddenProjects.size && visible.length === 1 ? visible[0].name : null;
       const prev = previousRange(state.period, now);
       const prevFilter = prev ? { ...filter, ...prev } : null;
       const key = filterKey(filter);
-      if (last && last.key === key && last.singleProject === singleProject && (last.prevFilter ? filterKey(last.prevFilter) : null) === (prevFilter ? filterKey(prevFilter) : null))
+      if (last && last.key === key && (last.prevFilter ? filterKey(last.prevFilter) : null) === (prevFilter ? filterKey(prevFilter) : null))
         return last;
-      last = { filter, key, prevFilter, singleProject };
+      last = { filter, key, prevFilter };
       return last;
     },
     /** El último filtro derivado (para exportar sin suscribirse). */

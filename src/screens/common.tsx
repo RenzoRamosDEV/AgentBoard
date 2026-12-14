@@ -66,8 +66,8 @@ export function ScreenHeader({ id, meta, actions }: { id: ScreenId; meta?: React
 export function useDashboard<S extends DashboardSection>(sections: readonly S[]) {
   const f = useFilter();
   const monthFrom = monthStart().getTime();
-  const key = dashboardKey(f.filter, f.singleProject, f.prevFilter, monthFrom, sections);
-  const snap = useQuery("get_dashboard_snapshot", key, () => loadDashboard(invoke, f.filter, f.singleProject, f.prevFilter, monthFrom, sections));
+  const key = dashboardKey(f.filter, f.prevFilter, monthFrom, sections);
+  const snap = useQuery("get_dashboard_snapshot", key, () => loadDashboard(invoke, f.filter, f.prevFilter, monthFrom, sections));
   return { snap, retry: () => retryQuery("get_dashboard_snapshot", key), ...f };
 }
 

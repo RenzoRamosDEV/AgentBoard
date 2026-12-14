@@ -155,14 +155,11 @@ function mockGithubProfile() {
   };
 }
 
-function mockSeriesBy(by: string, days: number) {
+function mockSeriesBy(by: "agent" | "model", days: number) {
   const keys: Record<string, [string, string][]> = {
     // Gemini con coste 0 (instalado, sin precio): como en una máquina real.
     agent: [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"]],
     model: [["claude-fable-5-1", "claude-fable-5-1"], ["claude-opus-5-5", "claude-opus-5-5"], ["claude-sonnet-5", "claude-sonnet-5"], ["gpt-5-codex", "gpt-5-codex"]],
-    project: [["/w", "AgentBoard"], ["/t", "tuio-web"], ["/i", "infra"], ["/s", "scripts"]],
-    branch: [["main", "main"], ["feat/dashboard", "feat/dashboard"]],
-    tool: [["Bash", "Bash"], ["Read", "Read"], ["Edit", "Edit"], ["Grep", "Grep"], ["Write", "Write"]],
   };
   const out: { ts: number; key: string; label: string; costUsd: number; calls: number; outputTokens: number }[] = [];
   for (let d = days - 1; d >= 0; d--) {
@@ -170,7 +167,7 @@ function mockSeriesBy(by: string, days: number) {
     (keys[by] ?? []).forEach(([key, label], i) => {
       if ((d + i) % 4 === 3) return;
       const w = 1 / (i + 1);
-      out.push({ ts, key, label, costUsd: by === "tool" || key === "gemini" ? 0 : (1 + ((d * 37) % 11) * 0.5) * w, calls: Math.round(80 * w) + (d % 3) * 5, outputTokens: Math.round(30000 * w) });
+      out.push({ ts, key, label, costUsd: key === "gemini" ? 0 : (1 + ((d * 37) % 11) * 0.5) * w, calls: Math.round(80 * w) + (d % 3) * 5, outputTokens: Math.round(30000 * w) });
     });
   }
   return out;
@@ -220,10 +217,9 @@ export function createMockHandler() {
     const a = args as Record<string, unknown>;
     // El Resumen en una petición: los apartados pedidos, como los comandos sueltos.
     if (cmd === "get_dashboard_snapshot") {
-      const r = a.request as { filter: { from?: number }; tz: string; monthFrom: number; branchView: boolean; previous: object | null; sections: string[] };
+      const r = a.request as { filter: { from?: number }; tz: string; monthFrom: number; previous: object | null; sections: string[] };
       const q = (c: string, extra: Record<string, unknown> = {}, filter: object = r.filter) => handle(c, { filter, tz: r.tz, ...extra });
       const by = (k: string) => q("get_breakdown", { by: k });
-      const project = r.branchView ? "branch" : "project";
       const days = longHistory(r.filter ?? {}) ? history : 14;
       const all: Record<string, unknown> = {
         summary: q("get_summary"),
@@ -232,11 +228,8 @@ export function createMockHandler() {
         hourly: q("get_timeseries", { bucket: "hour" }),
         dailyByAgent: mockSeriesBy("agent", days),
         dailyByModel: mockSeriesBy("model", days),
-        dailyByProject: mockSeriesBy(project, days),
-        dailyByTool: mockSeriesBy("tool", days),
         month: q("get_timeseries", { bucket: "day" }, { ...r.filter, from: r.monthFrom, to: undefined }),
         projects: by("project"),
-        branches: r.branchView ? by("branch") : null,
         models: by("model"),
         activity: mockActivity(),
         activityDaily: mockActivityDaily(days),
@@ -249,11 +242,14 @@ export function createMockHandler() {
           ? {
               summary: q("get_summary", {}, r.previous),
               daily: q("get_timeseries", { bucket: "day" }, r.previous),
-              projects: q("get_breakdown", { by: project }, r.previous),
+              projects: q("get_breakdown", { by: "project" }, r.previous),
             }
           : null,
       };
-      // Como el backend: sin los no pedidos ni los que no aplican (ramas, periodo anterior).
+      for (const section of r.sections) {
+        if (!Object.hasOwn(all, section)) throw new Error(`unknown variant \`${section}\``);
+      }
+      // Como el backend: omite lo que no se pide y el periodo anterior sin comparación.
       return Object.fromEntries(r.sections.filter((k) => all[k] != null).map((k) => [k, all[k]]));
     }
     // Un filtro con `to` es el periodo anterior (comparación): cifras algo distintas.

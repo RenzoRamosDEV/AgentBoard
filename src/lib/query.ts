@@ -155,8 +155,8 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
 
 /** Clave de un filtro: campos en orden fijo; sin filtro de agentes (`*`) no es lo mismo que ninguno (`[]`). */
 export function filterKey(f: Filter): string {
-  const list = (xs?: (string | number)[]) => (xs ? `[${xs.join(",")}]` : "*");
-  return `${f.from ?? ""}|${f.to ?? ""}|${list(f.agents)}|${list(f.projects)}`;
+  const list = (xs?: (string | number)[]) => xs ?? "*";
+  return JSON.stringify([f.from ?? null, f.to ?? null, list(f.agents), list(f.projects)]);
 }
 
 /** La caché de la ventana principal. */

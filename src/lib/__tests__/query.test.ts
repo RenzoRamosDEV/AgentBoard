@@ -335,4 +335,20 @@ describe("clave de un filtro", () => {
   it("sin filtro de agentes no es lo mismo que ninguno", () => {
     expect(filterKey({ agents: [] })).not.toBe(filterKey({}));
   });
+
+  it("sin filtro de proyectos no es lo mismo que ninguno", () => {
+    expect(filterKey({ projects: [] })).not.toBe(filterKey({}));
+  });
+
+  it("no confunde ids de agente con comas colocadas en distinto sitio", () => {
+    expect(filterKey({ agents: ["a,b", "c"] })).not.toBe(filterKey({ agents: ["a", "b,c"] }));
+  });
+
+  it("no confunde ids de agente con barras verticales y comas combinadas", () => {
+    expect(filterKey({ agents: ["a|b,c"] })).not.toBe(filterKey({ agents: ["a|b", "c"] }));
+  });
+
+  it("no confunde ids de proyecto [1,2] con [12]", () => {
+    expect(filterKey({ projects: [1, 2] })).not.toBe(filterKey({ projects: [12] }));
+  });
 });

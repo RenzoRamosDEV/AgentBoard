@@ -18,7 +18,7 @@ máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuar
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-cach%C3%A9%20local-003B57?logo=sqlite&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-22%20herramientas-000000)
+![MCP](https://img.shields.io/badge/MCP-24%20herramientas-000000)
 ![CI](https://github.com/RenzoRamosDEV/AgentBoard/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
@@ -264,9 +264,9 @@ escribe una contraseña ni un token a mano):
 ## Servidor MCP
 
 `agentboard-mcp` expone los mismos datos a cualquier agente por Model Context Protocol (stdio),
-**sin necesitar la app abierta**: escanea los logs a memoria al arrancar y responde por
-JSON-RPC. Así un agente puede preguntar «¿cuánto llevo gastado este mes?» o «¿qué modelo me sale
-más caro?» durante una conversación.
+**sin necesitar la app abierta**. Responde a la negociación JSON-RPC de inmediato y carga los
+logs en memoria con la primera consulta de datos. Así un agente puede preguntar «¿cuánto llevo
+gastado este mes?» o «¿qué modelo me sale más caro?» durante una conversación.
 
 **Viene incluido en la app.** Al instalar AgentBoard, el servidor queda junto al ejecutable:
 
@@ -284,15 +284,20 @@ AppImage o si solo se quiere el MCP. Registro en Claude Code:
 claude mcp add agentboard -- /usr/bin/agentboard-mcp
 ```
 
-Ofrece **23 herramientas**:
+Ofrece **24 herramientas**:
 
 | Para | Herramientas |
 | --- | --- |
 | Resumen y series | `get_summary`, `get_daily`, `get_hourly`, `get_data_info` |
+| Actualización del historial | `refresh` |
 | Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity`, `get_git_overview` |
 | Uso | `get_tools`, `get_shell_commands`, `get_skills`, `get_mcp_servers`, `get_agent_types` |
 | Proyectos y sesiones | `list_projects`, `get_projects`, `get_project_detail`, `get_sessions`, `get_session_detail` |
 | Agentes, precios y avisos | `list_agents`, `get_prices`, `get_insights` |
+
+`get_data_info` incluye `lastScanCompletedAt`, la fecha del último escaneo completado en
+milisegundos desde el epoch. `refresh` relee los cambios de forma incremental, con un mínimo
+de 30 segundos entre intentos. Si falla, las consultas siguen usando el historial anterior.
 
 `get_insights` devuelve avisos automáticos del periodo (compactaciones, un modelo caro en tareas
 sencillas, herramientas que fallan, picos de gasto, caída del cache hit…) y `get_git_overview`, el

@@ -82,6 +82,13 @@ impl Provider for ClaudeCode {
             && self.log_roots().iter().any(|r| path.starts_with(r))
     }
 
+    fn knows(&self, path: &Path) -> bool {
+        self.first_cwd
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(path)
+    }
+
     fn reset(&self, path: &Path) {
         self.first_cwd
             .lock()

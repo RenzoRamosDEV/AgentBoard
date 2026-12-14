@@ -47,6 +47,7 @@ describe("applyAccent en modo arcoíris", () => {
     },
     hidden: () => false,
     onVisibility: () => () => undefined,
+    onReducedMotion: () => () => undefined,
     reducedMotion: () => false,
   });
   beforeEach(() => {

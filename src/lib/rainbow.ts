@@ -13,6 +13,8 @@ export interface RainbowEnv {
   /** Avisa cuando cambia la visibilidad; devuelve cómo dejar de escuchar. */
   onVisibility(fn: () => void): () => void;
   reducedMotion(): boolean;
+  /** Avisa cuando cambia la preferencia de movimiento reducido; devuelve cómo dejar de escuchar. */
+  onReducedMotion(fn: () => void): () => void;
 }
 
 export const isRainbow = (value: string) => value === RAINBOW;
@@ -32,29 +34,39 @@ export function rainbowHex(now: number): string {
   return `#${rgb.map((v) => Math.round(v + FLOOR).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Pinta ahora y cada segundo mientras la ventana se ve; con movimiento reducido, solo una vez. */
+/**
+ * Pinta ahora y cada segundo mientras la ventana se ve. Con movimiento reducido se queda en el acento
+ * por defecto, el mismo en todas las ventanas; sigue la preferencia si cambia en marcha.
+ */
 export function startRainbow(paint: (hex: string) => void, env: RainbowEnv): () => void {
   const tick = () => paint(rainbowHex(env.now()));
-  tick();
-  if (env.reducedMotion()) return () => undefined;
   let cancel: (() => void) | null = null;
   const pause = () => {
     cancel?.();
     cancel = null;
   };
   const sync = () => {
+    if (env.reducedMotion()) {
+      pause();
+      return paint(DEFAULT_ACCENT);
+    }
     if (env.hidden()) return pause();
     if (cancel) return;
     tick();
     cancel = env.every(RAINBOW_TICK_MS, tick);
   };
-  if (!env.hidden()) cancel = env.every(RAINBOW_TICK_MS, tick);
-  const off = env.onVisibility(sync);
+  if (env.hidden() && !env.reducedMotion()) tick();
+  sync();
+  const offVisibility = env.onVisibility(sync);
+  const offMotion = env.onReducedMotion(sync);
   return () => {
     pause();
-    off();
+    offVisibility();
+    offMotion();
   };
 }
+
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 export const browserRainbowEnv = (): RainbowEnv => ({
   now: () => Date.now(),
@@ -67,5 +79,11 @@ export const browserRainbowEnv = (): RainbowEnv => ({
     document.addEventListener("visibilitychange", fn);
     return () => document.removeEventListener("visibilitychange", fn);
   },
-  reducedMotion: () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches,
+  reducedMotion: () => typeof matchMedia === "function" && matchMedia(REDUCED_MOTION).matches,
+  onReducedMotion: (fn) => {
+    if (typeof matchMedia !== "function") return () => undefined;
+    const media = matchMedia(REDUCED_MOTION);
+    media.addEventListener("change", fn);
+    return () => media.removeEventListener("change", fn);
+  },
 });

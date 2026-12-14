@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { accentSet, contrast, parseHex } from "../accent";
+import { accentSet, contrast, DEFAULT_ACCENT, parseHex } from "../accent";
 import { browserRainbowEnv, hueAt, isRainbow, RAINBOW, RAINBOW_CYCLE_MS, RAINBOW_TICK_MS, rainbowHex, startRainbow, type RainbowEnv } from "../rainbow";
 
 /** Entorno falso: reloj y temporizadores de vitest, visibilidad y movimiento reducido a mano. */
 const fakeEnv = (opts: { hidden?: boolean; reducedMotion?: boolean } = {}) => {
   let hidden = opts.hidden ?? false;
+  let reduced = opts.reducedMotion ?? false;
   const listeners = new Set<() => void>();
+  const motionListeners = new Set<() => void>();
   const env: RainbowEnv = {
     now: () => Date.now(),
     every: (ms, fn) => {
@@ -18,13 +20,21 @@ const fakeEnv = (opts: { hidden?: boolean; reducedMotion?: boolean } = {}) => {
       listeners.add(fn);
       return () => listeners.delete(fn);
     },
-    reducedMotion: () => opts.reducedMotion ?? false,
+    reducedMotion: () => reduced,
+    onReducedMotion: (fn) => {
+      motionListeners.add(fn);
+      return () => motionListeners.delete(fn);
+    },
   };
   const setHidden = (h: boolean) => {
     hidden = h;
     listeners.forEach((l) => l());
   };
-  return { env, setHidden, listeners };
+  const setReducedMotion = (r: boolean) => {
+    reduced = r;
+    motionListeners.forEach((l) => l());
+  };
+  return { env, setHidden, setReducedMotion, listeners, motionListeners };
 };
 
 describe("hueAt", () => {
@@ -148,16 +158,70 @@ describe("startRainbow", () => {
     expect(vi.getTimerCount()).toBe(1);
   });
 
-  it("con movimiento reducido se queda en el tono actual", () => {
-    const { env, listeners } = fakeEnv({ reducedMotion: true });
+  it("parar también deja de escuchar el movimiento reducido", () => {
+    const { env, motionListeners } = fakeEnv();
+    startRainbow(vi.fn(), env)();
+    expect(motionListeners.size).toBe(0);
+  });
+
+  it("con movimiento reducido pinta el acento por defecto, sea la hora que sea, y no programa nada", () => {
+    for (const t of [0, RAINBOW_CYCLE_MS / 2, 129_540]) {
+      vi.setSystemTime(t);
+      const { env } = fakeEnv({ reducedMotion: true });
+      const paint = vi.fn();
+      const stop = startRainbow(paint, env);
+      expect(paint).toHaveBeenCalledOnce();
+      expect(paint).toHaveBeenCalledWith(DEFAULT_ACCENT);
+      expect(vi.getTimerCount()).toBe(0);
+      stop();
+    }
+  });
+
+  it("activar el movimiento reducido en marcha detiene el ciclo y fija el acento por defecto", () => {
+    const { env, setReducedMotion } = fakeEnv();
     const paint = vi.fn();
-    vi.setSystemTime(RAINBOW_CYCLE_MS / 2);
-    const stop = startRainbow(paint, env);
-    expect(paint).toHaveBeenCalledOnce();
-    expect(paint).toHaveBeenCalledWith(rainbowHex(RAINBOW_CYCLE_MS / 2));
+    startRainbow(paint, env);
+    vi.advanceTimersByTime(5000);
+    setReducedMotion(true);
     expect(vi.getTimerCount()).toBe(0);
-    expect(listeners.size).toBe(0);
-    stop();
+    expect(paint).toHaveBeenLastCalledWith(DEFAULT_ACCENT);
+    const calls = paint.mock.calls.length;
+    vi.advanceTimersByTime(30_000);
+    expect(paint).toHaveBeenCalledTimes(calls);
+  });
+
+  it("desactivarlo en marcha reanuda el ciclo desde la hora actual", () => {
+    const { env, setReducedMotion } = fakeEnv({ reducedMotion: true });
+    const paint = vi.fn();
+    startRainbow(paint, env);
+    vi.advanceTimersByTime(20_000);
+    setReducedMotion(false);
+    expect(paint).toHaveBeenLastCalledWith(rainbowHex(20_000));
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(paint).toHaveBeenLastCalledWith(rainbowHex(21_000));
+  });
+
+  it("desactivarlo con la ventana oculta no arranca el temporizador hasta que se vea", () => {
+    const { env, setHidden, setReducedMotion } = fakeEnv({ reducedMotion: true, hidden: true });
+    const paint = vi.fn();
+    startRainbow(paint, env);
+    expect(paint).toHaveBeenCalledOnce();
+    expect(paint).toHaveBeenCalledWith(DEFAULT_ACCENT);
+    setReducedMotion(false);
+    expect(vi.getTimerCount()).toBe(0);
+    setHidden(false);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it("con movimiento reducido, mostrarse u ocultarse no arranca el ciclo", () => {
+    const { env, setHidden } = fakeEnv({ reducedMotion: true });
+    const paint = vi.fn();
+    startRainbow(paint, env);
+    setHidden(true);
+    setHidden(false);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(paint).toHaveBeenLastCalledWith(DEFAULT_ACCENT);
   });
 });
 
@@ -203,5 +267,25 @@ describe("browserRainbowEnv", () => {
     expect(browserRainbowEnv().reducedMotion()).toBe(false);
     vi.stubGlobal("matchMedia", undefined);
     expect(browserRainbowEnv().reducedMotion()).toBe(false);
+  });
+
+  it("avisa cuando cambia la preferencia de movimiento reducido y deja de escuchar", () => {
+    const media = new EventTarget();
+    const query = vi.fn(() => media);
+    vi.stubGlobal("matchMedia", query);
+    const fn = vi.fn();
+    const off = browserRainbowEnv().onReducedMotion(fn);
+    expect(query).toHaveBeenCalledWith("(prefers-reduced-motion: reduce)");
+    media.dispatchEvent(new Event("change"));
+    expect(fn).toHaveBeenCalledOnce();
+    off();
+    media.dispatchEvent(new Event("change"));
+    expect(fn).toHaveBeenCalledOnce();
+  });
+
+  it("sin matchMedia, escuchar el movimiento reducido no falla", () => {
+    vi.stubGlobal("matchMedia", undefined);
+    const off = browserRainbowEnv().onReducedMotion(vi.fn());
+    expect(() => off()).not.toThrow();
   });
 });

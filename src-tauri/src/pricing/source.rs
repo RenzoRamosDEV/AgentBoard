@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 pub const CACHE_FILE: &str = "pricing-cache.json";
+pub(crate) const CACHE_TMP: &str = "pricing-cache.json.tmp";
 const CACHE_SCHEMA_VERSION: i64 = 1;
 const CACHE_TTL_MS: i64 = 86_400_000;
 /// Un catálogo descargado con menos modelos válidos se considera roto.
@@ -220,7 +221,7 @@ impl<'a> StagedCache<'a> {
         std::fs::create_dir_all(dir)?;
         let staged = Self {
             dir,
-            tmp: dir.join(format!("{CACHE_FILE}.tmp")),
+            tmp: dir.join(CACHE_TMP),
         };
         std::fs::write(
             &staged.tmp,

@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use crate::db::{CacheMode, ReadPool, SharedReaders, Storage};
+use crate::db::{CacheMode, Checkpoint, ReadPool, SharedReaders, Storage, Target};
 use crate::derived::Touched;
 use crate::ingest::{self, BatchHooks, Retention, ScanStats};
 use crate::pricing::source::{CatalogState, PricingStatus};
@@ -16,8 +16,9 @@ use rusqlite::Connection;
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 /// Quién pide el escaneo: decide qué aviso recibe la interfaz al terminar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +288,23 @@ impl WriterState {
             (self.on_change)(generation.get(), touched);
         }
     }
+
+    fn sync_prices(
+        &mut self,
+        candidate: Option<CatalogState>,
+        reply: Option<Reply>,
+        generation: &DataGeneration,
+    ) {
+        sync_catalog(
+            &mut self.catalog,
+            &self.storage.writer,
+            candidate,
+            reply,
+            generation,
+            &mut *self.on_change,
+        );
+        checkpoint_after_write(&self.storage.writer, &self.storage.target, &self.readers);
+    }
 }
 
 pub struct IngestThread;
@@ -338,6 +356,8 @@ struct Between<'a> {
     generation: &'a DataGeneration,
     deferred: &'a mut VecDeque<Job>,
     on_change: &'a mut OnChange,
+    target: &'a Target,
+    readers: &'a SharedReaders,
 }
 
 impl Between<'_> {
@@ -351,6 +371,7 @@ impl Between<'_> {
 
 impl BatchHooks for Between<'_> {
     fn committed(&mut self, conn: &mut Connection, touched: &Touched) -> Result<()> {
+        checkpoint_after_write(conn, self.target, self.readers);
         self.changed(touched);
         self.waiting(conn)
     }
@@ -358,14 +379,17 @@ impl BatchHooks for Between<'_> {
     fn waiting(&mut self, conn: &mut Connection) -> Result<()> {
         while let Ok(job) = self.rx.try_recv() {
             match job {
-                Job::SincronizarPrecios { candidate, reply } => sync_catalog(
-                    self.catalog,
-                    conn,
-                    candidate,
-                    reply,
-                    self.generation,
-                    self.on_change,
-                ),
+                Job::SincronizarPrecios { candidate, reply } => {
+                    sync_catalog(
+                        self.catalog,
+                        conn,
+                        candidate,
+                        reply,
+                        self.generation,
+                        self.on_change,
+                    );
+                    checkpoint_after_write(conn, self.target, self.readers);
+                }
                 other => self.deferred.push_back(other),
             }
         }
@@ -441,15 +465,39 @@ fn publish(state: &WriterState, pool: Arc<ReadPool>) {
     }
 }
 
-/// Checkpoint `TRUNCATE` del WAL si supera su límite; si un lector lo impide, se reintenta tras
-/// el siguiente trabajo.
-fn checkpoint(storage: &Storage) {
-    match crate::db::checkpoint_if_large(&storage.writer, &storage.target) {
-        Ok(crate::db::Checkpoint::Busy) => {
-            tracing::debug!("agentboard: checkpoint del WAL aplazado por un lector")
+/// Comprueba el WAL entre lotes aunque haya trabajo en cola.
+fn checkpoint_after_write(conn: &Connection, target: &Target, readers: &SharedReaders) {
+    let pool = readers.read().unwrap_or_else(|e| e.into_inner()).clone();
+    match pool.checkpoint_under_pressure(conn, target) {
+        Ok(Checkpoint::Busy) => {
+            tracing::warn!("agentboard: un lector ajeno al pool impide truncar el WAL")
         }
         Ok(_) => {}
         Err(e) => tracing::warn!("agentboard: falló el checkpoint del WAL: {e:#}"),
+    }
+}
+
+/// Intenta truncar un WAL grande durante el reposo. Solo hay temporizador si quedó pendiente.
+fn recv_idle(rx: &Receiver<Job>, storage: &Storage) -> Option<Job> {
+    match rx.try_recv() {
+        Ok(job) => return Some(job),
+        Err(TryRecvError::Disconnected) => return None,
+        Err(TryRecvError::Empty) => {}
+    }
+    loop {
+        match crate::db::checkpoint_if_large(&storage.writer, &storage.target) {
+            Ok(Checkpoint::Busy) => {}
+            Ok(_) => return rx.recv().ok(),
+            Err(e) => {
+                tracing::warn!("agentboard: falló el checkpoint del WAL: {e:#}");
+                return rx.recv().ok();
+            }
+        }
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(job) => return Some(job),
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 
@@ -510,25 +558,17 @@ fn run(
     // Vaciada la caché, la siguiente lectura completa termina la reconstrucción.
     let mut rebuilding = false;
     loop {
-        let job = match deferred.pop_front() {
-            Some(job) => job,
-            None => match rx.recv() {
-                Ok(job) => job,
-                Err(_) => return,
-            },
+        let Some(job) = deferred
+            .pop_front()
+            .or_else(|| recv_idle(&rx, &state.storage))
+        else {
+            return;
         };
         let mut pending = match job {
             Job::Scan(origen) => Pending::Full(origen),
             Job::Rescan(paths) => Pending::Paths(paths),
             Job::SincronizarPrecios { candidate, reply } => {
-                sync_catalog(
-                    &mut state.catalog,
-                    &state.storage.writer,
-                    candidate,
-                    reply,
-                    generation,
-                    &mut *state.on_change,
-                );
+                state.sync_prices(candidate, reply, generation);
                 continue;
             }
             Job::Retencion(r) => {
@@ -562,14 +602,9 @@ fn run(
                 Job::Scan(o) => pending = pending.absorb(Pending::Full(o)),
                 Job::Rescan(paths) => pending = pending.absorb(Pending::Paths(paths)),
                 Job::Retencion(r) => state.retention = r,
-                Job::SincronizarPrecios { candidate, reply } => sync_catalog(
-                    &mut state.catalog,
-                    &state.storage.writer,
-                    candidate,
-                    reply,
-                    generation,
-                    &mut *state.on_change,
-                ),
+                Job::SincronizarPrecios { candidate, reply } => {
+                    state.sync_prices(candidate, reply, generation)
+                }
                 other => later.push_back(other),
             }
         }
@@ -586,6 +621,8 @@ fn run(
             generation,
             deferred: &mut deferred,
             on_change: &mut *state.on_change,
+            target: &state.storage.target,
+            readers: &state.readers,
         };
         let conn = &mut state.storage.writer;
         let result = match &pending {
@@ -601,12 +638,6 @@ fn run(
                 on_done(origen, &stats);
                 if std::mem::take(&mut rebuilding) {
                     tracker.scan_finished(None);
-                }
-                // Con la cola vacía el escritor queda libre: momento de reiniciar el WAL.
-                match rx.try_recv() {
-                    Ok(job) => deferred.push_back(job),
-                    Err(_) if deferred.is_empty() => checkpoint(&state.storage),
-                    Err(_) => {}
                 }
             }
             Err(e) => {
@@ -1096,6 +1127,7 @@ mod tests {
             }
         }
         let mut catalog = CatalogSync::of_current();
+        let readers = readers_of(&writer);
         let mut check = Check {
             inner: Between {
                 rx: &rx,
@@ -1103,6 +1135,8 @@ mod tests {
                 generation: &generation,
                 deferred: &mut deferred,
                 on_change: &mut |_, _| {},
+                target: &fx.target,
+                readers: &readers,
             },
             fx: &fx,
             seen: Vec::new(),

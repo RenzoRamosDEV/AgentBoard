@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 const FILE_NAME: &str = "github-cache.json";
-const TMP_NAME: &str = "github-cache.json.tmp";
+pub(crate) const TMP_NAME: &str = "github-cache.json.tmp";
 
 /// Serializa las escrituras y los borrados del archivo: un guardado que comprobó el modo antes
 /// del cambio a «Solo memoria» termina antes de que el cambio borre el archivo.

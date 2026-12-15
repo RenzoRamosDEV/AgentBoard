@@ -271,12 +271,55 @@ fn parent_dir(path: &Path) -> &Path {
         .unwrap_or_else(|| Path::new("."))
 }
 
+const TEMP_RANDOM_LEN: usize = 8;
+const TEMP_SUFFIX: &str = ".tmp";
+
+fn temp_prefix(path: &Path) -> Result<std::ffi::OsString> {
+    let mut name = path
+        .file_name()
+        .context("ruta de ajustes sin archivo")?
+        .to_owned();
+    name.push(".");
+    Ok(name)
+}
+
+/// Retira los temporales de escritura de este archivo que sobrevivieron a un cierre abrupto.
+pub(crate) fn cleanup_atomic_temps(path: &Path) {
+    let _guard = lock_file();
+    let Ok(prefix) = temp_prefix(path) else {
+        return;
+    };
+    let Some(prefix) = prefix.to_str() else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(parent_dir(path)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let random = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(prefix))
+            .and_then(|name| name.strip_suffix(TEMP_SUFFIX));
+        if random.is_some_and(|s| {
+            s.len() == TEMP_RANDOM_LEN && s.bytes().all(|b| b.is_ascii_alphanumeric())
+        }) && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// El llamador mantiene el bloqueo del archivo hasta que se completa el reemplazo.
 fn write_document(path: &Path, document: &impl Serialize) -> Result<()> {
     let json = serde_json::to_vec_pretty(document)?;
     let dir = parent_dir(path);
     fs::create_dir_all(dir).with_context(|| format!("no se pudo crear {}", dir.display()))?;
-    let mut temporary = tempfile::NamedTempFile::new_in(dir)?;
+    let mut temporary = tempfile::Builder::new()
+        .prefix(&temp_prefix(path)?)
+        .rand_bytes(TEMP_RANDOM_LEN)
+        .suffix(TEMP_SUFFIX)
+        .tempfile_in(dir)?;
     match fs::metadata(path) {
         Ok(metadata) => {
             let permissions = metadata.permissions();

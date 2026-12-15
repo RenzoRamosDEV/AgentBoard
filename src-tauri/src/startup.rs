@@ -4,9 +4,9 @@
 //!
 //! 1. Antes de Tauri: trazas y gancho de fallo fatal ([`install_fatal_hook`]).
 //! 2. En `setup`, en el hilo principal (lo que hace falta para la ventana y la bandeja):
-//!    borrar las bases heredadas, leer los ajustes, abrir la caché (en memoria si no se puede en
-//!    disco, avisando con [`memory_fallback_notice`]) y sus lectores, la bandeja, el panel, el
-//!    hilo de ingesta y el `AppState`.
+//!    borrar las bases heredadas y los temporales de escrituras interrumpidas, leer los ajustes,
+//!    abrir la caché (en memoria si no se puede en disco, avisando con [`memory_fallback_notice`])
+//!    y sus lectores, la bandeja, el panel, el hilo de ingesta y el `AppState`.
 //! 3. En segundo plano, sin retrasar la ventana:
 //!    - hilo `github-token-migration`: mueve el token antiguo de `settings.json` al llavero
 //!      ([`migrate_token_in_background`]); los ajustes ya se leyeron en el paso 2.
@@ -111,12 +111,37 @@ pub fn memory_fallback_notice(
     ))
 }
 
+/// Limpia los restos de reemplazos atómicos antes de lanzar los hilos que escriben esos archivos.
+pub(crate) fn cleanup_atomic_temps(settings: Option<&Path>, data: Option<&Path>) {
+    if let Some(path) = settings {
+        crate::settings::cleanup_atomic_temps(path);
+    }
+    if let Some(dir) = data {
+        for name in [
+            crate::github::cache::TMP_NAME,
+            crate::pricing::source::CACHE_TMP,
+        ] {
+            let path = dir.join(name);
+            if path
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.file_type().is_file())
+            {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 /// Archivo, en la carpeta de datos, donde queda constancia de un fallo fatal.
 pub const FATAL_LOG: &str = "agentboard-error.log";
+const FATAL_LOG_BACKUP: &str = "agentboard-error.log.1";
+const FATAL_LOG_LIMIT: usize = 1024 * 1024;
+static FATAL_LOG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Añade `detail` con fecha a `dir/FATAL_LOG` (creando la carpeta). `None` si no se pudo.
 pub fn write_fatal_log(dir: Option<&Path>, detail: &str) -> Option<PathBuf> {
     let dir = dir?;
+    let _lock = FATAL_LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::create_dir_all(dir).ok()?;
     let path = dir.join(FATAL_LOG);
     let mut file = std::fs::OpenOptions::new()
@@ -125,7 +150,38 @@ pub fn write_fatal_log(dir: Option<&Path>, detail: &str) -> Option<PathBuf> {
         .open(&path)
         .ok()?;
     let now = chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ");
-    writeln!(file, "[{now}] {detail}").ok()?;
+    let prefix = format!("[{now}] ");
+    let available = FATAL_LOG_LIMIT - prefix.len() - 1;
+    let suffix = if detail.len() > available {
+        " [detalle truncado]"
+    } else {
+        ""
+    };
+    let mut end = detail.len().min(available - suffix.len());
+    while !detail.is_char_boundary(end) {
+        end -= 1;
+    }
+    let entry = format!("{prefix}{}{suffix}\n", &detail[..end]);
+    let file_size = file.metadata().ok()?.len();
+    if file_size > (FATAL_LOG_LIMIT - entry.len()) as u64 {
+        drop(file);
+        // Acota también un log creado antes de que existiera la rotación.
+        if file_size > FATAL_LOG_LIMIT as u64 {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .ok()?
+                .set_len(FATAL_LOG_LIMIT as u64)
+                .ok()?;
+        }
+        std::fs::rename(&path, dir.join(FATAL_LOG_BACKUP)).ok()?;
+        file = std::fs::OpenOptions::new()
+            .create_new(true)
+            .append(true)
+            .open(&path)
+            .ok()?;
+    }
+    file.write_all(entry.as_bytes()).ok()?;
     Some(path)
 }
 
@@ -206,6 +262,80 @@ mod tests {
     use std::time::Duration;
 
     const WAIT: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn el_log_fatal_rota_antes_de_superar_un_mib() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join(FATAL_LOG);
+        let backup = dir.path().join("agentboard-error.log.1");
+        let limit = 1024 * 1024;
+        let full = vec![b'a'; limit];
+        std::fs::write(&log, &full).unwrap();
+        std::fs::write(&backup, b"rotacion antigua").unwrap();
+
+        assert_eq!(
+            write_fatal_log(Some(dir.path()), "error nuevo"),
+            Some(log.clone())
+        );
+        eprintln!("log tras append: {} bytes", log.metadata().unwrap().len());
+        assert!(log.metadata().unwrap().len() <= limit as u64);
+        assert_eq!(std::fs::read(&backup).unwrap(), full);
+        assert!(std::fs::read_to_string(&log)
+            .unwrap()
+            .ends_with("error nuevo\n"));
+
+        write_fatal_log(Some(dir.path()), &"á".repeat(limit)).unwrap();
+        let oversized = std::fs::read_to_string(&log).unwrap();
+        assert!(oversized.len() <= limit);
+        assert!(oversized.ends_with("\n"));
+        assert!(std::fs::read_to_string(&backup)
+            .unwrap()
+            .ends_with("error nuevo\n"));
+        eprintln!(
+            "log truncado: {} bytes, copia: {} bytes",
+            oversized.len(),
+            backup.metadata().unwrap().len()
+        );
+
+        std::fs::write(&log, vec![b'x'; limit + 1]).unwrap();
+        write_fatal_log(Some(dir.path()), "tras actualizar").unwrap();
+        assert_eq!(backup.metadata().unwrap().len(), limit as u64);
+        assert!(std::fs::read_to_string(&log)
+            .unwrap()
+            .ends_with("tras actualizar\n"));
+    }
+
+    #[test]
+    fn limpia_solo_los_temporales_propios_en_su_carpeta() {
+        let config = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let settings = config.path().join("settings.json");
+        let owned = [
+            config.path().join("settings.json.Abc123xY.tmp"),
+            data.path().join("github-cache.json.tmp"),
+            data.path().join("pricing-cache.json.tmp"),
+        ];
+        let kept = [
+            settings.clone(),
+            config.path().join(".tmpAbc123"),
+            config.path().join("settings.json.Abc123x.tmp"),
+            config.path().join("settings.json.Abc_23xY.tmp"),
+            config.path().join("pricing-cache.json.tmp"),
+            data.path().join("settings.json.Abc123xY.tmp"),
+            data.path().join("github-cache.json.tmp.bak"),
+            data.path().join("pricing-cache.json"),
+        ];
+        for path in owned.iter().chain(&kept) {
+            std::fs::write(path, b"fixture").unwrap();
+        }
+        cleanup_atomic_temps(Some(&settings), Some(data.path()));
+        assert!(owned.iter().all(|p| !p.exists()));
+        assert!(kept.iter().all(|p| std::fs::read(p).unwrap() == b"fixture"));
+        // Los nombres exactos tampoco autorizan a borrar un directorio.
+        std::fs::create_dir(&owned[2]).unwrap();
+        cleanup_atomic_temps(Some(&settings), Some(data.path()));
+        assert!(owned[2].is_dir());
+    }
 
     #[derive(Debug, PartialEq)]
     enum Step {

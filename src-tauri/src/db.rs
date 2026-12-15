@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 /// Migraciones en orden; la versión aplicada se guarda en `PRAGMA user_version`.
@@ -347,11 +347,15 @@ pub fn is_corruption(e: &anyhow::Error) -> bool {
     })
 }
 
-/// Conexiones de solo lectura para la interfaz, la bandeja y los avisos: no esperan al escritor
-/// (archivo en WAL: ven el último lote confirmado) o esperan como mucho a un lote (memoria
-/// compartida: `unlock_notify`), y nunca ven un lote a medias.
+/// Conexiones de solo lectura para la interfaz, la bandeja y los avisos. En WAL ven el último
+/// lote confirmado mientras el escritor trabaja, con una pausa de admisión al truncar bajo
+/// presión. En memoria compartida esperan a que se confirme el lote (`unlock_notify`).
 pub struct ReadPool {
     conns: Vec<Mutex<Connection>>,
+    // El escritor cierra la entrada antes de esperar a las consultas en curso. Así una cadena de
+    // lecturas solapadas no mantiene vivo el WAL indefinidamente.
+    admission: Mutex<()>,
+    active: RwLock<()>,
 }
 
 impl ReadPool {
@@ -367,24 +371,40 @@ impl ReadPool {
                 Ok(Mutex::new(conn))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { conns })
+        Ok(Self {
+            conns,
+            admission: Mutex::new(()),
+            active: RwLock::new(()),
+        })
     }
 
     /// Ejecuta `f` con el primer lector libre o, si están todos ocupados, esperando al primero.
     pub fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        for conn in &self.conns {
-            if let Ok(guard) = conn.try_lock() {
-                return f(&guard);
-            }
-        }
-        let first = self
-            .conns
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("sin lectores"))?;
-        let guard = first
-            .lock()
-            .map_err(|e| anyhow::anyhow!("lector envenenado: {e}"))?;
+        let guard = match self.conns.iter().find_map(|conn| conn.try_lock().ok()) {
+            Some(guard) => guard,
+            None => self.conns[0]
+                .lock()
+                .map_err(|e| anyhow::anyhow!("lector envenenado: {e}"))?,
+        };
+        let admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _active = self.active.read().unwrap_or_else(|e| e.into_inner());
+        drop(admission);
         f(&guard)
+    }
+
+    /// Si el WAL alcanza el umbral entre lotes, deja terminar las consultas activas y lo trunca
+    /// antes del siguiente lote. Las consultas nuevas esperan en sus propios hilos.
+    pub fn checkpoint_under_pressure(
+        &self,
+        conn: &Connection,
+        target: &Target,
+    ) -> Result<Checkpoint> {
+        if wal_size(target) < WAL_PRESSURE_BYTES {
+            return Ok(Checkpoint::NotNeeded);
+        }
+        let _admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _quiet = self.active.write().unwrap_or_else(|e| e.into_inner());
+        truncate_wal(conn)
     }
 }
 
@@ -412,8 +432,9 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
         let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "cache_size", -65_536)?;
-        // El WAL no crece sin límite (tras cada checkpoint se recorta) y el arranque siguiente no
-        // tiene que recorrer uno de decenas de MiB para recuperarlo.
+        // PASSIVE periódico en COMMIT. El límite se aplica al reutilizar el WAL, y el pool
+        // fuerza un hueco entre lecturas si los checkpoints pasivos no permiten reiniciarlo.
+        conn.pragma_update(None, "wal_autocheckpoint", 1_000)?;
         conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         let _: i64 = conn.query_row(&format!("PRAGMA mmap_size={MMAP_SIZE}"), [], |r| r.get(0))?;
     } else {
@@ -424,7 +445,7 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
     // que el escritor inserta sin disparadores. El escritor además rechaza él los registros de una
     // sesión inexistente (`ingest::Writer`), así que el resultado no depende de este PRAGMA.
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.busy_timeout(WRITE_WAIT)?;
     // La ingesta reutiliza ~16 sentencias y las consultas otras tantas (rusqlite trae 16).
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     Ok(())
@@ -432,36 +453,42 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
 
 /// Bytes del WAL que se conservan tras un checkpoint.
 const JOURNAL_SIZE_LIMIT: i64 = 8 * 1024 * 1024;
-/// Espera máxima del checkpoint `TRUNCATE` por los lectores: el escritor no se bloquea más.
-const CHECKPOINT_WAIT: Duration = Duration::from_millis(100);
+/// Umbral entre transacciones: una transacción en curso puede añadir sus propias páginas al WAL.
+const WAL_PRESSURE_BYTES: u64 = 32 * 1024 * 1024;
+const WRITE_WAIT: Duration = Duration::from_secs(5);
 
-/// Resultado de `checkpoint_if_large`.
+/// Resultado de un intento de checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checkpoint {
     /// En memoria o con el WAL por debajo de su límite.
     NotNeeded,
     /// WAL copiado a la base y truncado.
     Done,
-    /// Un lector lo impidió; se reintenta tras el siguiente trabajo.
+    /// Un lector lo impidió; se reintenta en el siguiente hueco.
     Busy,
 }
 
-/// Con la caché en disco y el `-wal` por encima de `JOURNAL_SIZE_LIMIT`, `wal_checkpoint(TRUNCATE)`
-/// esperando como mucho `CHECKPOINT_WAIT` a los lectores. Con un lector siempre activo el
-/// autocheckpoint (PASSIVE) no reinicia el WAL, que crece y frena las lecturas.
+/// Aprovecha el reposo del escritor para truncar el WAL grande si no hay lectores activos.
 pub fn checkpoint_if_large(conn: &Connection, target: &Target) -> Result<Checkpoint> {
-    let Target::File(path) = target else {
-        return Ok(Checkpoint::NotNeeded);
-    };
-    let wal = std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len());
-    if wal <= JOURNAL_SIZE_LIMIT as u64 {
+    if wal_size(target) <= JOURNAL_SIZE_LIMIT as u64 {
         return Ok(Checkpoint::NotNeeded);
     }
-    conn.busy_timeout(CHECKPOINT_WAIT)?;
+    truncate_wal(conn)
+}
+
+fn wal_size(target: &Target) -> u64 {
+    let Target::File(path) = target else { return 0 };
+    let mut name = path.as_os_str().to_owned();
+    name.push("-wal");
+    std::fs::metadata(name).map_or(0, |m| m.len())
+}
+
+fn truncate_wal(conn: &Connection) -> Result<Checkpoint> {
+    conn.busy_timeout(Duration::ZERO)?;
     let result = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
         r.get::<_, i64>(0)
     });
-    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.busy_timeout(WRITE_WAIT)?;
     Ok(match result? {
         0 => Checkpoint::Done,
         _ => Checkpoint::Busy,
@@ -1267,6 +1294,72 @@ mod tests {
         assert_eq!(
             checkpoint_if_large(&storage.writer, &storage.target).unwrap(),
             Checkpoint::NotNeeded
+        );
+    }
+
+    #[test]
+    fn el_wal_no_se_acumula_con_trabajo_y_lectores_continuos() {
+        let (_dir, storage, path) = disk_with_junk();
+        storage.writer.execute_batch(BIG_TX).unwrap();
+        let pool = std::sync::Arc::new(storage.readers(2).unwrap());
+        let (ready, active) = std::sync::mpsc::sync_channel(0);
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let pool = pool.clone();
+            let finished = finished.clone();
+            std::thread::spawn(move || {
+                pool.with(|conn| {
+                    conn.execute_batch("BEGIN")?;
+                    let _: i64 = conn.query_row("SELECT COUNT(*) FROM junk", [], |r| r.get(0))?;
+                    ready.send(())?;
+                    // La consulta solapa los lotes hasta que el escritor pide un hueco. Si no
+                    // hay coordinación, mantiene fijado el WAL durante toda la tanda.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                    while !finished.load(Ordering::Acquire) && pool.admission.try_lock().is_ok() {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "el escritor no avanzó"
+                        );
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    conn.execute_batch("COMMIT")?;
+                    Ok(())
+                })
+                .unwrap();
+            })
+        };
+        active.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut peak = 0;
+        let mut truncated = 0;
+        for _ in 0..12 {
+            storage
+                .writer
+                .execute("UPDATE junk SET b = randomblob(65536)", [])
+                .unwrap();
+            peak = peak.max(wal_len(&path));
+            match pool
+                .checkpoint_under_pressure(&storage.writer, &storage.target)
+                .unwrap()
+            {
+                Checkpoint::Done => {
+                    assert_eq!(wal_len(&path), 0);
+                    truncated += 1;
+                }
+                Checkpoint::NotNeeded => {}
+                Checkpoint::Busy => panic!("el pool debía liberar todas sus lecturas"),
+            }
+        }
+        finished.store(true, Ordering::Release);
+        reader.join().unwrap();
+        eprintln!("WAL máximo bajo contención: {peak} bytes");
+        assert!(peak <= 48 * 1024 * 1024);
+        assert!((1..12).contains(&truncated), "{truncated} truncados");
+        assert_eq!(
+            pool.with(
+                |c| Ok(c.query_row("SELECT COUNT(*) FROM junk", [], |r| r.get::<_, i64>(0))?)
+            )
+            .unwrap(),
+            160
         );
     }
 }

@@ -60,7 +60,7 @@ fn refreshes(
     (guard, session): &(LiveFile, String),
     round: usize,
     after: &dyn Fn(),
-    checkpoint: Option<&db::Target>,
+    checkpoint: Option<(&db::Target, &db::ReadPool)>,
 ) -> Result<(Vec<Duration>, usize)> {
     let mut times = Vec::with_capacity(args.repeat);
     let mut records = 0;
@@ -75,16 +75,20 @@ fn refreshes(
         drop(f);
         let t = Instant::now();
         let stats = ingest::scan_all(conn, providers)?;
-        times.push(t.elapsed());
         records += stats.records;
-        // Como el hilo de ingesta: con el escritor libre, el WAL grande se trunca.
-        if let Some(target) = checkpoint {
-            let _ = match db::checkpoint_if_large(conn, target)? {
+        // Como el hilo de ingesta: aplica el umbral entre escrituras y aprovecha el reposo.
+        if let Some((target, pool)) = checkpoint {
+            let result = match pool.checkpoint_under_pressure(conn, target)? {
+                db::Checkpoint::NotNeeded => db::checkpoint_if_large(conn, target)?,
+                result => result,
+            };
+            let _ = match result {
                 db::Checkpoint::Done => CHECKPOINTS_DONE.fetch_add(1, Ordering::Relaxed),
                 db::Checkpoint::Busy => CHECKPOINTS_BUSY.fetch_add(1, Ordering::Relaxed),
                 db::Checkpoint::NotNeeded => 0,
             };
         }
+        times.push(t.elapsed());
         after();
     }
     Ok((times, records))
@@ -159,7 +163,7 @@ fn wal_bytes(target: &db::Target) -> Option<u64> {
 }
 
 /// Refrescos del escritor sin lecturas y con lecturas a la vez: el Resumen en bucle (`loop`) o
-/// un Resumen por aviso, como la interfaz (`ui`). Con la caché en disco no deberían esperarse.
+/// un Resumen por aviso, como la interfaz (`ui`).
 fn contention(
     conn: &mut Connection,
     target: &db::Target,
@@ -167,7 +171,9 @@ fn contention(
     args: &common::Args,
 ) -> Result<()> {
     let live = live_file(args)?;
-    let (alone, _) = refreshes(conn, providers, args, &live, 0, &|| {}, Some(target))?;
+    let pool = std::sync::Arc::new(db::ReadPool::open(target, db::ReadPool::SIZE)?);
+    let checkpoint = Some((target, pool.as_ref()));
+    let (alone, _) = refreshes(conn, providers, args, &live, 0, &|| {}, checkpoint)?;
     let wal_alone = wal_bytes(target);
     let ckpt_alone = (
         CHECKPOINTS_DONE.swap(0, Ordering::Relaxed),
@@ -175,7 +181,6 @@ fn contention(
     );
     // Tras la tanda sin lecturas, para que antes y después difieran solo en la tanda con lecturas.
     let summary_before = cold_summary(target)?;
-    let pool = std::sync::Arc::new(db::ReadPool::open(target, db::ReadPool::SIZE)?);
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     // Avisos como `data:changed`: por el notificador real (como mucho uno por segundo).
     let (notice_tx, notice_rx) = std::sync::mpsc::channel::<()>();
@@ -227,7 +232,7 @@ fn contention(
         };
         notifier.send(generation.get(), touched);
     };
-    let busy = refreshes(conn, providers, args, &live, 1, &notify, Some(target));
+    let busy = refreshes(conn, providers, args, &live, 1, &notify, checkpoint);
     drop(notifier);
     stop.store(true, std::sync::atomic::Ordering::Relaxed);
     let (summaries, summary_times) = reader

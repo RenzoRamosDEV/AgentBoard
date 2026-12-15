@@ -51,10 +51,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             db::remove_legacy_db();
+            let settings_path = settings::default_path();
+            startup::cleanup_atomic_temps(settings_path.as_deref(), db::data_dir().as_deref());
             // Los ajustes se leen antes de que la migración del token reescriba el archivo.
             let loaded = settings::load();
             let memory_only = loaded.memory_only;
-            if let Some(path) = settings::default_path() {
+            if let Some(path) = settings_path {
                 startup::migrate_token_in_background(
                     Arc::new(github::secrets::KeyringStore::default()),
                     path,

@@ -1,9 +1,11 @@
 //! Bandeja del sistema: menú con el gasto de hoy y las acciones «Panel de hoy»,
 //! «Mostrar AgentBoard» y «Salir», y el panel emergente (ventana `panel`) con la UI
 //! real de AgentBoard, al estilo de los applets: se abre pegado al cursor desde el
-//! menú y se esconde al perder el foco (ver `on_window_event` en `lib.rs`). El menú
-//! se reconstruye tras cada escaneo, que es cuando cambian los datos.
+//! menú y se esconde al perder el foco (ver `on_window_event` en `lib.rs`). El panel se
+//! crea la primera vez que se pide, con su propia página (`tray.html`). El menú se
+//! reconstruye tras cada escaneo, que es cuando cambian los datos.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::{Emitter, Manager, Wry};
@@ -59,14 +61,79 @@ pub fn show_main(app: tauri::AppHandle) {
     }
 }
 
-/// Abre el panel emergente junto al cursor (el clic viene del menú de la bandeja)
-/// y lo enfoca; al perder el foco se esconde solo.
+/// Panel en construcción: los clics que lleguen mientras tanto no crean otro.
+static PANEL_CREATING: AtomicBool = AtomicBool::new(false);
+
+/// Abre el panel emergente junto al cursor (el clic viene del menú de la bandeja) y lo
+/// enfoca; al perder el foco se esconde solo. La primera vez lo crea.
 pub fn show_panel(app: &tauri::AppHandle) {
-    let Some(panel) = app.get_webview_window(PANEL) else {
-        return;
-    };
-    position_panel(app, &panel);
-    set_webview_visible(&panel, true);
+    request_panel(
+        app.get_webview_window(PANEL),
+        &PANEL_CREATING,
+        |panel| reveal_panel(app, &panel),
+        || {
+            let app = app.clone();
+            // WebView2 se bloquea si se crea una ventana desde un evento en el hilo de la
+            // interfaz: se crea desde otro hilo y Tauri la construye en el suyo.
+            let spawned = std::thread::Builder::new()
+                .name("tray-panel".into())
+                .spawn(move || {
+                    finish_panel(&PANEL_CREATING, build_panel(&app), |panel| {
+                        reveal_panel(&app, &panel)
+                    })
+                });
+            if let Err(e) = spawned {
+                PANEL_CREATING.store(false, Ordering::SeqCst);
+                tracing::warn!("agentboard: no se pudo crear el panel de la bandeja: {e}");
+            }
+        },
+    );
+}
+
+/// Enseña el panel si ya existe; si no, pide crearlo (`create`) salvo que ya se esté creando.
+fn request_panel<P>(
+    existing: Option<P>,
+    creating: &AtomicBool,
+    reveal: impl FnOnce(P),
+    create: impl FnOnce(),
+) {
+    if let Some(panel) = existing {
+        reveal(panel);
+    } else if !creating.swap(true, Ordering::SeqCst) {
+        create();
+    }
+}
+
+/// Fin de la creación del panel: se puede volver a pedir y, si se creó, se enseña.
+fn finish_panel<P, E: std::fmt::Display>(
+    creating: &AtomicBool,
+    built: Result<P, E>,
+    reveal: impl FnOnce(P),
+) {
+    creating.store(false, Ordering::SeqCst);
+    match built {
+        Ok(panel) => reveal(panel),
+        Err(e) => tracing::warn!("agentboard: no se pudo crear el panel de la bandeja: {e}"),
+    }
+}
+
+/// Ventana del panel, como un applet: sin bordes, encima de todo y fuera de la barra de
+/// tareas. Nace oculta y `reveal_panel` la coloca y la enseña.
+fn build_panel(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    tauri::WebviewWindowBuilder::new(app, PANEL, tauri::WebviewUrl::App("tray.html".into()))
+        .title("AgentBoard — Hoy")
+        .inner_size(360.0, 480.0)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .visible(false)
+        .build()
+}
+
+fn reveal_panel(app: &tauri::AppHandle, panel: &tauri::WebviewWindow) {
+    position_panel(app, panel);
+    set_webview_visible(panel, true);
     let _ = panel.show();
     let _ = panel.set_focus();
     // El panel se refresca nada más abrirse, sin esperar a su recarga periódica.
@@ -152,6 +219,81 @@ fn axis_origin(cursor: i32, size: i32, start: i32, len: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    /// Doble del panel: cuenta cuántas veces se enseña y se crea.
+    #[derive(Default)]
+    struct FakeHost {
+        shown: Cell<u32>,
+        created: Cell<u32>,
+    }
+
+    #[test]
+    fn panel_existente_se_ensena_sin_crearlo() {
+        let host = FakeHost::default();
+        let creating = AtomicBool::new(false);
+        request_panel(
+            Some(()),
+            &creating,
+            |_| host.shown.set(host.shown.get() + 1),
+            || host.created.set(host.created.get() + 1),
+        );
+        assert_eq!((host.shown.get(), host.created.get()), (1, 0));
+        assert!(!creating.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn sin_panel_se_crea_una_sola_vez_aunque_lleguen_varios_clics() {
+        let host = FakeHost::default();
+        let creating = AtomicBool::new(false);
+        for _ in 0..3 {
+            request_panel(
+                None::<()>,
+                &creating,
+                |_| host.shown.set(host.shown.get() + 1),
+                || host.created.set(host.created.get() + 1),
+            );
+        }
+        assert_eq!((host.shown.get(), host.created.get()), (0, 1));
+        assert!(creating.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn al_terminar_de_crearlo_se_ensena_y_se_puede_volver_a_pedir() {
+        let creating = AtomicBool::new(true);
+        let shown = Cell::new(0);
+        finish_panel(&creating, Ok::<_, &str>(()), |_| shown.set(shown.get() + 1));
+        assert_eq!(shown.get(), 1);
+        assert!(!creating.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn si_falla_la_creacion_se_puede_volver_a_intentar() {
+        let creating = AtomicBool::new(true);
+        let shown = Cell::new(0);
+        finish_panel(&creating, Err::<(), _>("sin webview"), |_| {
+            shown.set(shown.get() + 1)
+        });
+        assert_eq!(shown.get(), 0);
+        assert!(!creating.load(Ordering::SeqCst));
+        let created = Cell::new(0);
+        request_panel(
+            None::<()>,
+            &creating,
+            |_| {},
+            || created.set(created.get() + 1),
+        );
+        assert_eq!(created.get(), 1);
+    }
+
+    #[test]
+    fn el_panel_no_se_crea_al_arrancar() {
+        let lib = include_str!("lib.rs");
+        assert!(
+            !lib.contains("WebviewWindowBuilder"),
+            "el panel se crea bajo demanda en tray.rs"
+        );
+    }
 
     #[test]
     fn gasto_de_hoy_con_dos_decimales() {

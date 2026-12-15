@@ -76,23 +76,7 @@ pub fn run() {
             // Bandeja del sistema: tooltip con el gasto del mes y menú con el de hoy.
             let tray = build_tray(app.handle())?;
 
-            // Panel emergente de la bandeja, como un applet: oculto hasta que se pide
-            // desde el menú, y se esconde solo al perder el foco.
-            let panel = tauri::WebviewWindowBuilder::new(
-                app,
-                tray::PANEL,
-                tauri::WebviewUrl::App("index.html?panel=1".into()),
-            )
-            .title("AgentBoard — Hoy")
-            .inner_size(360.0, 480.0)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .visible(false)
-            .build()?;
-            // WebView2 la crea visible aunque la ventana esté oculta: sin esto pinta sin parar.
-            visibility::set_webview_visible(&panel, false);
+            // El panel emergente de la bandeja se crea la primera vez que se pide (`tray::show_panel`).
 
             // Refresca la bandeja (tooltip y menú) y los avisos de presupuesto: al terminar el
             // escaneo inicial y con cada `data:changed` (como mucho uno por segundo).

@@ -200,7 +200,7 @@ Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRI
 | GitHub Copilot CLI | `~/.copilot/session-state/*/events.jsonl` (o `$COPILOT_HOME`) |
 | Cursor CLI | `~/.cursor/projects/*/agent-transcripts/*/*.jsonl` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.jsonl` (o `$GEMINI_CLI_HOME`) |
-| Muse Code (Meta) | `~/.local/share/muse/sessions/AAAA/MM/DD/<id>/session.jsonl` y sus `subagent/*/session.jsonl` (o `$XDG_DATA_HOME/muse/sessions`); en Windows se busca en `%USERPROFILE%\.local\share\muse\sessions` (ruta no documentada por Meta). Si el log no trae el modelo, las llamadas quedan como `muse-code-unknown`, sin precio |
+| Muse Code (Meta) | `~/.local/share/muse/sessions/AAAA/MM/DD/<id>/session.jsonl` y sus `subagent/*/session.jsonl` (o `$XDG_DATA_HOME/muse/sessions`); en Windows se busca en `%USERPROFILE%\.local\share\muse\sessions` y después en `%APPDATA%\muse\sessions` y `%LOCALAPPDATA%\muse\sessions` (rutas no documentadas por Meta). Si el log no trae el modelo, las llamadas quedan como `muse-code-unknown`, sin precio |
 | OpenCode | `opencode.db` en la carpeta de datos de OpenCode: `~/.local/share/opencode/` (Linux), `~/Library/Application Support/opencode/` (macOS), `%APPDATA%\opencode\` (Windows) |
 
 Un agente aparece en la lista si está instalado, aunque aún no tenga sesiones; sus datos salen

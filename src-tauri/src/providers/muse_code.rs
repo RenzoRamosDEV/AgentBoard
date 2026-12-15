@@ -8,12 +8,16 @@
 //! es JSON cuenta como error sin cortar el archivo.
 //!
 //! Documentación oficial de Meta (<https://dev.meta.ai/docs/cookbook/deterministic-replay>):
-//! - Ruta de las sesiones en Linux y macOS (la de Windows no está documentada: se supone la
-//!   misma relativa al home, como OpenCode, y también se respeta `XDG_DATA_HOME`).
+//! - Ruta de las sesiones en Linux y macOS. La de Windows no está documentada: se busca la
+//!   misma relativa al home (también se respeta `XDG_DATA_HOME`) y, después, en las carpetas de
+//!   datos del sistema, `%APPDATA%\muse\sessions` y `%LOCALAPPDATA%\muse\sessions` (como
+//!   OpenCode con su `data_dir`). En Linux esas carpetas son la ruta XDG y no se repiten.
 //! - Cada línea es `{sequence, recorded_at, record_type, durability, payload_type, payload}`;
 //!   los eventos de ejecución llevan `payload.kind == "run"` y `payload.event`.
 //! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens`. Se
-//!   supone, como en OpenAI, que `input_tokens` incluye lo servido desde caché.
+//!   supone, como en OpenAI, que `input_tokens` incluye lo servido desde caché y se resta; si
+//!   `cached_tokens` supera a `input_tokens`, no puede estar incluido: vienen aparte y
+//!   `input_tokens` se deja tal cual. Sin `cached_tokens` cuenta como 0.
 //! - `/quit` escribe `session.end`; `session_retention_days` borra sesiones y
 //!   `--no-session-log` no escribe nada. El formato cambió dentro de la serie 1.4.x.
 //!
@@ -95,10 +99,18 @@ impl MuseCode {
     }
 }
 
-pub(crate) fn default_roots(xdg_data_home: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn default_roots(
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    data_local_dir: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let sessions = |d: PathBuf| d.join("muse").join("sessions");
     super::unique_roots([
-        xdg_data_home.map(|d| d.join("muse").join("sessions")),
-        home.map(|h| h.join(".local").join("share").join("muse").join("sessions")),
+        xdg_data_home.map(sessions),
+        home.map(|h| sessions(h.join(".local").join("share"))),
+        data_dir.map(sessions),
+        data_local_dir.map(sessions),
     ])
 }
 
@@ -275,6 +287,7 @@ impl FileState {
 
     fn model_call(&mut self, usage: &Value, rec: &Value, ts: i64) -> Record {
         let cached = tokens(usage, "cached_tokens");
+        let input = tokens(usage, "input_tokens");
         let message_id = self.message_id(rec);
         self.last_call = Some(message_id.clone());
         Record::Call(CallRec {
@@ -282,7 +295,11 @@ impl FileState {
             session_id: self.session_id.clone(),
             ts,
             model: self.model.clone().unwrap_or_else(|| UNKNOWN_MODEL.into()),
-            input_tokens: (tokens(usage, "input_tokens") - cached).max(0),
+            input_tokens: if cached > input {
+                input
+            } else {
+                input - cached
+            },
             output_tokens: tokens(usage, "output_tokens"),
             cache_read: cached,
             is_sidechain: self.is_subagent,
@@ -330,7 +347,12 @@ impl Provider for MuseCode {
         if let Some(r) = &self.roots {
             return r.clone();
         }
-        default_roots(super::env_path("XDG_DATA_HOME"), dirs::home_dir())
+        default_roots(
+            super::env_path("XDG_DATA_HOME"),
+            dirs::home_dir(),
+            dirs::data_dir(),
+            dirs::data_local_dir(),
+        )
     }
 
     fn installed(&self) -> bool {

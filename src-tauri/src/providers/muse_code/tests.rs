@@ -117,9 +117,14 @@ fn identidad_del_agente() {
 }
 
 #[test]
-fn raices_con_xdg_data_home_primero_y_luego_home() {
+fn raices_xdg_home_y_despues_las_carpetas_de_datos_de_windows() {
     assert_eq!(
-        default_roots(Some(p("/xdg")), Some(p("/h"))),
+        default_roots(
+            Some(p("/xdg")),
+            Some(p("/h")),
+            Some(p("/roaming")),
+            Some(p("/local"))
+        ),
         vec![
             p("/xdg").join("muse").join("sessions"),
             p("/h")
@@ -127,14 +132,41 @@ fn raices_con_xdg_data_home_primero_y_luego_home() {
                 .join("share")
                 .join("muse")
                 .join("sessions"),
+            p("/roaming").join("muse").join("sessions"),
+            p("/local").join("muse").join("sessions"),
         ]
+    );
+}
+
+#[test]
+fn raices_solo_con_las_carpetas_de_datos() {
+    assert_eq!(
+        default_roots(None, None, None, Some(p("/local"))),
+        vec![p("/local").join("muse").join("sessions")]
+    );
+    assert_eq!(
+        default_roots(None, None, Some(p("/roaming")), None),
+        vec![p("/roaming").join("muse").join("sessions")]
+    );
+}
+
+#[test]
+fn en_linux_las_carpetas_de_datos_coinciden_con_la_xdg_y_no_se_repiten() {
+    let share = p("/h").join(".local").join("share");
+    assert_eq!(
+        default_roots(None, Some(p("/h")), Some(share.clone()), Some(share)),
+        vec![p("/h")
+            .join(".local")
+            .join("share")
+            .join("muse")
+            .join("sessions")]
     );
 }
 
 #[test]
 fn raices_sin_xdg_usan_la_ruta_xdg_por_defecto_del_home() {
     assert_eq!(
-        default_roots(None, Some(p("/h"))),
+        default_roots(None, Some(p("/h")), None, None),
         vec![p("/h")
             .join(".local")
             .join("share")
@@ -146,16 +178,21 @@ fn raices_sin_xdg_usan_la_ruta_xdg_por_defecto_del_home() {
 #[test]
 fn raices_sin_home_ni_xdg() {
     assert_eq!(
-        default_roots(Some(p("/xdg")), None),
+        default_roots(Some(p("/xdg")), None, None, None),
         vec![p("/xdg").join("muse").join("sessions")]
     );
-    assert!(default_roots(None, None).is_empty());
+    assert!(default_roots(None, None, None, None).is_empty());
 }
 
 #[test]
 fn raices_sin_duplicados() {
     assert_eq!(
-        default_roots(Some(p("/h").join(".local").join("share")), Some(p("/h"))),
+        default_roots(
+            Some(p("/h").join(".local").join("share")),
+            Some(p("/h")),
+            None,
+            None
+        ),
         vec![p("/h")
             .join(".local")
             .join("share")
@@ -307,27 +344,27 @@ fn tokens_de_model_completed_con_cache() {
     );
 }
 
+/// `input_tokens` incluye la caché salvo que la caché la supere: entonces vienen aparte.
 #[test]
-fn cache_igual_o_mayor_que_la_entrada_no_da_entrada_negativa() {
+fn la_cache_se_resta_de_la_entrada_solo_si_cabe_en_ella() {
     let m = MuseCode::default();
-    let c = calls(&parse(
-        &m,
-        &session_path(),
-        &official(1, US, completed(usage(100, 1, 100))),
-    ));
-    assert_eq!((c[0].input_tokens, c[0].cache_read), (0, 100));
-    let c = calls(&parse(
-        &m,
-        &session_path(),
-        &official(2, US, completed(usage(100, 1, 101))),
-    ));
-    assert_eq!((c[0].input_tokens, c[0].cache_read), (0, 101));
-    let c = calls(&parse(
-        &m,
-        &session_path(),
-        &official(3, US, completed(usage(100, 1, 99))),
-    ));
-    assert_eq!((c[0].input_tokens, c[0].cache_read), (1, 99));
+    let tokens = |seq: i64, usage: Value| {
+        let c = calls(&parse(
+            &m,
+            &session_path(),
+            &official(seq, US, completed(usage)),
+        ));
+        (c[0].input_tokens, c[0].cache_read)
+    };
+    assert_eq!(tokens(1, usage(100, 1, 99)), (1, 99), "menor: incluida");
+    assert_eq!(tokens(2, usage(100, 1, 100)), (0, 100), "igual: incluida");
+    assert_eq!(tokens(3, usage(100, 1, 101)), (100, 101), "mayor: aparte");
+    assert_eq!(tokens(4, usage(100, 1, 0)), (100, 0), "sin caché");
+    assert_eq!(
+        tokens(5, json!({"input_tokens": 100, "output_tokens": 1})),
+        (100, 0),
+        "sin el campo"
+    );
 }
 
 #[test]
@@ -934,7 +971,7 @@ fn count(conn: &rusqlite::Connection, sql: &str) -> i64 {
 #[test]
 fn ingesta_recorre_carpetas_de_fecha_y_subagentes() {
     let home = tempfile::tempdir().unwrap();
-    let root = default_roots(None, Some(home.path().to_path_buf())).remove(0);
+    let root = default_roots(None, Some(home.path().to_path_buf()), None, None).remove(0);
     write_session(
         &root,
         &format!("2026/12/15/{SID}/session.jsonl"),

@@ -19,8 +19,10 @@ describe("entrada propia del panel de la bandeja", () => {
 
   it("el panel pinta solo TrayWindow y la ventana principal ya no lo importa", () => {
     const tray = read("../main.tsx");
-    expect(tray).toMatch(/<TrayWindow \/>/);
+    expect(tray).toMatch(/<TrayWindow\b[^>]*\/>/);
     expect(tray).toMatch(/reflectVisibility\(document\)/);
+    // Solo carga el idioma activo, igual que la ventana principal.
+    expect(tray).toMatch(/bootLanguage\(/);
     expect(tray).not.toMatch(/app\/Root|app\/App/);
     const main = read("../../main.tsx");
     expect(main).not.toMatch(/TrayWindow|panel=1/);

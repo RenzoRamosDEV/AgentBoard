@@ -1,15 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "@fontsource/geist-sans/400.css";
-import "@fontsource/geist-sans/500.css";
-import "@fontsource/geist-sans/600.css";
-import "@fontsource/geist-mono/400.css";
-import "@fontsource/geist-mono/500.css";
-import "@fontsource/geist-mono/600.css";
-import App from "./app/Root";
+import App, { browserStorage } from "./app/Root";
+import { api } from "./lib/api";
+import { loadLanguage, resolveLang, setLang, storedLang } from "./lib/i18n";
 import { reflectVisibility } from "./lib/live";
 import { TrayWindow } from "./tray/TrayWindow";
 import { RootBoundary } from "./components/ErrorBoundary";
+import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/app.css";
 
@@ -29,7 +26,17 @@ async function start() {
   const isPanel = params.get("panel") === "1";
   // `?perf=1` en la build `perf`: el arnés mide la app y deja los resultados en el documento.
   const harness = import.meta.env.VITE_MOCK === "1" && params.get("perf") === "1" ? await import("./dev/perfHarness") : null;
-  const app = <RootBoundary>{isPanel ? <TrayWindow /> : <App />}</RootBoundary>;
+  const storage = browserStorage();
+  const settings = await api.settings().catch(() => null);
+  const preferred = resolveLang(settings?.language ?? storedLang(storage));
+  const lang = await loadLanguage(preferred).then(() => preferred, () => "es" as const);
+  setLang(lang);
+  document.documentElement.lang = lang;
+  const app = (
+    <RootBoundary>
+      {isPanel ? <TrayWindow initialLang={lang} initialSettings={settings} /> : <App initialSettings={settings} initialLang={lang} storage={storage} />}
+    </RootBoundary>
+  );
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>{harness ? harness.profiled(app) : app}</React.StrictMode>,
   );

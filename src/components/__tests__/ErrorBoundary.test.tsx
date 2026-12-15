@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { ErrorBoundary, RootBoundary } from "../ErrorBoundary";
-import { setLang } from "../../lib/i18n";
+import { loadLanguage, setLang } from "../../lib/i18n";
 
 let failing = true;
 function Fragile() {
@@ -88,7 +88,8 @@ describe("RootBoundary", () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
-  it("en inglés", () => {
+  it("en inglés", async () => {
+    await loadLanguage("en");
     setLang("en");
     render(
       <RootBoundary onReload={() => undefined}>

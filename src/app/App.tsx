@@ -1,7 +1,7 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { api, type Settings, type SettingsPatch } from "../lib/api";
 import { filterStore, useFilter } from "../lib/filterStore";
-import { LangContext, LANGS, resolveLang, setLang, t, type LangSetting } from "../lib/i18n";
+import { LangContext, loadLanguage, rememberLang, resolveLang, setLang, t, type Lang } from "../lib/i18n";
 import { subscribeApp, type Listen } from "../lib/live";
 import { loadScreen, saveScreen, type ScreenId } from "../lib/nav";
 import { filterKey, queryStore, useQuery } from "../lib/query";
@@ -37,17 +37,6 @@ export interface ScreenProps {
 type View = { screen: ScreenId; project?: { key: string; name: string }; sessionId?: string; section?: string };
 
 const RECENT_SESSIONS = 10;
-const LANG_KEY = "language";
-
-/** Idioma recordado en el equipo, para pintar bien antes de leer los ajustes. */
-function storedLang(storage: Storage | null): LangSetting {
-  try {
-    const l = storage?.getItem(LANG_KEY);
-    return LANGS.find((x) => x.value === l)?.value ?? "system";
-  } catch {
-    return "system";
-  }
-}
 
 function Crumbs({ view, nav, onProject }: { view: View; nav: Nav; onProject: () => void }) {
   if (!view.project && !view.sessionId) return null;
@@ -81,14 +70,6 @@ function Crumbs({ view, nav, onProject }: { view: View; nav: Nav; onProject: () 
 /** Identidad de la vista: al cambiar, el límite de errores de la pantalla empieza de cero. */
 const viewKey = (v: View) => [v.screen, v.project?.key ?? "", v.sessionId ?? ""].join("|");
 
-function rememberLang(l: LangSetting, storage: Storage | null) {
-  try {
-    storage?.setItem(LANG_KEY, l);
-  } catch {
-    // sin almacenamiento
-  }
-}
-
 /** Proyectos del filtro y sesiones recientes; solo se piden con la paleta abierta. */
 function PaletteHost({ onPick, onClose }: { onPick: (a: PaletteAction) => void; onClose: () => void }) {
   const { filter } = useFilter();
@@ -108,14 +89,18 @@ export function AppShell({
   details,
   listen,
   storage,
+  initialSettings,
+  initialLang,
 }: {
   screens: Record<ScreenId, ComponentType<ScreenProps>>;
   details: { project: ComponentType<ScreenProps>; session: ComponentType<ScreenProps> };
   listen: Listen;
   storage: Storage | null;
+  initialSettings: Settings | null;
+  initialLang: Lang;
 }) {
   const [view, setView] = useState<View>(() => ({ screen: loadScreen(storage) }));
-  const [settings, setSettings] = useState<Settings | null>(null);
+  const [{ settings, lang }, setPreferences] = useState({ settings: initialSettings, lang: initialLang });
   const pendingSave = useRef<Promise<Settings | void>>(Promise.resolve());
   const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage));
   const [palette, setPalette] = useState(false);
@@ -123,13 +108,16 @@ export function AppShell({
   const [watchedFiles, setWatchedFiles] = useState<number | null>(null);
   const [lastUpdate, setLastUpdate] = useState<number | null>(null);
   const updater = useUpdater();
-  const [initialLang] = useState(() => storedLang(storage));
-  const lang = resolveLang(settings?.language ?? initialLang);
   setLang(lang);
 
   useLayoutEffect(() => {
-    applyAccent(initialAccent(storage), document.documentElement, storage);
-  }, [storage]);
+    applyAccent(initialSettings?.accent ?? initialAccent(storage), document.documentElement, storage);
+    if (initialSettings) rememberLang(initialSettings.language, storage);
+  }, [storage, initialSettings]);
+
+  useLayoutEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   useEffect(() => {
     const readInfo = () =>
@@ -144,14 +132,6 @@ export function AppShell({
     void readInfo().then((info) => {
       if (info && info.calls === 0 && info.lastScan === null) setFirstRun(true);
     });
-    api
-      .settings()
-      .then((s) => {
-        setSettings(s);
-        applyAccent(s.accent, document.documentElement, storage);
-        rememberLang(s.language, storage);
-      })
-      .catch(() => undefined);
     return subscribeApp(listen, queryStore, {
       changed: () => {
         setFirstRun(false);
@@ -182,8 +162,11 @@ export function AppShell({
     (patch: SettingsPatch) => {
       // Aplica las respuestas en el orden de edición, incluso si un guardado reconstruye la caché.
       const request = pendingSave.current.then(async () => {
+        if (patch.language) await loadLanguage(resolveLang(patch.language));
         const saved = await api.saveSettings(patch);
-        setSettings(saved);
+        const preferred = resolveLang(saved.language);
+        const nextLang = await loadLanguage(preferred).then(() => preferred, () => null);
+        setPreferences((previous) => ({ settings: saved, lang: nextLang ?? previous.lang }));
         applyAccent(saved.accent, document.documentElement, storage);
         rememberLang(saved.language, storage);
         queryStore.invalidateAll();

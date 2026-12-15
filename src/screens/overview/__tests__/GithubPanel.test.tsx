@@ -5,7 +5,7 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { GithubPanel } from "../GithubPanel";
 import { resetAll } from "../../__tests__/harness";
 import type { GithubProfile } from "../../../lib/api";
-import { setLang } from "../../../lib/i18n";
+import { loadLanguage, setLang } from "../../../lib/i18n";
 
 const NOW = new Date(2026, 11, 12, 12).getTime();
 beforeEach(() => {
@@ -129,6 +129,7 @@ describe("Panel de GitHub", () => {
     ["pt", "Sua atividade no GitHub"],
     ["fr", "Votre activité sur GitHub"],
   ] as const)("subtítulo traducido (%s)", async (lang, text) => {
+    await loadLanguage(lang);
     setLang(lang);
     mount(() => profile);
     expect(await screen.findByText(text)).toBeTruthy();

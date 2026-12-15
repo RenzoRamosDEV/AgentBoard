@@ -4,7 +4,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { Daily } from "../Daily";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
-import { setLang } from "../../../lib/i18n";
+import { loadLanguage, setLang } from "../../../lib/i18n";
 
 beforeEach(() => resetAll());
 
@@ -265,6 +265,7 @@ describe("Gasto diario", () => {
     });
 
     it("el título usa el mes y el año en el idioma de la interfaz", async () => {
+      await loadLanguage("en");
       setLang("en");
       await preset();
       backend({ get_dashboard_snapshot: spanning });

@@ -5,7 +5,7 @@ import { api, type BreakdownRow, type Point, type Settings } from "../lib/api";
 import { agoParts } from "../lib/ago";
 import { relDelta } from "../lib/delta";
 import { fmt } from "../lib/format";
-import { LangContext, resolveLang, setLang, t, type Lang } from "../lib/i18n";
+import { LangContext, loadLanguage, resolveLang, setLang, t, type Lang } from "../lib/i18n";
 import { subscribeTray, type Listen } from "../lib/live";
 import { buckets } from "../lib/series";
 import { applyAccent } from "../lib/theme";
@@ -26,11 +26,11 @@ interface TrayData {
   projects: BreakdownRow[];
 }
 
-async function load(): Promise<TrayData> {
+async function load(initialSettings: Settings | null): Promise<TrayData> {
   const at = Date.now();
   const r = todayRanges(at);
   const [settings, today, yesterday, lastHour, hourly, projects] = await Promise.all([
-    api.settings(),
+    initialSettings ?? api.settings(),
     api.summary({ from: r.today }),
     api.summary({ from: r.yesterday, to: r.sameTimeYesterday }),
     api.summary({ from: at - HOUR_MS }),
@@ -92,21 +92,35 @@ function Body({ d }: { d: TrayData }) {
 }
 
 /** Ventana emergente de la bandeja: lo de hoy de un vistazo y acceso a la ventana principal. */
-export function TrayWindow({ listen = tauriListen as Listen }: { listen?: Listen }) {
+export function TrayWindow({
+  listen = tauriListen as Listen,
+  initialLang = "es",
+  initialSettings = null,
+}: {
+  listen?: Listen;
+  initialLang?: Lang;
+  initialSettings?: Settings | null;
+}) {
   const [data, setData] = useState<TrayData | null>(null);
-  const [lang, setLangState] = useState<Lang | null>(null);
+  const [lang, setLangState] = useState(initialLang);
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  setLang(lang);
+
+  useEffect(() => {
+    document.documentElement.lang = lang;
+  }, [lang]);
 
   useEffect(() => subscribeTray(listen, () => setRefresh((n) => n + 1)), [listen]);
   useEffect(() => {
     let alive = true;
-    load()
-      .then((d) => {
+    load(refresh === 0 ? initialSettings : null)
+      .then(async (d) => {
         if (!alive) return;
-        const l = resolveLang(d.settings.language);
-        setLang(l);
-        setLangState(l);
+        const preferred = resolveLang(d.settings.language);
+        const nextLang = await loadLanguage(preferred).then(() => preferred, () => null);
+        if (!alive) return;
+        if (nextLang) setLangState(nextLang);
         applyAccent(d.settings.accent, document.documentElement, null);
         setData(d);
       })
@@ -114,10 +128,10 @@ export function TrayWindow({ listen = tauriListen as Listen }: { listen?: Listen
     return () => {
       alive = false;
     };
-  }, [refresh]);
+  }, [refresh, initialSettings]);
 
   return (
-    <LangContext.Provider value={lang ?? "es"}>
+    <LangContext.Provider value={lang}>
       <div className="tray">
         <header className="tray-head">
           <Logo />

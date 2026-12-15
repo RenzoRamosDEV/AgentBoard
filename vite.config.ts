@@ -15,7 +15,10 @@ export default defineConfig(({ mode }) => ({
   resolve: mode === "perf" ? { alias: { "react-dom/client": "react-dom/profiling" } } : undefined,
   clearScreen: false,
   // La carga de módulos funciona sin el fallback de precarga que usa fetch.
-  build: { modulePreload: { polyfill: false } },
+  build: {
+    modulePreload: { polyfill: false },
+    assetsInlineLimit: (file) => file.endsWith(".woff2") ? false : undefined,
+  },
   server: {
     // En desarrollo el webview navega directamente a Vite.
     headers: { "Content-Security-Policy": devCsp },

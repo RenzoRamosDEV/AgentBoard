@@ -3,9 +3,10 @@
 //! real de AgentBoard, al estilo de los applets: se abre pegado al cursor desde el
 //! menú y se esconde al perder el foco (ver `on_window_event` en `lib.rs`). El panel se
 //! crea la primera vez que se pide, con su propia página (`tray.html`). El menú se
-//! reconstruye tras cada escaneo, que es cuando cambian los datos.
+//! reconstruye tras un escaneo solo si cambia su contenido.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::{Emitter, Manager, Wry};
@@ -20,17 +21,48 @@ pub fn today_line(today_usd: f64) -> String {
     format!("Hoy: ${today_usd:.2}")
 }
 
-/// Reconstruye el menú de la bandeja con el gasto de hoy al día.
-pub fn refresh(app: &tauri::AppHandle, readers: &crate::db::ReadPool, tray: &TrayIcon) {
+/// Último valor aplicado a la bandeja (línea del menú, tooltip): solo se vuelve a aplicar
+/// si cambia. Si aplicarlo falla, se reintenta con el siguiente aviso.
+pub struct LastApplied<T>(Mutex<Option<T>>);
+
+impl<T> Default for LastApplied<T> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<T: PartialEq> LastApplied<T> {
+    /// Llama a `apply` con `value` si es distinto del último aplicado con éxito (`true`).
+    pub fn apply_if_changed(&self, value: T, apply: impl FnOnce(&T) -> bool) {
+        let Ok(mut last) = self.0.lock() else {
+            return;
+        };
+        if last.as_ref() == Some(&value) {
+            return;
+        }
+        if apply(&value) {
+            *last = Some(value);
+        }
+    }
+}
+
+/// Reconstruye el menú de la bandeja con el gasto de hoy, solo si su línea cambió.
+pub fn refresh(
+    app: &tauri::AppHandle,
+    readers: &crate::db::ReadPool,
+    tray: &TrayIcon,
+    menu: &LastApplied<String>,
+) {
     let Ok(today) = readers.with(|conn| Ok(crate::alerts::today_spent(conn).unwrap_or(0.0))) else {
         return;
     };
-    match build_menu(app, &today_line(today)) {
-        Ok(menu) => {
-            let _ = tray.set_menu(Some(menu));
+    menu.apply_if_changed(today_line(today), |line| match build_menu(app, line) {
+        Ok(menu) => tray.set_menu(Some(menu)).is_ok(),
+        Err(e) => {
+            tracing::warn!("agentboard: no se pudo reconstruir el menú de la bandeja: {e}");
+            false
         }
-        Err(e) => tracing::warn!("agentboard: no se pudo reconstruir el menú de la bandeja: {e}"),
-    }
+    });
 }
 
 /// Menú de la bandeja: el gasto de hoy (informativo) y las acciones de siempre,
@@ -219,7 +251,41 @@ fn axis_origin(cursor: i32, size: i32, start: i32, len: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
+
+    #[test]
+    fn el_menu_solo_se_aplica_si_cambia_su_contenido() {
+        let last = LastApplied::default();
+        let applied = RefCell::new(Vec::new());
+        let apply = |v: &String| {
+            applied.borrow_mut().push(v.clone());
+            true
+        };
+        last.apply_if_changed(today_line(1.0), apply);
+        last.apply_if_changed(today_line(1.0), apply);
+        last.apply_if_changed(today_line(1.001), apply);
+        last.apply_if_changed(today_line(2.0), apply);
+        assert_eq!(*applied.borrow(), ["Hoy: $1.00", "Hoy: $2.00"]);
+    }
+
+    #[test]
+    fn si_aplicar_falla_se_reintenta_con_el_siguiente_aviso() {
+        let last = LastApplied::default();
+        let calls = Cell::new(0);
+        last.apply_if_changed("a".to_string(), |_| {
+            calls.set(calls.get() + 1);
+            false
+        });
+        last.apply_if_changed("a".to_string(), |_| {
+            calls.set(calls.get() + 1);
+            true
+        });
+        last.apply_if_changed("a".to_string(), |_| {
+            calls.set(calls.get() + 1);
+            true
+        });
+        assert_eq!(calls.get(), 2);
+    }
 
     /// Doble del panel: cuenta cuántas veces se enseña y se crea.
     #[derive(Default)]

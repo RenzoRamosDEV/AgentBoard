@@ -71,7 +71,8 @@ pub fn run() {
             let readers: commands::Readers =
                 Arc::new(RwLock::new(Arc::new(storage.readers(db::ReadPool::SIZE)?)));
             let generation = Arc::new(DataGeneration::default());
-            let alerts = Alerts::new();
+            // Avisos y bandeja con los ajustes en memoria: no se relee el archivo con cada aviso.
+            let alerts = Alerts::with_settings(loaded.clone());
 
             // Bandeja del sistema: tooltip con el gasto del mes y menú con el de hoy.
             let tray = build_tray(app.handle())?;
@@ -85,10 +86,11 @@ pub fn run() {
                 let readers = readers.clone();
                 let alerts = alerts.clone();
                 let tray = tray.clone();
+                let menu = tray::LastApplied::default();
                 Arc::new(move || {
                     if let Ok(pool) = commands::current(&readers) {
                         alerts.refresh(&app, &pool, &tray);
-                        tray::refresh(&app, &pool, &tray);
+                        tray::refresh(&app, &pool, &tray, &menu);
                     }
                 })
             };

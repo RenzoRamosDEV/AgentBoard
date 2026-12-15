@@ -722,8 +722,8 @@ pub async fn set_settings(
 ) -> CmdResult<Settings> {
     let (previous, saved) =
         run_blocking(move || save_from_interface(&settings_path()?, settings)).await?;
-    // Al cambiar el presupuesto se vuelven a permitir los avisos.
-    state.alerts.reset();
+    // Ajustes en memoria de los avisos y la bandeja; con ellos se vuelven a permitir los avisos.
+    state.alerts.set_settings(saved.clone());
     state.ingest.set_retention(saved.retention());
     if let Some(mode) = cache_mode_change(
         previous.memory_only,

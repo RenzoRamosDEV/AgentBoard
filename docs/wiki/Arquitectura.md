@@ -36,7 +36,7 @@ binario nativo para Linux, Windows y macOS.
 - **Providers.** Cada agente es un módulo en `providers/` que implementa el trait `Provider`:
   detecta si el agente está instalado, dice dónde están sus logs y parsea sus registros a unos
   tipos comunes (sesiones, llamadas, turnos, usos de herramienta). Las fuentes pueden ser JSONL
-  (Claude Code, Codex, Copilot, Cursor, Gemini) o SQLite (OpenCode).
+  (Claude Code, Codex, Copilot, Cursor, Gemini, Muse Code) o SQLite (OpenCode).
 - **Ingesta incremental.** `ingest.rs` recuerda por qué offset va cada archivo (también entre
   arranques, en la caché), así que releer solo procesa lo nuevo; cada llamada se identifica por su
   `message_id` para no duplicar.

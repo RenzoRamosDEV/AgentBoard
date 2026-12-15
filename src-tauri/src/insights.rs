@@ -240,10 +240,13 @@ pub(crate) fn mcp_servers_from(
 pub fn agent_types(conn: &Connection, f: &Filter) -> Result<Vec<BreakdownRow>> {
     let (w, args) = f.sql("c.ts");
     let mut stmt = conn.prepare(&format!(
-        "SELECT s.agent_id, COALESCE(a.detail, '(sin tipo)'), COUNT(*), SUM(c.cost_usd)
+        // El tipo sale de la llamada que lanzó el subagente (puede ser anterior al periodo), pero
+        // solo se busca, por índice, el de los subagentes con llamadas en el periodo.
+        "SELECT s.agent_id,
+                COALESCE((SELECT MIN(t.detail) FROM tool_calls t WHERE t.agent_id = c.agent_id),
+                         '(sin tipo)'),
+                COUNT(*), SUM(c.cost_usd)
          FROM call_costs c JOIN sessions s ON s.id = c.session_id
-         LEFT JOIN (SELECT agent_id, MIN(detail) AS detail FROM tool_calls
-                    WHERE agent_id IS NOT NULL GROUP BY agent_id) a ON a.agent_id = c.agent_id
          WHERE {w} AND c.is_sidechain = 1 GROUP BY 1, 2"
     ))?;
     let mut rows: Vec<BreakdownRow> = stmt
@@ -802,6 +805,55 @@ mod tests {
         );
         assert_eq!(get("opencode", "(sin tipo)"), Some(1));
         assert_eq!(rows.len(), 4, "las llamadas fuera de subagentes no cuentan");
+    }
+    #[test]
+    fn tipo_de_subagente_lanzado_antes_del_periodo_y_sin_recorrer_tool_calls() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
+             INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('c','claude-code',0,0);
+             INSERT INTO tool_calls (call_id,session_id,ts,tool,detail,agent_id) VALUES
+               ('u1','c',0,'Agent','Explore','a1'),('u2','c',0,'Agent','Plan','a1'),
+               ('u3','c',0,'Agent','general','viejo');
+             INSERT INTO calls (message_id,session_id,ts,model,is_sidechain,agent_id) VALUES
+               ('m0','c',5,'x',1,'viejo'),('m1','c',50,'x',1,'a1'),('m2','c',60,'x',1,NULL);",
+        )
+        .unwrap();
+        let f = Filter {
+            from: Some(10),
+            to: Some(100),
+            ..Filter::default()
+        };
+        let log = crate::db::trace::start(&conn);
+        let rows = agent_types(&conn, &f).unwrap();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.agent.as_deref().unwrap(), r.label.as_str(), r.calls))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("claude-code", "(sin tipo)", 1),
+                ("claude-code", "Explore", 1)
+            ],
+            "el tipo sale de la llamada que lanzó el subagente, aunque sea anterior al periodo"
+        );
+        let sql = crate::db::trace::take(log).pop().unwrap().sql;
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([0, 0], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // tool_calls solo se consulta por el agent_id de cada subagente del periodo, nunca
+        // entera (ni por un rango del índice ni materializada).
+        let tool_calls: Vec<_> = plan.iter().filter(|d| d.contains("tool_calls")).collect();
+        assert!(!tool_calls.is_empty(), "{plan:?}");
+        assert!(
+            tool_calls.iter().all(|d| d.ends_with("(agent_id=?)")),
+            "{plan:?}"
+        );
     }
     #[test]
     fn skills_y_subagentes_llevan_tipo_y_sesiones() {

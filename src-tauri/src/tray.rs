@@ -7,6 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use tauri::image::Image;
 use tauri::menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::{Emitter, Manager, Wry};
@@ -19,6 +20,12 @@ pub const PANEL: &str = "panel";
 /// «Hoy: $12.34», la línea informativa del menú.
 pub fn today_line(today_usd: f64) -> String {
     format!("Hoy: ${today_usd:.2}")
+}
+
+/// Icono de la barra de menús de macOS: silueta negra de 22 pt @2x en RGBA crudo, que el
+/// sistema pinta como plantilla según el tema. `tray-template.png` es la misma imagen.
+pub fn template_icon() -> Image<'static> {
+    Image::new(include_bytes!("../icons/tray-template.rgba"), 44, 44)
 }
 
 /// Último valor aplicado a la bandeja (línea del menú, tooltip): solo se vuelve a aplicar
@@ -498,5 +505,38 @@ mod tests {
             panel_origin((-1915, 10), PANEL_SIZE, area),
             (-1920 + 12, 12)
         );
+    }
+
+    #[test]
+    fn el_icono_plantilla_mide_44_por_44_en_rgba() {
+        let icon = template_icon();
+        assert_eq!((icon.width(), icon.height()), (44, 44));
+        assert_eq!(icon.rgba().len(), 44 * 44 * 4);
+    }
+
+    #[test]
+    fn el_icono_plantilla_es_una_silueta_negra_sobre_transparente() {
+        let icon = template_icon();
+        let (pixels, rest) = icon.rgba().as_chunks::<4>();
+        assert!(rest.is_empty());
+        assert!(
+            pixels.iter().any(|p| p[3] == 0),
+            "sin píxeles transparentes"
+        );
+        assert!(pixels.iter().any(|p| p[3] == 255), "sin píxeles opacos");
+        assert!(
+            pixels
+                .iter()
+                .filter(|p| p[3] > 0)
+                .all(|p| p[..3] == [0, 0, 0]),
+            "una plantilla solo usa el alfa: todo píxel visible debe ser negro"
+        );
+    }
+
+    #[test]
+    fn el_icono_plantilla_son_los_bytes_de_icons_tray_template_rgba() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/icons/tray-template.rgba");
+        let expected = std::fs::read(path).expect("falta icons/tray-template.rgba");
+        assert_eq!(template_icon().rgba(), expected.as_slice());
     }
 }

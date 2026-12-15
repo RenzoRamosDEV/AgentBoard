@@ -279,8 +279,12 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<TrayIcon> {
     let show = MenuItem::with_id(app, "show", "Mostrar AgentBoard", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&panel, &show, &quit])?;
-    TrayIconBuilder::with_id("main")
-        .icon(app.default_window_icon().unwrap().clone())
+    // En macOS, silueta plantilla que el sistema tiñe según el tema de la barra de menús.
+    #[cfg(target_os = "macos")]
+    let builder = TrayIconBuilder::with_id("main").icon_templated(tray::template_icon());
+    #[cfg(not(target_os = "macos"))]
+    let builder = TrayIconBuilder::with_id("main").icon(app.default_window_icon().unwrap().clone());
+    builder
         .tooltip("AgentBoard")
         .menu(&menu)
         .show_menu_on_left_click(false)

@@ -72,7 +72,8 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
 - **Bandeja del sistema.** El icono muestra en el tooltip el gasto del mes y su proyección; el
   menú tiene el gasto de hoy, «Panel de hoy», «Mostrar AgentBoard» y «Salir». El panel de hoy es
   una ventana emergente con «Hoy en directo» y los proyectos del día. Al cerrar la ventana la app
-  sigue en segundo plano.
+  sigue en segundo plano. En macOS, el icono de la barra de menús es una silueta que se tiñe
+  según el tema claro u oscuro.
 - **Avisos de presupuesto.** Notificación nativa al llegar al 80 % y al 100 % de cada
   presupuesto: mensual y por proyecto o agente (sobre la proyección del mes) y diario (sobre el
   gasto de hoy).

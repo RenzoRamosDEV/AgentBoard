@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { accentSet, contrast, DEFAULT_ACCENT, inkFor, parseHex, PRESETS } from "../accent";
+import { accentSet, contrast, DEFAULT_ACCENT, defaultAccentFor, inkFor, parseHex, PRESETS } from "../accent";
 import { RAINBOW_CYCLE_MS, rainbowHex } from "../rainbow";
 
 describe("parseHex", () => {
@@ -175,5 +175,13 @@ describe("accentSet según el tema", () => {
       const ratio = worstOnPiedra(accent);
       if (ratio < 4.5) expect({ t, accent, ratio }).toBeUndefined();
     }
+  });
+});
+
+describe("defaultAccentFor", () => {
+  it("blanco en gris piedra y naranja en oscuro", () => {
+    expect(defaultAccentFor("piedra")).toBe("#ffffff");
+    expect(defaultAccentFor("oscuro")).toBe(DEFAULT_ACCENT);
+    expect(DEFAULT_ACCENT).toBe("#f2a33a");
   });
 });

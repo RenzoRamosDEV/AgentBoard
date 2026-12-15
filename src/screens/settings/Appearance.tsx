@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { accentSet, DEFAULT_ACCENT, parseHex, PRESETS, type ThemeId } from "../../lib/accent";
+import { accentSet, defaultAccentFor, parseHex, PRESETS, type ThemeId } from "../../lib/accent";
 import { debounce } from "../../lib/debounce";
 import { t } from "../../lib/i18n";
 import { isRainbow, RAINBOW } from "../../lib/rainbow";
@@ -88,7 +88,7 @@ export function Appearance({ accent, theme: savedTheme, onSave, onSaveTheme }: {
           <span>{t("Color personalizado (HEX)")}</span>
           <input className={`input mono ${invalid ? "input-invalid" : ""}`} value={text} onChange={(e) => onText(e.target.value)} aria-invalid={invalid} spellCheck={false} />
         </label>
-        <button type="button" className="btn btn-ghost" onClick={() => choose(DEFAULT_ACCENT)}>
+        <button type="button" className="btn btn-ghost" onClick={() => choose(defaultAccentFor(theme))}>
           {t("Restablecer")}
         </button>
       </div>

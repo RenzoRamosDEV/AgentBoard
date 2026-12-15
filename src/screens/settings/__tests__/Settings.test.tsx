@@ -66,6 +66,28 @@ describe("Ajustes", () => {
       expect(saveSettings).toHaveBeenCalledWith({ theme: "oscuro" });
     });
 
+    it("«Restablecer» con gris piedra vuelve al blanco y lo guarda", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, theme: "piedra", accent: "#57c785" } });
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect([accent(), document.documentElement.style.getPropertyValue("--accent-ink")]).toEqual(["#ffffff", "#2f3136"]);
+      expect((screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement).value).toBe("#ffffff");
+      await act(async () => vi.advanceTimersByTime(500));
+      expect(saveSettings.mock.calls.at(-1)![0]).toEqual({ accent: "#ffffff" });
+    });
+
+    it("«Restablecer» sigue al tema elegido en el momento: blanco tras pasar a piedra, naranja tras volver a oscuro", () => {
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: "#57c785" } });
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(accent()).toBe("#ffffff");
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Oscuro" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(accent()).toBe("#f2a33a");
+    });
+
     it("el arcoíris sigue en marcha al cambiar de tema", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(0);

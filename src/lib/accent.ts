@@ -14,6 +14,9 @@ const CONTRAST_REFS: Record<ThemeId, { background: string; lightestText: string 
   piedra: { background: "#2f3136", lightestText: "#474a52" },
 };
 const WHITE = "#ffffff";
+
+/** El acento al que vuelve «Restablecer»: el blanco del logo en gris piedra, el naranja de siempre en oscuro. */
+export const defaultAccentFor = (theme: ThemeId) => (theme === "piedra" ? WHITE : DEFAULT_ACCENT);
 const AA = 4.5;
 const MAX_STEPS = 30;
 const STEP = 0.06;

@@ -77,20 +77,16 @@ fn build_menu(app: &tauri::AppHandle, today: &str) -> tauri::Result<Menu<Wry>> {
     Menu::with_items(app, &items)
 }
 
-/// Enseña la ventana principal y esconde el panel si estaba abierto. También es el
-/// comando `show_main` que invoca el propio panel («Abrir AgentBoard», sesiones).
+/// Enseña la ventana principal (la recrea si se liberó en la bandeja) y esconde el panel si
+/// estaba abierto. También es el comando `show_main` que invoca el propio panel («Abrir
+/// AgentBoard», sesiones).
 #[tauri::command]
 pub fn show_main(app: tauri::AppHandle) {
     if let Some(panel) = app.get_webview_window(PANEL) {
         let _ = panel.hide();
         set_webview_visible(&panel, false);
     }
-    if let Some(w) = app.get_webview_window("main") {
-        set_webview_visible(&w, true);
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
-    }
+    crate::main_window::show(&app);
 }
 
 /// Panel en construcción: los clics que lleguen mientras tanto no crean otro.

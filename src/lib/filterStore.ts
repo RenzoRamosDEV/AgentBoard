@@ -25,6 +25,8 @@ export interface Derived {
 type Storage = { getItem(k: string): string | null; setItem(k: string, v: string): void };
 
 const PERIOD_KEY = "agentboard.period";
+/** Agentes y proyectos ocultos de la sesión: solo se recuperan si el backend recrea la ventana. */
+const HIDDEN_KEY = "agentboard.hidden";
 
 const toggled = <T,>(set: ReadonlySet<T>, v: T) => {
   const next = new Set(set);
@@ -48,13 +50,44 @@ function storedPeriod(storage: Storage | null): Period {
   return { kind: "30d" };
 }
 
-export function createFilterStore(storage: Storage | null) {
-  let state: FilterState = { period: storedPeriod(storage), hiddenAgents: new Set(), hiddenProjects: new Set() };
+function storedHidden(storage: Storage | null): Pick<FilterState, "hiddenAgents" | "hiddenProjects"> {
+  try {
+    const saved = JSON.parse(storage?.getItem(HIDDEN_KEY) ?? "null") as { agents?: unknown; projects?: unknown } | null;
+    const agents = saved?.agents;
+    const projects = saved?.projects;
+    if (Array.isArray(agents) && Array.isArray(projects) && agents.every((a) => typeof a === "string") && projects.every((p) => typeof p === "number"))
+      return { hiddenAgents: new Set(agents), hiddenProjects: new Set(projects) };
+  } catch {
+    // sin almacenamiento o valor ilegible
+  }
+  return { hiddenAgents: new Set(), hiddenProjects: new Set() };
+}
+
+function saveHidden(storage: Storage | null, s: FilterState) {
+  try {
+    storage?.setItem(HIDDEN_KEY, JSON.stringify({ agents: [...s.hiddenAgents], projects: [...s.hiddenProjects] }));
+  } catch {
+    // sin almacenamiento: vale para esta sesión
+  }
+}
+
+/** La ventana principal la recrea el backend con `?restore=1` tras liberarla en la bandeja. */
+export const restoreRequested = (search: string) => new URLSearchParams(search).get("restore") === "1";
+
+/**
+ * `restoreHidden`: la ventana se recrea tras liberarla en la bandeja y vuelve con los agentes y
+ * proyectos ocultos de antes; en un arranque normal empieza sin ocultos, como siempre.
+ */
+export function createFilterStore(storage: Storage | null, { restoreHidden = false }: { restoreHidden?: boolean } = {}) {
+  const empty = { hiddenAgents: new Set<string>(), hiddenProjects: new Set<number>() };
+  let state: FilterState = { period: storedPeriod(storage), ...(restoreHidden ? storedHidden(storage) : empty) };
+  if (!restoreHidden) saveHidden(storage, state);
   const listeners = new Set<() => void>();
   let last: Derived | null = null;
 
   const set = (patch: Partial<FilterState>) => {
     state = { ...state, ...patch };
+    if ("hiddenAgents" in patch || "hiddenProjects" in patch) saveHidden(storage, state);
     listeners.forEach((l) => l());
   };
 
@@ -119,7 +152,9 @@ const browserStorage = (): Storage | null => {
   }
 };
 
-export const filterStore = createFilterStore(typeof localStorage === "undefined" ? null : browserStorage());
+export const filterStore = createFilterStore(typeof localStorage === "undefined" ? null : browserStorage(), {
+  restoreHidden: typeof location !== "undefined" && restoreRequested(location.search),
+});
 
 /** Una parte del estado del filtro; el componente solo se vuelve a pintar si cambia. */
 export function useFilterState<T>(sel: (s: FilterState) => T): T {

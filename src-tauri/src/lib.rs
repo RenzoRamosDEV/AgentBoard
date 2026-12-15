@@ -10,6 +10,7 @@ pub mod github;
 pub mod ingest;
 pub mod ingest_thread;
 pub mod insights;
+pub mod main_window;
 pub mod notifier;
 pub mod pricing;
 pub mod project_path;
@@ -155,6 +156,8 @@ pub fn run() {
             });
             // Antes del escaneo inicial (lo pide el hilo de precios): ya escanea con la retención.
             ingest.set_retention(loaded.retention());
+            // Liberación de la ventana principal tras un rato en la bandeja (y su recreación).
+            app.manage(main_window::MainWindow::new(app.handle()));
             app.manage(AppState {
                 readers,
                 ingest: ingest.clone(),
@@ -189,6 +192,12 @@ pub fn run() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     let _ = window.hide();
                     api.prevent_close();
+                    // Si sigue oculta un rato, se libera su WebView2 (ver `main_window`).
+                    if window.label() == main_window::MAIN {
+                        if let Some(state) = window.try_state::<main_window::MainWindow>() {
+                            state.hidden();
+                        }
+                    }
                     WindowChange::CloseToTray
                 }
                 // El panel se esconde solo al perder el foco, como los applets.
@@ -242,8 +251,20 @@ pub fn run() {
             commands::sources_status,
             commands::rescan_sources,
             tray::show_main,
+            main_window::main_ready,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            // Liberada la ventana principal, la app sigue en la bandeja sin ventanas: solo sale
+            // con «Salir» o con el reinicio del actualizador.
+            app.run(|_, event| {
+                if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                    if main_window::keep_running_on_exit_request(code) {
+                        api.prevent_exit();
+                    }
+                }
+            })
+        });
     if let Err(e) = built {
         startup::report_fatal(&format!("error al arrancar AgentBoard: {e}"));
         std::process::exit(1);

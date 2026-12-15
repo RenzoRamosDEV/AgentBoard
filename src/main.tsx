@@ -4,6 +4,8 @@ import "./styles/base";
 import App from "./app/Root";
 import { pauseWhileHidden, reflectVisibility } from "./lib/live";
 import { queryStore } from "./lib/query";
+import { afterFirstPaint } from "./lib/ready";
+import { invoke } from "@tauri-apps/api/core";
 import { RootBoundary } from "./components/ErrorBoundary";
 
 async function start() {
@@ -30,6 +32,8 @@ async function start() {
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>{harness ? harness.profiled(app) : app}</React.StrictMode>,
   );
+  // El backend enseña la ventana recreada (tras liberarla en la bandeja) cuando ya está pintada.
+  if ("__TAURI_INTERNALS__" in window) afterFirstPaint(requestAnimationFrame, () => void invoke("main_ready").catch(() => undefined));
   if (harness) await harness.runHarness();
   // Con la sonda, el evento `load` espera al primer pintado: las capturas headless salen ya con datos.
   if (probe) await new Promise((r) => setTimeout(r, 1500));

@@ -16,6 +16,7 @@ beforeEach(() => resetAll());
 afterEach(() => {
   vi.useRealTimers();
   document.documentElement.removeAttribute("style");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 const section = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
@@ -26,6 +27,55 @@ describe("Ajustes", () => {
     renderScreen(Settings, { settings: saved });
     const index = screen.getByRole("navigation", { name: "Secciones de ajustes" });
     expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Acerca de"]);
+  });
+
+  describe("Apariencia: tema", () => {
+    const accent = () => document.documentElement.style.getPropertyValue("--accent");
+    const themeGroup = () => within(section("Apariencia")).getByRole("radiogroup", { name: "Tema" });
+
+    it("dos opciones con su muestra, marcada la de los ajustes", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const options = within(themeGroup()).getAllByRole("radio");
+      expect(options.map((b) => b.textContent)).toEqual(["Gris piedra", "Oscuro"]);
+      expect(options.map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      expect(options.every((b) => b.querySelector(".theme-swatch"))).toBe(true);
+    });
+
+    it("elegir «Gris piedra» lo aplica al momento, reajusta el acento a ese fondo y lo guarda", () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }));
+      expect(document.documentElement.getAttribute("data-theme")).toBe("piedra");
+      expect(accent()).toBe(accentSet(saved.accent, "piedra").accent);
+      expect(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }).getAttribute("aria-checked")).toBe("true");
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+      expect(saveSettings.mock.calls[0][0]).toEqual({ theme: "piedra" });
+      expect(screen.getByText(/para llegar a contraste AA/)).toBeTruthy();
+    });
+
+    it("con gris piedra, un preajuste se ajusta a su fondo; volver a «Oscuro» lo deja como siempre", () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, theme: "piedra" } });
+      fireEvent.click(within(section("Apariencia")).getByRole("button", { name: "Azul" }));
+      expect(accent()).toBe(accentSet("#5b9cf5", "piedra").accent);
+      expect(accent()).not.toBe("#5b9cf5");
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Oscuro" }));
+      expect(document.documentElement.getAttribute("data-theme")).toBe("oscuro");
+      expect(accent()).toBe("#5b9cf5");
+      expect(saveSettings).toHaveBeenCalledWith({ theme: "oscuro" });
+    });
+
+    it("el arcoíris sigue en marcha al cambiar de tema", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }));
+      expect(accent()).toBe(accentSet(rainbowHex(0), "piedra").accent);
+      await act(async () => vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 2));
+      expect(accent()).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 2), "piedra").accent);
+    });
   });
 
   describe("Apariencia", () => {

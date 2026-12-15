@@ -10,6 +10,7 @@ import { Card } from "../../components/Card";
 import { Dialog, Segmented, Switch } from "../../components/controls";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader } from "../common";
+import type { ThemeId } from "../../lib/accent";
 import { Appearance } from "./Appearance";
 import { GithubAccountSection } from "./GithubAccountSection";
 import { SourcesStatusSection } from "./SourcesStatusSection";
@@ -198,6 +199,7 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
     void saveSettings(patch);
   }, [saveSettings]);
   const saveAccent = useCallback((accent: string) => save({ accent }), [save]);
+  const saveTheme = useCallback((theme: ThemeId) => save({ theme }), [save]);
 
   useEffect(() => {
     if (section) document.getElementById(section)?.scrollIntoView?.({ block: "start" });
@@ -217,7 +219,7 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
         </nav>
         <div className="settings-body">
           <Section id="apariencia" title="Apariencia">
-            <Appearance accent={settings.accent} onSave={saveAccent} />
+            <Appearance accent={settings.accent} theme={settings.theme} onSave={saveAccent} onSaveTheme={saveTheme} />
           </Section>
           <Section id="general" title="General">
             <General settings={settings} save={save} />

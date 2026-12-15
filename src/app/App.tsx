@@ -6,7 +6,7 @@ import { subscribeApp, type Listen } from "../lib/live";
 import { loadScreen, saveScreen, type ScreenId } from "../lib/nav";
 import { filterKey, queryStore, useQuery } from "../lib/query";
 
-import { applyAccent, initialAccent } from "../lib/theme";
+import { applyThemeAndAccent, initialAccent, initialTheme } from "../lib/theme";
 import { useUpdater } from "../lib/useUpdater";
 import { ErrorState } from "../components/Card";
 import { ErrorBoundary } from "../components/ErrorBoundary";
@@ -111,7 +111,7 @@ export function AppShell({
   setLang(lang);
 
   useLayoutEffect(() => {
-    applyAccent(initialSettings?.accent ?? initialAccent(storage), document.documentElement, storage);
+    applyThemeAndAccent(initialSettings?.theme ?? initialTheme(storage), initialSettings?.accent ?? initialAccent(storage), document.documentElement, storage);
     if (initialSettings) rememberLang(initialSettings.language, storage);
   }, [storage, initialSettings]);
 
@@ -167,7 +167,7 @@ export function AppShell({
         const preferred = resolveLang(saved.language);
         const nextLang = await loadLanguage(preferred).then(() => preferred, () => null);
         setPreferences((previous) => ({ settings: saved, lang: nextLang ?? previous.lang }));
-        applyAccent(saved.accent, document.documentElement, storage);
+        applyThemeAndAccent(saved.theme, saved.accent, document.documentElement, storage);
         rememberLang(saved.language, storage);
         queryStore.invalidateAll();
         return saved;

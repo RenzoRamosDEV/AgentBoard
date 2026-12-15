@@ -1,6 +1,7 @@
 // Arranque común de la ventana principal y del panel: ajustes e idioma activo (solo ese se carga).
 import { api, type Settings } from "./api";
 import { loadLanguage, resolveLang, setLang, storedLang, type Lang } from "./i18n";
+import { applyTheme, initialTheme } from "./theme";
 
 /** `localStorage` puede no existir o fallar (almacenamiento bloqueado). */
 export function safeStorage(): Storage | null {
@@ -9,6 +10,11 @@ export function safeStorage(): Storage | null {
   } catch {
     return null;
   }
+}
+
+/** Pinta el tema recordado sin esperar a los ajustes; no lo guarda: aún es una suposición. */
+export function paintInitialTheme(storage: Pick<Storage, "getItem" | "setItem"> | null, root: { setAttribute(name: string, value: string): void }) {
+  applyTheme(initialTheme(storage), root, null);
 }
 
 export async function bootLanguage(storage: Storage | null): Promise<{ settings: Settings | null; lang: Lang }> {

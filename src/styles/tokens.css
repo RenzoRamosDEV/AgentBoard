@@ -3,6 +3,7 @@
   --border:#262629; --border-strong:#2e2e32;
   --text-primary:#ededee; --text-secondary:#b4b4b8; --text-label:#9a9a9f; --text-muted:#848489; --text-faint:#5d5d63;
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
+  --skeleton:#1a1a1d; --skeleton-shine:#222225; --placeholder:#6f6f74;
   --accent:#f2a33a; --accent-ink:#0f0f10;
   --card-edge:var(--accent);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
@@ -25,6 +26,15 @@
   --radius-card:0; --radius-popover:10px; --radius-window:12px; --radius-dialog:14px; --radius-pill:999px;
   --shadow-tooltip:0 8px 24px rgb(0 0 0 / 0.45); --shadow-popover:0 12px 32px rgb(0 0 0 / 0.5); --shadow-dialog:0 24px 64px rgb(0 0 0 / 0.6);
   --focus-ring:0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+}
+
+/* «Gris piedra»: solo cambian los neutros; el velo y las sombras oscuras siguen funcionando sobre gris. */
+:root[data-theme="piedra"] {
+  --bg:#2f3136; --surface-1:#373a40; --surface-2:#3f4249; --surface-3:#474a52;
+  --border:#4b4e56; --border-strong:#565962;
+  --text-primary:#f5f5f6; --text-secondary:#cfd0d4; --text-label:#b6b7bc; --text-muted:#a2a3a9; --text-faint:#7c7d84;
+  --neutral-strong:#5a5d65; --chart-neutral:#6a6d75;
+  --skeleton:#3b3e44; --skeleton-shine:#454850; --placeholder:#8b8c92;
 }
 
 :root {
@@ -72,7 +82,7 @@ textarea {
 }
 
 .skeleton {
-  background: linear-gradient(90deg, #1a1a1d 0%, #222225 50%, #1a1a1d 100%);
+  background: linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 50%, var(--skeleton) 100%);
   background-size: 200% 100%;
   animation: ab-shimmer 1.4s ease-in-out infinite;
   border-radius: var(--radius-chip);

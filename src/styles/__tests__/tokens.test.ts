@@ -7,6 +7,7 @@ const D1 = `
   --border:#262629; --border-strong:#2e2e32;
   --text-primary:#ededee; --text-secondary:#b4b4b8; --text-label:#9a9a9f; --text-muted:#848489; --text-faint:#5d5d63;
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
+  --skeleton:#1a1a1d; --skeleton-shine:#222225; --placeholder:#6f6f74;
   --accent:#f2a33a; --accent-ink:#0f0f10;
   --card-edge:var(--accent);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
@@ -41,9 +42,33 @@ function vars(css: string): Record<string, string> {
 const tokens = readFileSync(new URL("../tokens.css", import.meta.url), "utf8");
 const root = tokens.slice(tokens.indexOf(":root"), tokens.indexOf("}", tokens.indexOf(":root")));
 
+/** «Gris piedra»: solo los neutros cambian; acento, categorías y agentes se heredan de `:root`. */
+const PIEDRA = `
+  --bg:#2f3136; --surface-1:#373a40; --surface-2:#3f4249; --surface-3:#474a52;
+  --border:#4b4e56; --border-strong:#565962;
+  --text-primary:#f5f5f6; --text-secondary:#cfd0d4; --text-label:#b6b7bc; --text-muted:#a2a3a9; --text-faint:#7c7d84;
+  --neutral-strong:#5a5d65; --chart-neutral:#6a6d75;
+  --skeleton:#3b3e44; --skeleton-shine:#454850; --placeholder:#8b8c92;
+`;
+
+const block = (selector: string) => {
+  const start = tokens.indexOf(`${selector} {`);
+  return start < 0 ? "" : tokens.slice(start, tokens.indexOf("}", start));
+};
+
 describe("tokens.css", () => {
   it("define en :root exactamente las variables y valores de D1", () => {
     expect(vars(root)).toEqual(vars(D1));
+  });
+
+  it("gris piedra cambia exactamente los neutros aprobados", () => {
+    expect(vars(block(':root[data-theme="piedra"]'))).toEqual(vars(PIEDRA));
+  });
+
+  it("el esqueleto de carga y el placeholder salen de los tokens", () => {
+    const app = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+    expect(block(".skeleton")).toContain("linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 50%, var(--skeleton) 100%)");
+    expect(app).toContain(".input::placeholder { color: var(--placeholder); }");
   });
 
   it("anula las animaciones con movimiento reducido", () => {

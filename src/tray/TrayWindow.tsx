@@ -8,7 +8,7 @@ import { fmt } from "../lib/format";
 import { LangContext, loadLanguage, resolveLang, setLang, t, type Lang } from "../lib/i18n";
 import { subscribeTray, type Listen } from "../lib/live";
 import { buckets } from "../lib/series";
-import { applyAccent } from "../lib/theme";
+import { applyThemeAndAccent } from "../lib/theme";
 import { todayRanges } from "../lib/today";
 import { AreaLine, ProgressBar } from "../components/charts";
 import { Logo } from "../app/Sidebar";
@@ -121,7 +121,7 @@ export function TrayWindow({
         const nextLang = await loadLanguage(preferred).then(() => preferred, () => null);
         if (!alive) return;
         if (nextLang) setLangState(nextLang);
-        applyAccent(d.settings.accent, document.documentElement, null);
+        applyThemeAndAccent(d.settings.theme, d.settings.accent, document.documentElement, null);
         setData(d);
       })
       .catch((e) => alive && setError(String(e)));

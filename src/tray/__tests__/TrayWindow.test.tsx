@@ -22,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   document.documentElement.removeAttribute("style");
+  document.documentElement.removeAttribute("data-theme");
 });
 
 const HOUR = 3_600_000;
@@ -102,7 +103,13 @@ describe("Ventana de la bandeja", () => {
     setup({ ...SETTINGS, accent: RAINBOW });
     const expected = accentSet(rainbowHex(NOW)).accent;
     await waitFor(() => expect(document.documentElement.style.getPropertyValue("--accent")).toBe(expected));
-    applyAccent("#57c785", document.documentElement, null);
+    applyAccent("#57c785", document.documentElement, null, "oscuro");
+  });
+
+  it.each(["piedra", "oscuro"] as const)("usa el mismo tema que la ventana principal (%s) y ajusta el acento a él", async (theme) => {
+    setup({ ...SETTINGS, theme, accent: "#f2a33a" });
+    await waitFor(() => expect(document.documentElement.getAttribute("data-theme")).toBe(theme));
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe(accentSet("#f2a33a", theme).accent);
   });
 
   it("refresca con data:changed y panel://shown", async () => {

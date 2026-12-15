@@ -96,7 +96,7 @@ function sessionDetail(id: string) {
 function mockSettings() {
   return {
     language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, keepHistory: false,
-    accent: "#f2a33a", githubUser: "octocat", githubEmails: [MOCK_NOREPLY],
+    accent: "#f2a33a", theme: "piedra", githubUser: "octocat", githubEmails: [MOCK_NOREPLY],
     budgets: [{ kind: "agent", key: "codex", label: "Codex CLI", monthly: 5 }, { kind: "project", key: "AgentBoard", label: "AgentBoard", monthly: 40 }],
     ...JSON.parse(localStorage.getItem("mockSettings") ?? "{}"),
   };

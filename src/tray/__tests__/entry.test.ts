@@ -28,6 +28,13 @@ describe("entrada propia del panel de la bandeja", () => {
     expect(main).not.toMatch(/TrayWindow|panel=1/);
   });
 
+  it.each([["../main.tsx"], ["../../main.tsx"]])("%s pinta el tema recordado antes de esperar a los ajustes", (entry) => {
+    const source = read(entry);
+    const paint = source.search(/paintInitialTheme\(/);
+    expect(paint).toBeGreaterThan(-1);
+    expect(paint).toBeLessThan(source.search(/await bootLanguage\(/));
+  });
+
   it("las dos ventanas comparten tipografías y estilos", () => {
     expect(read("../main.tsx")).toMatch(/import "\.\.\/styles\/base";/);
     expect(read("../../main.tsx")).toMatch(/import "\.\/styles\/base";/);

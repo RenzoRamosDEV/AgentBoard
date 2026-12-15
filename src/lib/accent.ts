@@ -1,12 +1,18 @@
 /** Color de acento: lectura de HEX, contraste WCAG y ajuste automático hasta AA sobre los fondos. */
 
 export const DEFAULT_ACCENT = "#f2a33a";
-export const BACKGROUND = "#0f0f10";
+
+export type ThemeId = "piedra" | "oscuro";
+
 /**
- * `--surface-3`: el fondo más claro con texto de acento. Quien llega a AA sobre él también llega sobre
- * `--bg`, `--surface-1/2` y `--accent-soft` (mezcla del 16 %), comprobado para todo el espacio RGB.
+ * Fondos de cada tema con los que se mide el acento: `background` es `--bg` (y la tinta oscura) y
+ * `lightestText` es `--surface-3`, el fondo más claro con texto de acento. Quien llega a AA sobre él
+ * también llega sobre `--bg`, `--surface-1/2` y `--accent-soft` (mezcla del 16 %).
  */
-const LIGHTEST_TEXT_BACKGROUND = "#232326";
+const CONTRAST_REFS: Record<ThemeId, { background: string; lightestText: string }> = {
+  oscuro: { background: "#0f0f10", lightestText: "#232326" },
+  piedra: { background: "#2f3136", lightestText: "#474a52" },
+};
 const WHITE = "#ffffff";
 const AA = 4.5;
 const MAX_STEPS = 30;
@@ -63,21 +69,23 @@ const ratioOf = (a: number[], b: number[]) => {
 /** Contraste WCAG entre dos colores `#rrggbb`. */
 export const contrast = (a: string, b: string) => ratioOf(channels(a), channels(b));
 
-/** Texto de mayor contraste sobre `hex`: el del fondo o blanco. */
-export const inkFor = (hex: string) => (contrast(hex, BACKGROUND) >= contrast(hex, WHITE) ? BACKGROUND : WHITE);
+/** Texto de mayor contraste sobre `hex`: el fondo del tema o blanco. */
+export function inkFor(hex: string, theme: ThemeId = "oscuro") {
+  const { background } = CONTRAST_REFS[theme];
+  return contrast(hex, background) >= contrast(hex, WHITE) ? background : WHITE;
+}
 
-/** Contraste del color tal como se pinta (redondeado a `#rrggbb`) sobre el fondo más exigente. */
-const shownRatio = (rgb: number[]) => contrast(toHex(rgb), LIGHTEST_TEXT_BACKGROUND);
-
-/** El acento a aplicar para `input`, aclarado con blanco en pasos del 6 % hasta `target` en todos los fondos (como mucho `maxSteps`). */
-export function accentSet(input: string, target = AA, maxSteps = MAX_STEPS): AccentSet {
+/** El acento a aplicar para `input`, aclarado con blanco en pasos del 6 % hasta `target` en todos los fondos del tema (como mucho `maxSteps`). */
+export function accentSet(input: string, theme: ThemeId = "oscuro", target = AA, maxSteps = MAX_STEPS): AccentSet {
+  const { background, lightestText } = CONTRAST_REFS[theme];
   const raw = parseHex(input) ?? DEFAULT_ACCENT;
   let rgb: number[] = channels(raw);
   let steps = 0;
-  while (shownRatio(rgb) < target && steps < maxSteps) {
+  // Se mide el color tal como se pinta, redondeado a `#rrggbb`.
+  while (contrast(toHex(rgb), lightestText) < target && steps < maxSteps) {
     rgb = rgb.map((c) => c + (255 - c) * STEP);
     steps++;
   }
   const accent = steps ? toHex(rgb) : raw;
-  return { accent, raw, adjusted: steps > 0, ratio: Math.round(contrast(accent, BACKGROUND) * 10) / 10, ink: inkFor(accent) };
+  return { accent, raw, adjusted: steps > 0, ratio: Math.round(contrast(accent, background) * 10) / 10, ink: inkFor(accent, theme) };
 }

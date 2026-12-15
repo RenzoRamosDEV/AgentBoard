@@ -54,6 +54,7 @@ export const SETTINGS: Settings = {
   memoryOnly: false,
   keepHistory: false,
   accent: "#f2a33a",
+  theme: "oscuro",
   githubUser: null,
   githubEmails: [],
 };

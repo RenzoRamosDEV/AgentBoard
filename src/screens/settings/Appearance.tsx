@@ -1,14 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { accentSet, DEFAULT_ACCENT, parseHex, PRESETS } from "../../lib/accent";
+import { accentSet, DEFAULT_ACCENT, parseHex, PRESETS, type ThemeId } from "../../lib/accent";
 import { debounce } from "../../lib/debounce";
 import { t } from "../../lib/i18n";
 import { isRainbow, RAINBOW } from "../../lib/rainbow";
-import { applyAccent } from "../../lib/theme";
+import { applyAccent, applyThemeAndAccent } from "../../lib/theme";
 import { Sparkline } from "../../components/charts";
+import { Segmented } from "../../components/controls";
 
 const SAVE_DELAY_MS = 400;
 const DERIVED = ["--accent", "--accent-soft", "--accent-muted", "--accent-line", "--accent-ink"];
 const PREVIEW_SERIES = [18, 22, 16, 30, 26, 40, 34, 46, 38, 50, 44];
+/** La muestra enseña el fondo de cada tema con independencia del activo. */
+const THEMES: { id: ThemeId; name: string; swatch: string }[] = [
+  { id: "piedra", name: "Gris piedra", swatch: "#2f3136" },
+  { id: "oscuro", name: "Oscuro", swatch: "#0f0f10" },
+];
 
 const browserStorage = () => {
   try {
@@ -18,8 +24,9 @@ const browserStorage = () => {
   }
 };
 
-/** Acento: preajustes, HEX propio con su ajuste a AA, derivados y vista previa; se aplica al momento. */
-export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: string) => void }) {
+/** Tema y acento: preajustes, HEX propio con su ajuste a AA, derivados y vista previa; se aplica al momento. */
+export function Appearance({ accent, theme: savedTheme, onSave, onSaveTheme }: { accent: string; theme: ThemeId; onSave: (hex: string) => void; onSaveTheme: (theme: ThemeId) => void }) {
+  const [theme, setTheme] = useState(savedTheme);
   const [current, setCurrent] = useState(accent);
   const [text, setText] = useState(isRainbow(accent) ? "" : accent);
   const lastValid = useRef(text);
@@ -29,7 +36,7 @@ export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: s
   const rainbow = isRainbow(current);
 
   const choose = (value: string) => {
-    const set = applyAccent(value, document.documentElement, browserStorage());
+    const set = applyAccent(value, document.documentElement, browserStorage(), theme);
     setCurrent(set.raw);
     if (!isRainbow(set.raw)) lastValid.current = set.raw;
     setText(lastValid.current);
@@ -42,10 +49,29 @@ export function Appearance({ accent, onSave }: { accent: string; onSave: (hex: s
     setInvalid(!hex);
     if (hex) choose(hex);
   };
-  const set = accentSet(current);
+  const chooseTheme = (next: ThemeId) => {
+    applyThemeAndAccent(next, current, document.documentElement, browserStorage());
+    setTheme(next);
+    onSaveTheme(next);
+  };
+  const set = accentSet(current, theme);
 
   return (
     <div className="appearance">
+      <Segmented<ThemeId>
+        label={t("Tema")}
+        value={theme}
+        onChange={chooseTheme}
+        options={THEMES.map((option) => ({
+          value: option.id,
+          label: (
+            <span className="theme-option">
+              <span className="theme-swatch" style={{ background: option.swatch }} />
+              {t(option.name)}
+            </span>
+          ),
+        }))}
+      />
       <div className="presets" role="group" aria-label={t("Colores predefinidos")}>
         {PRESETS.map((p) => (
           <button key={p.hex} type="button" className={`preset ${current === p.hex ? "preset-on" : ""}`} aria-label={t(p.name)} aria-pressed={current === p.hex} title={`${t(p.name)} ${p.hex}`} onClick={() => choose(p.hex)}>

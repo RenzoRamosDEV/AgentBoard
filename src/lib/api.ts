@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ThemeId } from "./accent";
 
 /** Filtro común; campos vacíos = vista general. Fechas en epoch ms UTC. */
 export interface Filter {
@@ -301,6 +302,8 @@ export interface Settings {
   keepHistory: boolean;
   /** Color de acento `#RRGGBB` elegido (no el ajustado a contraste), o `"rainbow"` para recorrer el círculo cromático. */
   accent: string;
+  /** Tema de la interfaz: `piedra` en instalaciones nuevas; `oscuro` en las de antes de los temas. */
+  theme: ThemeId;
   /** Login de la cuenta de GitHub conectada; solo lo cambian los comandos de la cuenta. */
   githubUser: string | null;
   /** Emails verificados y noreply de la cuenta: identifican los commits propios. */

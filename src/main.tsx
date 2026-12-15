@@ -2,7 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/base";
 import App, { browserStorage } from "./app/Root";
-import { bootLanguage } from "./lib/boot";
+import { bootLanguage, paintInitialTheme } from "./lib/boot";
 import { pauseWhileHidden, reflectVisibility } from "./lib/live";
 import { queryStore } from "./lib/query";
 import { afterFirstPaint } from "./lib/ready";
@@ -11,6 +11,8 @@ import { RootBoundary } from "./components/ErrorBoundary";
 
 async function start() {
   reflectVisibility(document);
+  const storage = browserStorage();
+  paintInitialTheme(storage, document.documentElement);
   // Oculta o minimizada, la ventana no vuelve a pedir datos con cada aviso (sí al volver a verse).
   pauseWhileHidden(document, queryStore);
   const params = new URLSearchParams(window.location.search);
@@ -25,7 +27,6 @@ async function start() {
   }
   // `?perf=1` en la build `perf`: el arnés mide la app y deja los resultados en el documento.
   const harness = import.meta.env.VITE_MOCK === "1" && params.get("perf") === "1" ? await import("./dev/perfHarness") : null;
-  const storage = browserStorage();
   const { settings, lang } = await bootLanguage(storage);
   const app = (
     <RootBoundary>

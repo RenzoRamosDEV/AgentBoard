@@ -58,7 +58,7 @@ describe("accentSet", () => {
   });
 
   it("como mucho 30 pasos", () => {
-    const s = accentSet("#000000", 4.5, 2);
+    const s = accentSet("#000000", "oscuro", 4.5, 2);
     // 2 pasos del 6 % sobre el negro: 255·(1 − 0.94²) ≈ 29.7 → #1e1e1e
     expect(s.accent).toBe("#1e1e1e");
   });
@@ -120,5 +120,60 @@ describe("accentSet: AA sobre todos los fondos con texto de acento", () => {
     const s = accentSet("#6c6cf0");
     expect(s.adjusted).toBe(true);
     expect(worst(s.accent)).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe("accentSet según el tema", () => {
+  /** Salida de `accentSet` antes de que hubiera temas (golden): en «Oscuro» no cambia nada. */
+  const OSCURO_GOLDEN = {"#f2a33a":{"accent":"#f2a33a","raw":"#f2a33a","adjusted":false,"ratio":9.2,"ink":"#0f0f10"},"#e8c547":{"accent":"#e8c547","raw":"#e8c547","adjusted":false,"ratio":11.4,"ink":"#0f0f10"},"#57c785":{"accent":"#57c785","raw":"#57c785","adjusted":false,"ratio":9,"ink":"#0f0f10"},"#3cc7c0":{"accent":"#3cc7c0","raw":"#3cc7c0","adjusted":false,"ratio":9.2,"ink":"#0f0f10"},"#5b9cf5":{"accent":"#5b9cf5","raw":"#5b9cf5","adjusted":false,"ratio":6.9,"ink":"#0f0f10"},"#7c86f0":{"accent":"#7c86f0","raw":"#7c86f0","adjusted":false,"ratio":6,"ink":"#0f0f10"},"#a77cf0":{"accent":"#a77cf0","raw":"#a77cf0","adjusted":false,"ratio":6.2,"ink":"#0f0f10"},"#ec6fb0":{"accent":"#ec6fb0","raw":"#ec6fb0","adjusted":false,"ratio":6.8,"ink":"#0f0f10"},"#f2735e":{"accent":"#f2735e","raw":"#f2735e","adjusted":false,"ratio":6.7,"ink":"#0f0f10"},"#3b4bd8":{"accent":"#7883e4","raw":"#3b4bd8","adjusted":true,"ratio":5.6,"ink":"#0f0f10"},"#6c6cf0":{"accent":"#7d7df2","raw":"#6c6cf0","adjusted":true,"ratio":5.6,"ink":"#0f0f10"},"#000000":{"accent":"#8d8d8d","raw":"#000000","adjusted":true,"ratio":5.8,"ink":"#0f0f10"},"#ffffff":{"accent":"#ffffff","raw":"#ffffff","adjusted":false,"ratio":19.2,"ink":"#0f0f10"},"#808080":{"accent":"#8f8f8f","raw":"#808080","adjusted":true,"ratio":5.9,"ink":"#0f0f10"}};
+
+  it.each(Object.entries(OSCURO_GOLDEN))("oscuro: %s da lo mismo que antes de los temas", (hex, expected) => {
+    expect(accentSet(hex, "oscuro")).toEqual(expected);
+    expect(accentSet(hex)).toEqual(expected);
+  });
+
+  const tokens = readFileSync(fileURLToPath(new URL("../../styles/tokens.css", import.meta.url)), "utf8");
+  const PIEDRA = { bg: "#2f3136", surfaces: ["#2f3136", "#373a40", "#3f4249", "#474a52"] };
+  const rgb = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  const hexOf = (c: number[]) => `#${c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+  const soft = (accent: string) => hexOf(rgb(accent).map((c, i) => c * 0.16 + rgb(PIEDRA.bg)[i] * 0.84));
+  const worstOnPiedra = (accent: string) => Math.min(...[...PIEDRA.surfaces, soft(accent)].map((bg) => contrast(accent, bg)));
+
+  it("los fondos de gris piedra del test son los de tokens.css", () => {
+    expect(tokens).toContain("--bg:#2f3136; --surface-1:#373a40; --surface-2:#3f4249; --surface-3:#474a52;");
+  });
+
+  it.each([...PRESETS.map((p) => p.hex), "#3b4bd8", "#000000", "#808080"])("piedra: %s llega a AA sobre #474a52 y el resto de fondos", (hex) => {
+    const s = accentSet(hex, "piedra");
+    expect(contrast(s.accent, "#474a52")).toBeGreaterThanOrEqual(4.5);
+    expect(worstOnPiedra(s.accent)).toBeGreaterThanOrEqual(4.5);
+    expect(s.raw).toBe(hex);
+  });
+
+  it("piedra: un preajuste que se queda corto en gris se aclara; en oscuro no", () => {
+    // Naranja: 4,25:1 sobre #474a52, justo por debajo de AA.
+    expect(contrast("#f2a33a", "#474a52")).toBeLessThan(4.5);
+    expect(accentSet("#f2a33a", "piedra")).toMatchObject({ raw: "#f2a33a", adjusted: true });
+    expect(accentSet("#f2a33a", "oscuro").adjusted).toBe(false);
+  });
+
+  it("piedra: el aclarado se detiene en el primer paso que llega a AA", () => {
+    const s = accentSet("#f2a33a", "piedra");
+    const back = hexOf(rgb(s.accent).map((c) => (c - 255 * 0.06) / 0.94));
+    expect(contrast(back, "#474a52")).toBeLessThan(4.5);
+  });
+
+  it("piedra: el blanco se queda blanco, con tinta oscura del fondo gris y su contraste sobre él", () => {
+    expect(accentSet("#ffffff", "piedra")).toEqual({ accent: "#ffffff", raw: "#ffffff", adjusted: false, ratio: Math.round(contrast("#ffffff", "#2f3136") * 10) / 10, ink: "#2f3136" });
+  });
+
+  it("piedra: un acento oscuro lleva tinta blanca", () => expect(inkFor("#3b4bd8", "piedra")).toBe("#ffffff"));
+
+  it("piedra: el arcoíris llega a AA cada 50 ms del ciclo", () => {
+    for (let t = 0; t < RAINBOW_CYCLE_MS; t += 50) {
+      const { accent } = accentSet(rainbowHex(t), "piedra");
+      const ratio = worstOnPiedra(accent);
+      if (ratio < 4.5) expect({ t, accent, ratio }).toBeUndefined();
+    }
   });
 });

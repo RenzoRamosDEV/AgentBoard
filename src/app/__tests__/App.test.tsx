@@ -8,6 +8,7 @@ import { setLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";
 import type { ScreenId } from "../../lib/nav";
 import type { Settings, SettingsPatch } from "../../lib/api";
+import { accentSet } from "../../lib/accent";
 
 setLang("es");
 
@@ -22,6 +23,7 @@ const Fake = (id: string) =>
         <button onClick={() => nav.openProject("C:/src/agentboard", "agentboard")}>abrir proyecto</button>
         <button onClick={() => nav.openSession("abcdef123456")}>abrir sesión</button>
         {id === "settings" && <button onClick={() => void saveSettings({ language: "pt" })}>Português</button>}
+        {id === "settings" && <button onClick={() => void saveSettings({ theme: "piedra" })}>Tema piedra</button>}
       </div>
     );
   };
@@ -44,7 +46,7 @@ const memStorage = (init: Record<string, string> = {}) => {
 };
 
 let dataInfo = { firstTs: 1, calls: 10, watchedFiles: 212, lastScan: 1 };
-const baseSettings: Settings = { language: "es", monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, keepHistory: false, accent: "#3aa0f2", githubUser: null, githubEmails: [] };
+const baseSettings: Settings = { language: "es", monthlyBudget: null, dailyBudget: null, budgets: [], alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, keepHistory: false, accent: "#3aa0f2", theme: "oscuro", githubUser: null, githubEmails: [] };
 let settings = baseSettings;
 
 beforeEach(() => {
@@ -62,10 +64,11 @@ beforeEach(() => {
 afterEach(() => {
   clearMocks();
   document.documentElement.removeAttribute("style");
+  document.documentElement.removeAttribute("data-theme");
 });
 
-const mount = (storage = memStorage(), l = fakeListen()) => {
-  render(<AppShell screens={screens} details={details} listen={l.listen} storage={storage} initialSettings={settings} initialLang="es" />);
+const mount = (storage = memStorage(), l = fakeListen(), initial: Settings | null = settings) => {
+  render(<AppShell screens={screens} details={details} listen={l.listen} storage={storage} initialSettings={initial} initialLang="es" />);
   return { storage, ...l };
 };
 
@@ -98,6 +101,31 @@ describe("App", () => {
     const { storage } = mount(memStorage({ "agentboard.accent": "#8fb0e8" }));
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#3aa0f2");
     expect(storage.m.get("agentboard.accent")).toBe("#3aa0f2");
+  });
+
+  it("el tema de los ajustes manda sobre el recordado y el acento se ajusta a él", () => {
+    settings = { ...baseSettings, theme: "piedra" };
+    const { storage } = mount(memStorage({ "agentboard.theme": "oscuro", "agentboard.accent": "#8fb0e8" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("piedra");
+    expect(storage.m.get("agentboard.theme")).toBe("piedra");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe(accentSet("#3aa0f2", "piedra").accent);
+  });
+
+  it.each([
+    ["solo un acento recordado (usuario existente)", { "agentboard.accent": "#8fb0e8" }, "oscuro"],
+    ["nada recordado (instalación nueva)", {}, "piedra"],
+  ])("sin ajustes legibles, %s → %s", (_, stored, expected) => {
+    mount(memStorage(stored as Record<string, string>), fakeListen(), null);
+    expect(document.documentElement.getAttribute("data-theme")).toBe(expected);
+  });
+
+  it("guardar otro tema lo aplica y reajusta el acento", async () => {
+    const { storage } = mount(memStorage({ "agentboard.screen": "settings" }));
+    expect(document.documentElement.getAttribute("data-theme")).toBe("oscuro");
+    fireEvent.click(screen.getByRole("button", { name: "Tema piedra" }));
+    await waitFor(() => expect(document.documentElement.getAttribute("data-theme")).toBe("piedra"));
+    expect(storage.m.get("agentboard.theme")).toBe("piedra");
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe(accentSet("#3aa0f2", "piedra").accent);
   });
 
   it("primer arranque hasta ingest://done", async () => {

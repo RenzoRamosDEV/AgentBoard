@@ -36,3 +36,17 @@ describe("contraste del texto secundario", () => {
     expect(rule(app, ".meter-neutral > span")).toContain("var(--text-faint)");
   });
 });
+
+describe("contraste en gris piedra", () => {
+  const piedra = tokens.slice(tokens.indexOf(':root[data-theme="piedra"]'));
+  const piedraToken = (name: string) => piedra.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"))![1];
+  const varOf = (selector: string) => rule(app, selector).match(/(?:^|;)\s*color:\s*var\((--[\w-]+)\)/)![1];
+
+  it.each(["--bg", "--surface-1"])("el texto .faint llega a 4,5:1 sobre %s", (bg) => {
+    expect(contrast(piedraToken(varOf(".faint")), piedraToken(bg))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("el placeholder se distingue del fondo del campo como en oscuro", () => {
+    expect(contrast(piedraToken("--placeholder"), piedraToken("--bg"))).toBeGreaterThanOrEqual(contrast(token("--placeholder"), token("--bg")) - 0.3);
+  });
+});

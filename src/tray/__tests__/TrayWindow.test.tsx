@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { TrayWindow } from "../TrayWindow";
+import { Logo } from "../../app/Sidebar";
 import { resetAll, SETTINGS } from "../../screens/__tests__/harness";
 import { getLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";
@@ -146,5 +147,14 @@ describe("Ventana de la bandeja", () => {
     const { calls } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "Abrir AgentBoard" }));
     await waitFor(() => expect(calls.some((c) => c.cmd === "show_main")).toBe(true));
+  });
+
+  it("la cabecera lleva la misma marca del gato que la barra lateral", async () => {
+    const expected = render(<Logo />).container.querySelector(".logo-icon")!.outerHTML;
+    setup();
+    await screen.findByText("Gasto de hoy · 12 dic 2026");
+    const head = document.querySelector(".tray-head .logo-icon")!;
+    expect(head.outerHTML).toBe(expected);
+    expect(head.querySelector("path")!.getAttribute("d")!.startsWith("M64.97 0C")).toBe(true);
   });
 });

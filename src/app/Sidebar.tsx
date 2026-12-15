@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { BrandMark } from "../components/BrandMark";
 import { fmt } from "../lib/format";
 import { t } from "../lib/i18n";
 import { NAV_GROUPS, type ScreenId } from "../lib/nav";
@@ -32,9 +33,7 @@ export const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
 
 export const Logo = () => (
   <span className="logo-icon" aria-hidden>
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round">
-      <path d="M5 19V12M12 19V5M19 19v-9" />
-    </svg>
+    <BrandMark />
   </span>
 );
 

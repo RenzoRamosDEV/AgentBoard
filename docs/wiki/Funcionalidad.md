@@ -98,8 +98,12 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   Hosts consultados: `github.com` (solo para iniciar sesión), `api.github.com` y
   `avatars.githubusercontent.com` (avatar, nunca con token). El token solo viaja a
   `https://api.github.com/` y no aparece en registros, cachés ni errores.
-- **Aspecto e idiomas.** Un único tema oscuro (Grafito); interfaz en español, inglés, portugués
-  o francés (o el idioma del sistema).
+- **Aspecto e idiomas.** Dos temas en Ajustes › Apariencia: «Gris piedra» (gris medio y
+  monocromo, el de las instalaciones nuevas, con acento blanco) y «Oscuro» (casi negro, el de
+  siempre: quien ya tenía `settings.json` lo conserva sin que se toque el archivo). El cambio se
+  ve al momento en la ventana y en el panel de la bandeja, y el acento se ajusta a contraste AA
+  sobre los fondos del tema. Interfaz en español, inglés, portugués o francés (o el idioma del
+  sistema).
 - **Buscador Ctrl+K.** Salta a cualquier apartado, deja solo un proyecto o abre una sesión reciente.
 - **Preferencias de avisos.** Activar o desactivar los avisos del 80 % y del 100 %, y añadir
   el gasto de hoy al tooltip de la bandeja.

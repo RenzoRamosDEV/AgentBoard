@@ -152,8 +152,12 @@ flowchart TD
   contiene el panel lateral, las tablas y los gráficos, dibujados a medida.
 - **Internacionalización.** `lib/i18n.ts` usa el **texto en español como clave** y diccionarios
   para inglés, portugués y francés.
-- **Estilo.** Un único tema oscuro (Grafito): paleta neutra con acento naranja, tarjetas rectas
-  con borde degradado y los colores en variables de `styles.css`.
+- **Estilo.** Paleta neutra, tarjetas rectas con borde degradado y los colores en variables de
+  `styles/tokens.css`: `:root` es el tema «Oscuro» y `:root[data-theme="piedra"]` cambia solo los
+  neutros para «Gris piedra». `lib/theme.ts` marca `data-theme` antes del primer pintado con lo
+  recordado en `localStorage` (`agentboard.theme`; sin él, un acento recordado indica una
+  instalación de antes de los temas y se pinta «Oscuro»), y luego manda `theme` de
+  `settings.json`. `lib/accent.ts` ajusta el acento a AA sobre los fondos del tema activo.
 - **Caché de datos (`lib/query.ts`).** Cada consulta se guarda por comando y filtro
   (`filterKey`) con la generación de datos en la que se pidió. Los avisos `data:changed` e
   `ingest://done` y guardar los ajustes cambian la generación: solo se vuelven a pedir las

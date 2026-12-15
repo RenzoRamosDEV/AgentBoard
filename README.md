@@ -134,7 +134,8 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 
 - **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón, el de hoy en el
   menú y un **panel de hoy** emergente. Al cerrar la ventana, la app sigue ahí.
-- **Un único tema oscuro** (Grafito) e interfaz en español, inglés, portugués o francés (o el
+- **Dos temas**, «Gris piedra» (el de las instalaciones nuevas, con acento blanco) y «Oscuro»,
+  con color de acento ajustable, e interfaz en español, inglés, portugués o francés (o el
   idioma del sistema).
 
 ---

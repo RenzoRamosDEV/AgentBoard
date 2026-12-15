@@ -43,6 +43,9 @@ pub struct Settings {
     /// Color de acento de la interfaz en `#RRGGBB`.
     #[serde(default = "default_accent")]
     pub accent: String,
+    /// `piedra` u `oscuro`. Un archivo sin el campo es de antes de que hubiera temas: `oscuro`.
+    #[serde(default = "legacy_theme")]
+    pub theme: String,
     /// Login de la cuenta de GitHub conectada; solo lo cambian los comandos de la cuenta.
     pub github_user: Option<String>,
     /// Emails verificados y noreply de la cuenta, en minúsculas: identifican los commits propios.
@@ -67,6 +70,7 @@ impl std::fmt::Debug for Settings {
             .field("memory_only", &self.memory_only)
             .field("keep_history", &self.keep_history)
             .field("accent", &self.accent)
+            .field("theme", &self.theme)
             .field("github_user", &self.github_user)
             .field("github_emails", &self.github_emails)
             .field("github_token", &MaskedToken(self.github_token.is_some()))
@@ -85,9 +89,18 @@ impl std::fmt::Debug for MaskedToken {
 pub const DEFAULT_ACCENT: &str = "#f2a33a";
 /// Acento que recorre el círculo cromático poco a poco.
 pub const RAINBOW_ACCENT: &str = "rainbow";
+/// Acento y tema de una instalación nueva, sin `settings.json`.
+const NEW_INSTALL_ACCENT: &str = "#ffffff";
+const NEW_INSTALL_THEME: &str = "piedra";
+const LEGACY_THEME: &str = "oscuro";
+const THEMES: [&str; 2] = [NEW_INSTALL_THEME, LEGACY_THEME];
 
 fn default_accent() -> String {
     DEFAULT_ACCENT.into()
+}
+
+fn legacy_theme() -> String {
+    LEGACY_THEME.into()
 }
 
 fn yes() -> bool {
@@ -122,7 +135,8 @@ impl Default for Settings {
             tray_shows_today: false,
             memory_only: false,
             keep_history: false,
-            accent: default_accent(),
+            accent: NEW_INSTALL_ACCENT.into(),
+            theme: NEW_INSTALL_THEME.into(),
             github_user: None,
             github_emails: Vec::new(),
             github_token: None,
@@ -148,9 +162,21 @@ impl Settings {
         }
     }
 
+    /// Un tema que esta versión no conoce (como el `dark` de versiones antiguas) se lee como el
+    /// de siempre, sin tocar el archivo; guardarlo sí se rechaza en `validate`.
+    fn with_known_theme(mut self) -> Self {
+        if !THEMES.contains(&self.theme.as_str()) {
+            self.theme = legacy_theme();
+        }
+        self
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.accent != RAINBOW_ACCENT && !is_hex_color(&self.accent) {
             bail!("color de acento no válido");
+        }
+        if !THEMES.contains(&self.theme.as_str()) {
+            bail!("tema no válido");
         }
         if self
             .github_user
@@ -219,8 +245,8 @@ fn read_settings(path: &Path) -> Result<Settings> {
     let Some(bytes) = read_bytes(path)? else {
         return Ok(Settings::default());
     };
-    if let Ok(settings) = serde_json::from_slice(&bytes) {
-        return Ok(settings);
+    if let Ok(settings) = serde_json::from_slice::<Settings>(&bytes) {
+        return Ok(settings.with_known_theme());
     }
 
     let mut name = path
@@ -576,6 +602,8 @@ mod tests {
                 }],
                 alert_at_100: false,
                 tray_shows_today: true,
+                accent: DEFAULT_ACCENT.into(),
+                theme: "oscuro".into(),
                 ..Default::default()
             },
             "el resto de ajustes se conserva"
@@ -708,6 +736,7 @@ mod tests {
   "memoryOnly": false,
   "keepHistory": false,
   "accent": "#3cc7c0",
+  "theme": "piedra",
   "githubUser": "octocat",
   "githubEmails": [
     "583231+octocat@users.noreply.github.com"
@@ -845,6 +874,91 @@ mod tests {
         .unwrap();
         assert_eq!(load_from(&path).github_user, None);
     }
+    fn con_tema(t: &str) -> Settings {
+        Settings {
+            theme: t.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn sin_archivo_empieza_en_gris_piedra_con_acento_blanco() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = load_from(&dir.path().join("settings.json"));
+        assert_eq!((s.theme.as_str(), s.accent.as_str()), ("piedra", "#ffffff"));
+    }
+
+    #[test]
+    fn un_archivo_sin_tema_sigue_en_oscuro_con_su_acento_y_no_se_reescribe() {
+        for (content, accent) in [
+            (r##"{"accent":"#3cc7c0"}"##, "#3cc7c0"),
+            (r#"{"accent":"rainbow"}"#, "rainbow"),
+            (r#"{"language":"es","monthlyBudget":40}"#, "#f2a33a"),
+            ("{}", "#f2a33a"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, content).unwrap();
+            let s = load_from(&path);
+            assert_eq!(
+                (s.theme.as_str(), s.accent.as_str()),
+                ("oscuro", accent),
+                "{content}"
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn un_tema_desconocido_en_el_archivo_se_lee_como_oscuro() {
+        for t in ["dark", "Piedra", "OSCURO", " piedra", "piedra ", ""] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            std::fs::write(&path, format!(r#"{{"theme":"{t}","language":"fr"}}"#)).unwrap();
+            let s = load_from(&path);
+            assert_eq!(
+                (s.theme.as_str(), s.language.as_str()),
+                ("oscuro", "fr"),
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn solo_se_aceptan_los_temas_conocidos_al_guardar() {
+        assert_eq!(error_de(con_tema("piedra")), None);
+        assert_eq!(error_de(con_tema("oscuro")), None);
+        for t in ["dark", "Piedra", " oscuro", "oscuros", ""] {
+            assert_eq!(
+                error_de(con_tema(t)).as_deref(),
+                Some("tema no válido"),
+                "{t:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn el_tema_se_guarda_y_se_lee() {
+        for t in ["piedra", "oscuro"] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("settings.json");
+            save_to(&path, &con_tema(t)).unwrap();
+            assert!(std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(&format!(r#""theme": "{t}""#)));
+            assert_eq!(load_from(&path).theme, t);
+        }
+    }
+
+    #[test]
+    fn un_tema_invalido_no_pisa_el_guardado() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        save_to(&path, &con_tema("oscuro")).unwrap();
+        assert!(save_to(&path, &con_tema("dark")).is_err());
+        assert_eq!(load_from(&path).theme, "oscuro");
+    }
+
     #[test]
     fn debug_oculta_el_token() {
         let s = Settings {
@@ -859,7 +973,8 @@ mod tests {
         assert!(out.contains(r#"github_token: "***""#), "{out}");
         assert!(out.contains(r#"github_emails: ["yo@x.com"]"#), "{out}");
         assert!(!out.contains("ghp_secreto"), "{out}");
-        assert!(out.contains("accent: \"#f2a33a\""), "{out}");
+        assert!(out.contains("accent: \"#ffffff\""), "{out}");
+        assert!(out.contains("theme: \"piedra\""), "{out}");
         let sin = format!("{:?}", Settings::default());
         assert!(sin.contains("github_token: None"), "{sin}");
     }

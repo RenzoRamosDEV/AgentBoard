@@ -1298,6 +1298,29 @@ mod tests {
     }
 
     #[test]
+    fn el_tema_se_cambia_desde_la_interfaz_y_uno_desconocido_se_rechaza() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, r##"{"accent":"#3cc7c0"}"##).unwrap();
+        let patch = |v: Value| serde_json::from_value(v).unwrap();
+        let (previous, saved) =
+            save_from_interface(&path, patch(serde_json::json!({ "theme": "piedra" }))).unwrap();
+        assert_eq!(
+            (
+                previous.theme.as_str(),
+                saved.theme.as_str(),
+                saved.accent.as_str()
+            ),
+            ("oscuro", "piedra", "#3cc7c0")
+        );
+        let error = save_from_interface(&path, patch(serde_json::json!({ "theme": "dark" })))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "tema no válido");
+        assert_eq!(settings::load_from(&path).theme, "piedra");
+    }
+
+    #[test]
     fn guardar_desde_la_interfaz_conserva_la_cuenta_de_github() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");

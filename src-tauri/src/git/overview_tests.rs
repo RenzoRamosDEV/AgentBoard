@@ -9,6 +9,8 @@ use crate::tz;
 use rusqlite::{params, Connection};
 use tempfile::TempDir;
 
+mod rendimiento;
+
 const NOW: i64 = 1_797_076_800_000; // 12 dic 2026 12:00 UTC
 /// Email propio de la cuenta de GitHub en las pruebas.
 const OWN: &str = "yo@x.com";

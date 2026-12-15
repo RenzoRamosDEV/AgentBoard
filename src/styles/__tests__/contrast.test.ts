@@ -42,8 +42,15 @@ describe("contraste en gris piedra", () => {
   const piedraToken = (name: string) => piedra.match(new RegExp(`${name}:\\s*(#[0-9a-f]{6})`, "i"))![1];
   const varOf = (selector: string) => rule(app, selector).match(/(?:^|;)\s*color:\s*var\((--[\w-]+)\)/)![1];
 
-  it.each(["--bg", "--surface-1"])("el texto .faint llega a 4,5:1 sobre %s", (bg) => {
+  // Las mismas superficies que en oscuro: tarjetas y tablas (surface-1, surface-2 al pasar el ratón) y la bandeja (bg).
+  it.each(["--bg", "--surface-1", "--surface-2"])("el texto .faint llega a 4,5:1 sobre %s", (bg) => {
     expect(contrast(piedraToken(varOf(".faint")), piedraToken(bg))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("la jerarquía de textos se mantiene: cada nivel contrasta más que el siguiente", () => {
+    const levels = ["--text-primary", "--text-secondary", "--text-label", "--text-muted", "--text-faint"].map((t) => contrast(piedraToken(t), piedraToken("--bg")));
+    expect(levels).toEqual([...levels].sort((a, b) => b - a));
+    expect(new Set(levels).size).toBe(levels.length);
   });
 
   it("el placeholder se distingue del fondo del campo como en oscuro", () => {

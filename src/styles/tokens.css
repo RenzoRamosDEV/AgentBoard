@@ -32,7 +32,7 @@
 :root[data-theme="piedra"] {
   --bg:#2f3136; --surface-1:#373a40; --surface-2:#3f4249; --surface-3:#474a52;
   --border:#4b4e56; --border-strong:#565962;
-  --text-primary:#f5f5f6; --text-secondary:#cfd0d4; --text-label:#b6b7bc; --text-muted:#a2a3a9; --text-faint:#7c7d84;
+  --text-primary:#f5f5f6; --text-secondary:#d6d7db; --text-label:#bdbec3; --text-muted:#b0b1b6; --text-faint:#7c7d84;
   --neutral-strong:#5a5d65; --chart-neutral:#6a6d75;
   --skeleton:#3b3e44; --skeleton-shine:#454850; --placeholder:#8b8c92;
 }

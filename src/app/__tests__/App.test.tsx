@@ -121,6 +121,36 @@ describe("App", () => {
     expect(await screen.findByText("Local · 212 archivos")).toBeTruthy();
   });
 
+  it("oculta no relee el estado de los datos con cada aviso: una vez al volver a ser visible", async () => {
+    const calls: string[] = [];
+    mockIPC((cmd) => {
+      calls.push(cmd);
+      if (cmd === "get_data_info") return dataInfo;
+      if (cmd === "get_settings") return settings;
+      if (cmd === "list_agents" || cmd === "list_projects") return [];
+      return null;
+    });
+    const { emit } = mount();
+    await screen.findByText(/212/);
+    const reads = () => calls.filter((c) => c === "get_data_info").length;
+    const before = reads();
+    const setVisibility = (state: "visible" | "hidden") =>
+      act(() => {
+        Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    try {
+      setVisibility("hidden");
+      for (let g = 1; g <= 3; g++) act(() => emit("data:changed", { generation: g, agents: [], days: [] }));
+      await act(async () => undefined);
+      expect(reads()).toBe(before);
+      setVisibility("visible");
+      await waitFor(() => expect(reads()).toBe(before + 1));
+    } finally {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    }
+  });
+
   it("Ctrl+K abre la paleta y elegir una pantalla navega", async () => {
     mount();
     await screen.findByTestId("screen");

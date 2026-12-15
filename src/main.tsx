@@ -7,7 +7,8 @@ import "@fontsource/geist-mono/400.css";
 import "@fontsource/geist-mono/500.css";
 import "@fontsource/geist-mono/600.css";
 import App from "./app/Root";
-import { reflectVisibility } from "./lib/live";
+import { pauseWhileHidden, reflectVisibility } from "./lib/live";
+import { queryStore } from "./lib/query";
 import { TrayWindow } from "./tray/TrayWindow";
 import { RootBoundary } from "./components/ErrorBoundary";
 import "./styles/tokens.css";
@@ -15,6 +16,8 @@ import "./styles/app.css";
 
 async function start() {
   reflectVisibility(document);
+  // Oculta o minimizada, la ventana no vuelve a pedir datos con cada aviso (sí al volver a verse).
+  pauseWhileHidden(document, queryStore);
   const params = new URLSearchParams(window.location.search);
   const probe = import.meta.env.DEV && params.get("probe") === "1";
   // En `npm run dev` (o en la build `perf` de medición) desde un navegador, fuera de Tauri, se usan datos de ejemplo.

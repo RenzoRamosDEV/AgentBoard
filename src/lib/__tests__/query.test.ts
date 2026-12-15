@@ -352,3 +352,143 @@ describe("clave de un filtro", () => {
     expect(filterKey({ projects: [1, 2] })).not.toBe(filterKey({ projects: [12] }));
   });
 });
+
+describe("ventana oculta", () => {
+  it("oculta, los avisos dejan obsoletas las montadas sin pedirlas ni avisar a los oyentes de la generación", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    q.calls[0].resolve("v0");
+    await flush();
+    let seen = 0;
+    store.onGeneration(() => seen++);
+
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setGeneration(2);
+    store.invalidateAll();
+
+    expect(q.calls).toHaveLength(1);
+    expect(seen).toBe(0);
+    expect(store.generation()).toBe(3);
+    expect(store.snapshot("montada").data).toBe("v0");
+  });
+
+  it("al volver a visible pide una sola vez las montadas obsoletas y avisa una vez de la generación", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const mounted = fakeFetch<string>();
+    const idle = fakeFetch<string>();
+    store.subscribe("montada", mounted.fetch, noop);
+    const off = store.subscribe("sin-montar", idle.fetch, noop);
+    mounted.calls[0].resolve("m0");
+    idle.calls[0].resolve("i0");
+    await flush();
+    off();
+    let seen = 0;
+    store.onGeneration(() => seen++);
+
+    store.setHidden(true);
+    for (let g = 1; g <= 5; g++) store.setGeneration(g);
+    store.setHidden(false);
+
+    expect(mounted.calls).toHaveLength(2);
+    expect(idle.calls).toHaveLength(1);
+    expect(seen).toBe(1);
+    mounted.calls[1].resolve("m5");
+    await flush();
+    expect(store.snapshot("montada").data).toBe("m5");
+  });
+
+  it("volver a visible sin avisos pendientes no pide nada ni avisa", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    q.calls[0].resolve("v0");
+    await flush();
+    let seen = 0;
+    store.onGeneration(() => seen++);
+
+    store.setHidden(true);
+    store.setHidden(false);
+    store.setHidden(false);
+
+    expect(q.calls).toHaveLength(1);
+    expect(seen).toBe(0);
+  });
+
+  it("un segundo setHidden(false) tras revalidar no repite la revalidación", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    let seen = 0;
+    store.onGeneration(() => seen++);
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setHidden(false);
+    store.setHidden(false);
+    expect(q.calls).toHaveLength(2);
+    expect(seen).toBe(1);
+  });
+
+  it("oculta, «Reintentar» y las suscripciones nuevas esperan a que vuelva a ser visible", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const retried = fakeFetch<string>();
+    const fresh = fakeFetch<string>();
+    store.subscribe("reintentar", retried.fetch, noop);
+    retried.calls[0].reject("fallo");
+    await flush();
+
+    store.setHidden(true);
+    store.invalidate("reintentar");
+    store.subscribe("nueva", fresh.fetch, noop);
+    expect(retried.calls).toHaveLength(1);
+    expect(fresh.calls).toHaveLength(0);
+
+    store.setHidden(false);
+    expect(retried.calls).toHaveLength(2);
+    expect(fresh.calls).toHaveLength(1);
+  });
+
+  it("visible, setHidden(false) no altera el comportamiento normal", () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.setHidden(false);
+    store.subscribe("montada", q.fetch, noop);
+    store.setGeneration(1);
+    expect(q.calls).toHaveLength(2);
+  });
+
+  it("ocultar dos veces no avisa de la generación pendiente hasta mostrarse", () => {
+    const store = createQueryStore({ now: clock().now });
+    let seen = 0;
+    store.onGeneration(() => seen++);
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setHidden(true);
+    expect(seen).toBe(0);
+  });
+
+  it("cada ciclo ocultar/mostrar avisa solo si hubo cambios en ese ciclo", () => {
+    const store = createQueryStore({ now: clock().now });
+    let seen = 0;
+    store.onGeneration(() => seen++);
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setHidden(false);
+    store.setHidden(true);
+    store.setHidden(false);
+    expect(seen).toBe(1);
+  });
+
+  it("visible, setHidden(false) no vuelve a pedir lo que caducó por tiempo", async () => {
+    const c = clock();
+    const store = createQueryStore({ now: c.now, staleMs: 10 });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    q.calls[0].resolve("v0");
+    await flush();
+    c.advance(100);
+    store.setHidden(false);
+    expect(q.calls).toHaveLength(1);
+  });
+});

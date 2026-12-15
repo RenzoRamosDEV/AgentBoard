@@ -20,35 +20,74 @@ const releaseAll = (offs: Promise<() => void>[]) => () => {
   for (const off of offs) void off.then((f) => f());
 };
 
+/** Lo que miran las suscripciones de la visibilidad del documento (inyectable en los tests). */
+export type VisibilitySource = Pick<VisibilityRoot, "visibilityState" | "addEventListener" | "removeEventListener">;
+
+const currentDocument = (): VisibilitySource | undefined => (typeof document === "undefined" ? undefined : document);
+const isHidden = (doc: VisibilitySource | undefined) => doc?.visibilityState === "hidden";
+
 /**
  * Ventana principal: cada aviso de datos cambia la generación de la caché de consultas (que
  * vuelve a pedir solo lo montado); el indicador en vivo se resalta solo con los avisos que llegan
- * tras el primer `ingest://done` (los del escaneo inicial no son «en vivo»).
+ * tras el primer `ingest://done` (los del escaneo inicial no son «en vivo»). Con la ventana oculta
+ * no se repinta con cada aviso: `changed` se llama una sola vez al volver a ser visible.
  */
 export function subscribeApp(
   listen: Listen,
   store: Pick<QueryStore, "generation" | "setGeneration" | "invalidate">,
   h: { changed: () => void; live: () => void },
+  doc: VisibilitySource | undefined = currentDocument(),
 ): () => void {
   let initialDone = false;
-  return releaseAll([
+  let missed = false;
+  const changed = () => {
+    if (isHidden(doc)) missed = true;
+    else h.changed();
+  };
+  const onVisibility = () => {
+    if (isHidden(doc) || !missed) return;
+    missed = false;
+    h.changed();
+  };
+  doc?.addEventListener("visibilitychange", onVisibility);
+  const release = releaseAll([
     listen(INGEST_DONE, () => {
       initialDone = true;
       store.setGeneration(store.generation() + 1);
-      h.changed();
+      changed();
     }),
     listen<DataChanged>(DATA_CHANGED, (e) => {
       store.setGeneration(e.payload.generation);
-      h.changed();
-      if (initialDone) h.live();
+      changed();
+      if (initialDone && !isHidden(doc)) h.live();
     }),
     listen(SOURCES_STATUS, () => store.invalidate(SOURCES_QUERY)),
   ]);
+  return () => {
+    doc?.removeEventListener("visibilitychange", onVisibility);
+    release();
+  };
 }
 
-/** Panel de la bandeja: refresca con cada aviso de datos y al abrirse; sin intervalos. */
-export function subscribeTray(listen: Listen, bump: () => void): () => void {
-  return releaseAll([listen<DataChanged>(DATA_CHANGED, bump), listen(PANEL_SHOWN, bump)]);
+/**
+ * Panel de la bandeja: refresca con cada aviso de datos y al abrirse; sin intervalos. Oculto
+ * ignora los avisos de datos: al abrirse (`panel://shown`) ya se refresca.
+ */
+export function subscribeTray(listen: Listen, bump: () => void, doc: VisibilitySource | undefined = currentDocument()): () => void {
+  return releaseAll([
+    listen<DataChanged>(DATA_CHANGED, () => {
+      if (!isHidden(doc)) bump();
+    }),
+    listen(PANEL_SHOWN, bump),
+  ]);
+}
+
+/** La caché de consultas deja de pedir datos mientras el documento está oculto (ver `QueryStore.setHidden`). */
+export function pauseWhileHidden(doc: VisibilitySource, store: Pick<QueryStore, "setHidden">): () => void {
+  const sync = () => store.setHidden(isHidden(doc));
+  sync();
+  doc.addEventListener("visibilitychange", sync);
+  return () => doc.removeEventListener("visibilitychange", sync);
 }
 
 /** Lo que usa `reflectVisibility` de `document` (inyectable en los tests). */

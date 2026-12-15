@@ -15,16 +15,13 @@ const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
 /// Filas de `commitsLatest`.
 pub(super) const LATEST: usize = 50;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
-pub(super) const ORIGIN_HEAD: &[&str] = &[
-    "symbolic-ref",
-    "--quiet",
-    "--short",
-    "refs/remotes/origin/HEAD",
-];
+const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
+/// Ramas locales y `origin/HEAD` (con la rama a la que apunta) en un solo proceso.
 pub(super) const REFS: &[&str] = &[
     "for-each-ref",
-    "--format=%(refname:short)%1f%(committerdate:unix)",
+    "--format=%(refname)%1f%(committerdate:unix)%1f%(symref:short)",
     "refs/heads",
+    ORIGIN_HEAD,
 ];
 pub(super) const CURRENT: &[&str] = &["rev-parse", "--abbrev-ref", "HEAD"];
 pub(super) const NAME_REV: &[&str] = &["name-rev", "--refs=refs/heads/*"];
@@ -90,8 +87,10 @@ pub(super) fn read(
     filter: &Filter,
     own: &HashSet<String>,
 ) -> Result<Repo, GitError> {
-    let origin_head = optional(git.run(root, ORIGIN_HEAD))?;
-    let branches = parse_refs(&git.run(root, REFS)?);
+    let Refs {
+        branches,
+        origin_head,
+    } = parse_refs(&git.run(root, REFS)?);
     let default_branch = default_branch(origin_head.as_deref(), &branches, || {
         let current = git.run(root, CURRENT)?;
         Ok(Some(current.trim().to_string()).filter(|c| c != "HEAD"))
@@ -219,16 +218,6 @@ fn branch_of(name: &str) -> Option<String> {
     (!base.is_empty() && name != "undefined").then(|| base.to_string())
 }
 
-/// Salida de un paso cuyo fallo sin mensaje significa «no hay valor» (git sale con 1 y stderr
-/// vacío): `config` sin `user.email`, `symbolic-ref --quiet` sin `origin/HEAD`.
-fn optional(result: Result<String, GitError>) -> Result<Option<String>, GitError> {
-    match result {
-        Ok(out) => Ok(Some(out.trim().to_string()).filter(|v| !v.is_empty())),
-        Err(GitError::Failed(msg)) if msg.is_empty() => Ok(None),
-        Err(e) => Err(e),
-    }
-}
-
 /// Rama de `origin/HEAD` si existe en local; si no, `main` o `master`; si no, la actual.
 fn default_branch(
     origin_head: Option<&str>,
@@ -276,17 +265,37 @@ fn secs_to_ms(secs: &str) -> Option<i64> {
     secs.trim().parse::<i64>().ok().map(|s| s * 1000)
 }
 
-/// Líneas `nombre\x1ffecha` de `for-each-ref`; se descartan las mal formadas.
-fn parse_refs(out: &str) -> Vec<LocalBranch> {
-    out.lines()
-        .filter_map(|line| {
-            let (name, ts) = line.split_once(SEP)?;
-            Some(LocalBranch {
-                name: name.to_string(),
-                tip_ts: secs_to_ms(ts)?,
-            })
-        })
-        .collect()
+#[derive(Debug, PartialEq)]
+struct Refs {
+    branches: Vec<LocalBranch>,
+    /// Rama remota a la que apunta `origin/HEAD` (p. ej. `origin/main`).
+    origin_head: Option<String>,
+}
+
+/// Líneas `ref\x1ffecha\x1fdestino` de `for-each-ref`; se descartan las mal formadas.
+fn parse_refs(out: &str) -> Refs {
+    let mut refs = Refs {
+        branches: Vec::new(),
+        origin_head: None,
+    };
+    for line in out.lines() {
+        let mut fields = line.split(SEP);
+        let (Some(name), Some(ts), Some(target)) = (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        if name == ORIGIN_HEAD {
+            refs.origin_head = Some(target.to_string()).filter(|t| !t.is_empty());
+        } else if let (Some(branch), Some(tip_ts)) =
+            (name.strip_prefix("refs/heads/"), secs_to_ms(ts))
+        {
+            refs.branches.push(LocalBranch {
+                name: branch.to_string(),
+                tip_ts,
+            });
+        }
+    }
+    refs
 }
 
 /// Líneas `hash\x1ffecha\x1fpadres\x1femail\x1fasunto` de `log`; una línea con otro número de
@@ -317,11 +326,23 @@ pub(super) mod fake {
 
     pub(in crate::git) use super::strs;
 
+    /// Salida de `REFS`: ramas locales `(nombre, segundos)` y, si se da, `origin/HEAD` apuntando
+    /// a `origin_head` (p. ej. `origin/main`).
+    pub(in crate::git) fn refs_out(branches: &[(&str, i64)], origin_head: Option<&str>) -> String {
+        let mut out: String = branches
+            .iter()
+            .map(|(name, secs)| format!("refs/heads/{name}\x1f{secs}\x1f\n"))
+            .collect();
+        if let Some(head) = origin_head {
+            out.push_str(&format!("refs/remotes/origin/HEAD\x1f1\x1f{head}\n"));
+        }
+        out
+    }
+
     /// Repo legible sin `origin`, sin ramas, en HEAD separado, sin commits y sin nombres de
     /// `name-rev` ni ramas fusionadas.
     pub(in crate::git) fn readable(git: FakeGit, root: &str) -> FakeGit {
         git.with(root, IS_REPO, Ok(format!("true\n{root}\n")))
-            .with(root, ORIGIN_HEAD, Err(GitError::Failed(String::new())))
             .with(root, REFS, Ok(String::new()))
             .with(root, CURRENT, Ok("HEAD\n".into()))
             .with_prefix(root, NAME_REV, Ok(String::new()))
@@ -336,7 +357,7 @@ pub(super) mod fake {
 
 #[cfg(test)]
 mod tests {
-    use super::fake::{readable, strs};
+    use super::fake::{readable, refs_out, strs};
     use super::*;
     use crate::git::cli::FakeGit;
 
@@ -360,21 +381,43 @@ mod tests {
     }
 
     #[test]
-    fn parse_refs_lee_nombre_y_fecha_y_salta_lineas_vacias_o_mal_formadas() {
-        let out = "main\x1f1700000000\n\nfeat/a\x1f1700000100\nroto\nmal\x1fx\n";
+    fn parse_refs_lee_ramas_locales_y_origin_head_y_salta_lineas_mal_formadas() {
+        let out = "refs/heads/main\x1f1700000000\x1f\n\n\
+                   refs/heads/feat/a\x1f1700000100\x1f\n\
+                   refs/remotes/origin/HEAD\x1f1700000000\x1forigin/main\n\
+                   refs/heads/roto\n\
+                   refs/heads/mal\x1fx\x1f\n\
+                   refs/tags/v1\x1f1700000000\x1f\n";
         assert_eq!(
             parse_refs(out),
-            vec![
-                LocalBranch {
-                    name: "main".into(),
-                    tip_ts: 1_700_000_000_000
-                },
-                LocalBranch {
-                    name: "feat/a".into(),
-                    tip_ts: 1_700_000_100_000
-                },
-            ]
+            Refs {
+                branches: vec![
+                    LocalBranch {
+                        name: "main".into(),
+                        tip_ts: 1_700_000_000_000
+                    },
+                    LocalBranch {
+                        name: "feat/a".into(),
+                        tip_ts: 1_700_000_100_000
+                    },
+                ],
+                origin_head: Some("origin/main".into()),
+            }
         );
+    }
+
+    #[test]
+    fn un_origin_head_que_no_es_simbolico_no_cuenta() {
+        let out = "refs/remotes/origin/HEAD\x1f1700000000\x1f\n";
+        assert_eq!(parse_refs(out).origin_head, None);
+    }
+
+    #[test]
+    fn una_rama_local_llamada_origin_head_es_una_rama_mas() {
+        let out = "refs/heads/origin/HEAD\x1f1700000000\x1f\n";
+        let refs = parse_refs(out);
+        assert_eq!(refs.branches[0].name, "origin/HEAD");
+        assert_eq!(refs.origin_head, None);
     }
 
     #[test]
@@ -410,16 +453,20 @@ mod tests {
     }
 
     fn with_refs(git: FakeGit, names: &[&str]) -> FakeGit {
-        let out: String = names.iter().map(|n| format!("{n}\x1f1\n")).collect();
-        git.with(R, REFS, Ok(out))
+        with_origin_refs(git, names, None)
+    }
+
+    fn with_origin_refs(git: FakeGit, names: &[&str], origin_head: Option<&str>) -> FakeGit {
+        let branches: Vec<(&str, i64)> = names.iter().map(|n| (*n, 1)).collect();
+        git.with(R, REFS, Ok(refs_out(&branches, origin_head)))
     }
 
     #[test]
     fn la_rama_por_defecto_es_la_de_origin_head_si_existe_en_local() {
-        let git = with_refs(readable(FakeGit::default(), R), &["dev", "main", "trunk"]).with(
-            R,
-            ORIGIN_HEAD,
-            Ok("origin/trunk\n".into()),
+        let git = with_origin_refs(
+            readable(FakeGit::default(), R),
+            &["dev", "main", "trunk"],
+            Some("origin/trunk"),
         );
         assert_eq!(
             read_ok(&git, &Filter::default()).default_branch.as_deref(),
@@ -434,10 +481,10 @@ mod tests {
 
     #[test]
     fn si_origin_head_no_existe_en_local_cae_a_main_y_despues_a_master() {
-        let git = with_refs(readable(FakeGit::default(), R), &["main", "master"]).with(
-            R,
-            ORIGIN_HEAD,
-            Ok("origin/trunk\n".into()),
+        let git = with_origin_refs(
+            readable(FakeGit::default(), R),
+            &["main", "master"],
+            Some("origin/trunk"),
         );
         assert_eq!(
             read_ok(&git, &Filter::default()).default_branch.as_deref(),

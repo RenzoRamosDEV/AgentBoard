@@ -139,7 +139,7 @@ fn calls_with_branches(n: usize) -> usize {
 fn las_llamadas_a_git_por_repo_no_dependen_del_numero_de_ramas() {
     let calls: Vec<usize> = [1, 2, 60].map(calls_with_branches).to_vec();
     assert_eq!(calls, vec![calls[0]; 3]);
-    assert!(calls[0] <= 7, "{calls:?}");
+    assert!(calls[0] <= 5, "{calls:?}");
 }
 
 fn unlimited() -> Budget {

@@ -1,7 +1,7 @@
 //! Pruebas de `overview` con `FakeGit`, base en memoria y reloj fijo.
 
 use super::cli::FakeGit;
-use super::repo::fake::{readable, strs};
+use super::repo::fake::{readable, refs_out, strs};
 use super::repo::{log_args, merged_args, IS_REPO, NAME_REV, PARENTS, REFS};
 use super::*;
 use crate::queries::Filter;
@@ -357,11 +357,12 @@ impl<'a> RepoGit<'a> {
 
     fn fake(self, git: FakeGit) -> FakeGit {
         let root = self.root;
-        let refs: String = self
+        let tips: Vec<(&str, i64)> = self
             .branches
             .iter()
-            .map(|(n, tip)| format!("{n}\x1f{}\n", tip / 1000))
+            .map(|(n, tip)| (*n, tip / 1000))
             .collect();
+        let refs = refs_out(&tips, None);
         let log: String = self
             .commits
             .iter()
@@ -1068,7 +1069,7 @@ fn el_repo_se_nombra_por_su_carpeta_raiz_con_su_grafia() {
         .with(
             &sub,
             REFS,
-            Ok(format!("feat/a\x1f{}\n", (NOW - HOUR) / 1000)),
+            Ok(refs_out(&[("feat/a", (NOW - HOUR) / 1000)], None)),
         )
         .with(
             &sub,

@@ -100,7 +100,10 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
   `https://api.github.com/` y no aparece en registros, cachés ni errores.
 - **Aspecto e idiomas.** Dos temas en Ajustes › Apariencia: «Gris piedra» (gris medio y
   monocromo, el de las instalaciones nuevas, con acento blanco) y «Oscuro» (casi negro, el de
-  siempre: quien ya tenía `settings.json` lo conserva sin que se toque el archivo). El cambio se
+  siempre). Una instalación es nueva si al abrir la app no hay `settings.json` ni `cache.sqlite`:
+  solo entonces se guarda `{"theme":"piedra","accent":"#ffffff"}`, para que siga en gris piedra
+  cuando el primer escaneo ya haya creado la caché. Quien ya usaba AgentBoard, con ajustes o solo
+  con la caché, sigue en «Oscuro» con su acento y su archivo no se toca. El cambio se
   ve al momento en la ventana y en el panel de la bandeja, y el acento se ajusta a contraste AA
   sobre los fondos del tema. Interfaz en español, inglés, portugués o francés (o el idioma del
   sistema).

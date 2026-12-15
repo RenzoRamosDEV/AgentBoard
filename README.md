@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src/assets/app-icon.jpg" alt="Logo de AgentBoard" width="120">
+<img src="src/assets/app-icon.png" alt="Logo de AgentBoard" width="120">
 
 # AgentBoard
 

@@ -1,6 +1,6 @@
 use agentboard_lib::{db, ingest, pricing, providers, queries, settings};
 use anyhow::{bail, Context, Result};
-use rusqlite::{backup::Backup, backup::StepResult, Connection};
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -96,17 +96,25 @@ impl History {
         }
         self.last_attempt = Some(now);
 
-        // La ingesta confirma por lotes. La copia incluye file_state y solo se publica
-        // cuando todos los lotes han terminado correctamente.
-        let mut candidate = db::open_in_memory()?;
-        if let Some(snapshot) = &self.snapshot {
-            let backup = Backup::new(&snapshot.conn, &mut candidate)?;
-            if backup.step(-1)? != StepResult::Done {
-                bail!("No se pudo copiar la instantánea del historial");
+        // La ingesta confirma por lotes con SAVEPOINT. Un refresco incremental escribe en la base
+        // publicada dentro de una transacción que solo se confirma si todos los lotes terminan: si
+        // falla, ROLLBACK la deja como estaba. Así no hay dos copias de la base en memoria (el
+        // diario de deshacer solo guarda las páginas modificadas). El servidor atiende una
+        // petición cada vez, así que ninguna consulta ve el estado intermedio.
+        if let Some(snapshot) = &mut self.snapshot {
+            snapshot.conn.execute_batch("BEGIN")?;
+            let scanned = scan(&mut snapshot.conn, true);
+            if let Err(e) = scanned.and_then(|()| Ok(snapshot.conn.execute_batch("COMMIT")?)) {
+                if !snapshot.conn.is_autocommit() {
+                    snapshot.conn.execute_batch("ROLLBACK")?;
+                }
+                return Err(e.context("No se pudo escanear el historial"));
             }
+            snapshot.completed_at = ingest::now_ms();
+            return Ok(true);
         }
-        scan(&mut candidate, self.snapshot.is_some())
-            .context("No se pudo escanear el historial")?;
+        let mut candidate = db::open_in_memory()?;
+        scan(&mut candidate, false).context("No se pudo escanear el historial")?;
         self.snapshot = Some(Snapshot {
             conn: candidate,
             completed_at: ingest::now_ms(),

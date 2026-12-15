@@ -261,3 +261,91 @@ fn sample(history: &History) -> i64 {
         .query_row("SELECT n FROM sample", [], |row| row.get(0))
         .unwrap()
 }
+
+#[test]
+fn el_refresco_incremental_escanea_la_base_publicada_sin_copiarla() {
+    let mut history = History::default();
+    let start = Instant::now();
+    history
+        .call("refresh", &Value::Null, start, |conn, _| {
+            conn.execute_batch("CREATE TABLE sample (n INTEGER); INSERT INTO sample VALUES (1);")?;
+            Ok(())
+        })
+        .unwrap();
+    // Una tabla TEMP no viaja en una copia: solo la ve la misma conexión.
+    history
+        .snapshot
+        .as_ref()
+        .unwrap()
+        .conn
+        .execute_batch("CREATE TEMP TABLE marca (n INTEGER)")
+        .unwrap();
+    history
+        .call(
+            "refresh",
+            &Value::Null,
+            start + Duration::from_secs(30),
+            |conn, incremental| {
+                assert!(incremental);
+                conn.query_row("SELECT COUNT(*) FROM temp.marca", [], |r| {
+                    r.get::<_, i64>(0)
+                })?;
+                conn.execute("UPDATE sample SET n = 2", [])?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    assert_eq!(sample(&history), 2);
+}
+
+/// Medición (no es una prueba de regresión): `cargo test -p agentboard-mcp --bins -- --ignored
+/// --test-threads=1 --nocapture medir_pico`. Pico de memoria de SQLite durante un refresco
+/// incremental sobre una base sintética.
+#[test]
+#[ignore]
+fn medir_pico_de_memoria_del_refresco() {
+    let mut history = History::default();
+    let start = Instant::now();
+    history
+        .call("refresh", &Value::Null, start, |conn, _| {
+            conn.execute_batch(
+                "CREATE TABLE sample (n INTEGER);
+                 CREATE TABLE carga (id INTEGER PRIMARY KEY, texto TEXT);
+                 WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM s WHERE i < 200000)
+                 INSERT INTO carga SELECT i, printf('%0100d', i) FROM s;
+                 INSERT INTO sample VALUES (1);",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let conn = &history.snapshot.as_ref().unwrap().conn;
+    let bytes: i64 = conn
+        .query_row(
+            "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let before = unsafe { rusqlite::ffi::sqlite3_memory_used() };
+    unsafe { rusqlite::ffi::sqlite3_memory_highwater(1) };
+    history
+        .call(
+            "refresh",
+            &Value::Null,
+            start + Duration::from_secs(30),
+            |conn, _| {
+                conn.execute("UPDATE sample SET n = 2", [])?;
+                Ok(())
+            },
+        )
+        .unwrap();
+    let peak = unsafe { rusqlite::ffi::sqlite3_memory_highwater(0) };
+    let after = unsafe { rusqlite::ffi::sqlite3_memory_used() };
+    println!(
+        "base {:.1} MiB; SQLite en uso antes {:.1} MiB, pico del refresco {:.1} MiB, después {:.1} MiB",
+        bytes as f64 / 1048576.0,
+        before as f64 / 1048576.0,
+        peak as f64 / 1048576.0,
+        after as f64 / 1048576.0
+    );
+}

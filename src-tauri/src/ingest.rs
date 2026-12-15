@@ -667,7 +667,8 @@ fn read_error(provider: &dyn Provider, path: &Path, e: &anyhow::Error, stats: &m
     tracing::warn!(ruta = %path.display(), "agentboard: error leyendo {}: {e:#}", path.display());
 }
 
-/// Una transacción por lote y un `SAVEPOINT` por archivo: un fallo deshace solo ese archivo.
+/// Una transacción por lote y un `SAVEPOINT` por archivo: un fallo deshace solo ese archivo. El
+/// lote también es un `SAVEPOINT` (no `BEGIN`): así anida dentro de una transacción del llamador.
 fn write_batch(
     db: &mut Sink,
     providers: &[Box<dyn Provider>],
@@ -679,7 +680,7 @@ fn write_batch(
         return Ok(());
     }
     let touched = {
-        let mut tx = db.conn.transaction()?;
+        let mut tx = db.conn.savepoint()?;
         let ctx = WriteContext::load(&tx)?;
         for (i, parsed) in batch.drain(..) {
             let job = &jobs[i];
@@ -915,7 +916,7 @@ fn forget_stale_files(
         keep_stale_files(conn, &gone, &changed)?;
         return Ok(Some(Vec::new()));
     }
-    let tx = conn.transaction()?;
+    let tx = conn.savepoint()?;
     tx.execute_batch(
         "CREATE TEMP TABLE IF NOT EXISTS stale_files (id INTEGER PRIMARY KEY);
          CREATE TEMP TABLE IF NOT EXISTS stale_sessions (id TEXT PRIMARY KEY);
@@ -971,7 +972,7 @@ fn forget_stale_files(
 /// desaparecidos dejan de rastrearse y los sustituidos o encogidos se releen de cero: lo nuevo se
 /// suma por id, sin duplicar lo que ya estaba.
 fn keep_stale_files(conn: &mut Connection, gone: &[i64], changed: &[i64]) -> Result<()> {
-    let tx = conn.transaction()?;
+    let tx = conn.savepoint()?;
     for id in gone.iter().chain(changed) {
         tx.execute("DELETE FROM session_files WHERE file = ?1", [id])?;
     }
@@ -1313,7 +1314,7 @@ pub fn ingest_file(
     let Some(parsed) = read_file(provider, path, prev.as_ref())? else {
         return Ok(FileResult::default());
     };
-    let tx = conn.transaction()?;
+    let tx = conn.savepoint()?;
     let result = write_file(&tx, provider, &parsed, &WriteContext::load(&tx)?)?;
     crate::derived::refresh(&tx)?;
     tx.commit()?;

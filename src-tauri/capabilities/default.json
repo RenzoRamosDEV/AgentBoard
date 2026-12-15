@@ -1,7 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Permisos de la ventana principal y del panel de la bandeja",
-  "windows": ["main", "panel"],
-  "permissions": ["core:default", "notification:default", "updater:default", "process:allow-restart"]
+  "identifier": "main",
+  "description": "Eventos, versión y actualizaciones de la ventana principal",
+  "windows": ["main"],
+  "permissions": [
+    "core:app:allow-version",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "updater:allow-check",
+    "updater:allow-download-and-install",
+    "process:allow-restart"
+  ]
 }

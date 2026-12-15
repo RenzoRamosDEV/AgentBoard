@@ -58,8 +58,24 @@ pub fn ensure_fixture(size: &str) -> Option<PathBuf> {
     None
 }
 
-/// Los cinco proveedores JSONL apuntando solo a las subcarpetas del fixture.
+/// Instala como catálogo vigente el fijo de pruebas (la antigua tabla de precios), para que
+/// regenerar el snapshot embebido no cambie los goldens ni las mediciones.
+pub fn install_test_catalog() {
+    use agentboard_lib::pricing::{catalog, source};
+    let json = std::fs::read_to_string(manifest_dir().join("tests/data/catalogo-pruebas.json"))
+        .expect("catálogo de pruebas");
+    let catalog = catalog::parse_litellm(&json, catalog::Origin::Snapshot).expect("JSON válido");
+    source::set_current(source::CatalogState {
+        catalog: std::sync::Arc::new(catalog),
+        kind: source::CatalogKind::Snapshot,
+        updated_at: 0,
+    });
+}
+
+/// Los cinco proveedores JSONL apuntando solo a las subcarpetas del fixture, con el catálogo de
+/// pruebas instalado.
 pub fn providers(root: &Path) -> Vec<Box<dyn Provider>> {
+    install_test_catalog();
     vec![
         Box::new(ClaudeCode::with_roots(vec![root.join("claude_code")])),
         Box::new(Codex::with_roots(vec![root.join("codex/sessions")])),
@@ -776,9 +792,11 @@ fn pin_cursor_fixture_mtimes(projects: &Path) -> Result<()> {
 }
 
 /// Proveedores sobre los fixtures versionados (`tests/fixtures`); OpenCode necesita su base, que
-/// se crea en `scratch` a partir del SQL versionado, y Cursor sus mtimes fijas.
+/// se crea en `scratch` a partir del SQL versionado, y Cursor sus mtimes fijas. Instala el
+/// catálogo de pruebas.
 pub fn versioned_fixture_providers(scratch: &Path) -> Result<Vec<Box<dyn Provider>>> {
     use agentboard_lib::providers::opencode::OpenCode;
+    install_test_catalog();
     let fx = manifest_dir().join("../tests/fixtures");
     pin_cursor_fixture_mtimes(&fx.join("cursor/projects"))?;
     let oc_root = scratch.join("opencode");
@@ -954,7 +972,14 @@ pub fn query_outputs(conn: &Connection) -> Result<Vec<(String, String, serde_jso
         );
         push("list_agents", json_of(queries::list_agents(conn, f)?)?);
         push("list_projects", json_of(queries::list_projects(conn, f)?)?);
-        push("list_prices", json_of(pricing::list_prices(conn, f, &[])?)?);
+        push(
+            "list_prices",
+            json_of(pricing::list_prices(
+                conn,
+                f,
+                &pricing::source::current().catalog,
+            )?)?,
+        );
         push(
             "list_sessions",
             json_of(sessions::list_sessions(conn, f, None)?)?,

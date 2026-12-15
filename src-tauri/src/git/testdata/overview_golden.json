@@ -1,0 +1,485 @@
+// todo
+{
+  "gitAvailable": true,
+  "repos": 2,
+  "commits": 6,
+  "commitsPerDay": 0.1,
+  "activeBranches": 2,
+  "mergedBranches": 1,
+  "abandonedBranches": 1,
+  "costPerCommitUsd": 1.3333333333333333,
+  "costPerMergedBranchUsd": 3.5,
+  "daily": [
+    {
+      "ts": 1793491200000,
+      "commits": 1,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1793577600000,
+      "commits": 0,
+      "costUsd": 3.0
+    },
+    {
+      "ts": 1793664000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1793750400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1793836800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1793923200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794009600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794096000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794182400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794268800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794355200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794441600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794528000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794614400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794700800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794787200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794873600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1794960000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795046400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795132800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795219200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795305600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795392000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795478400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795564800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795651200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795737600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795824000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795910400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1795996800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796083200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796169600000,
+      "commits": 1,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796256000000,
+      "commits": 0,
+      "costUsd": 2.0
+    },
+    {
+      "ts": 1796342400000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796428800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796515200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796601600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796688000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796774400000,
+      "commits": 1,
+      "costUsd": 1.5
+    },
+    {
+      "ts": 1796860800000,
+      "commits": 1,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796947200000,
+      "commits": 1,
+      "costUsd": 0.5
+    },
+    {
+      "ts": 1797033600000,
+      "commits": 1,
+      "costUsd": 1.0
+    }
+  ],
+  "branches": [
+    {
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "branch": "feat/a",
+      "commits": 2,
+      "costUsd": 3.5,
+      "sessions": 1,
+      "firstTs": 1796212800000,
+      "lastTs": 1796817600000,
+      "status": "merged"
+    },
+    {
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "branch": "spike/old",
+      "commits": 1,
+      "costUsd": 3.0,
+      "sessions": 1,
+      "firstTs": 1793534400000,
+      "lastTs": 1793620800000,
+      "status": "abandoned"
+    },
+    {
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "branch": "feat/b",
+      "commits": 1,
+      "costUsd": 1.0,
+      "sessions": 1,
+      "firstTs": 1797069600000,
+      "lastTs": 1797073200000,
+      "status": "active"
+    },
+    {
+      "projectKey": "<tmp>/beta",
+      "project": "beta",
+      "branch": "fix/x",
+      "commits": 1,
+      "costUsd": 0.5,
+      "sessions": 1,
+      "firstTs": 1796990400000,
+      "lastTs": 1796990400000,
+      "status": "active"
+    }
+  ],
+  "commitsLatest": [
+    {
+      "hash": "b1",
+      "shortHash": "b1",
+      "subject": "asunto b1",
+      "branch": "feat/b",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1797073200000,
+      "costUsd": 1.0
+    },
+    {
+      "hash": "x1",
+      "shortHash": "x1",
+      "subject": "asunto x1",
+      "branch": "fix/x",
+      "projectKey": "<tmp>/beta",
+      "project": "beta",
+      "ts": 1796990400000,
+      "costUsd": 0.5
+    },
+    {
+      "hash": "m1",
+      "shortHash": "m1",
+      "subject": "asunto m1",
+      "branch": "main",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1796904000000,
+      "costUsd": null
+    },
+    {
+      "hash": "a2",
+      "shortHash": "a2",
+      "subject": "asunto a2",
+      "branch": "feat/a",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1796817600000,
+      "costUsd": 3.5
+    },
+    {
+      "hash": "a1",
+      "shortHash": "a1",
+      "subject": "asunto a1",
+      "branch": "feat/a",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1796212800000,
+      "costUsd": null
+    },
+    {
+      "hash": "o1",
+      "shortHash": "o1",
+      "subject": "asunto o1",
+      "branch": "spike/old",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1793534400000,
+      "costUsd": null
+    }
+  ],
+  "skipped": [
+    {
+      "project": "lento",
+      "reason": "timeout"
+    },
+    {
+      "project": "roto",
+      "reason": "fatal: bad config"
+    }
+  ],
+  "unread": []
+}
+// semana
+{
+  "gitAvailable": true,
+  "repos": 2,
+  "commits": 4,
+  "commitsPerDay": 0.5,
+  "activeBranches": 2,
+  "mergedBranches": 1,
+  "abandonedBranches": 0,
+  "costPerCommitUsd": 0.75,
+  "costPerMergedBranchUsd": 3.5,
+  "daily": [
+    {
+      "ts": 1796428800000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796515200000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796601600000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796688000000,
+      "commits": 0,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796774400000,
+      "commits": 1,
+      "costUsd": 1.5
+    },
+    {
+      "ts": 1796860800000,
+      "commits": 1,
+      "costUsd": 0.0
+    },
+    {
+      "ts": 1796947200000,
+      "commits": 1,
+      "costUsd": 0.5
+    },
+    {
+      "ts": 1797033600000,
+      "commits": 1,
+      "costUsd": 1.0
+    }
+  ],
+  "branches": [
+    {
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "branch": "feat/a",
+      "commits": 1,
+      "costUsd": 1.5,
+      "sessions": 1,
+      "firstTs": 1796817600000,
+      "lastTs": 1796817600000,
+      "status": "merged"
+    },
+    {
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "branch": "feat/b",
+      "commits": 1,
+      "costUsd": 1.0,
+      "sessions": 1,
+      "firstTs": 1797069600000,
+      "lastTs": 1797073200000,
+      "status": "active"
+    },
+    {
+      "projectKey": "<tmp>/beta",
+      "project": "beta",
+      "branch": "fix/x",
+      "commits": 1,
+      "costUsd": 0.5,
+      "sessions": 1,
+      "firstTs": 1796990400000,
+      "lastTs": 1796990400000,
+      "status": "active"
+    }
+  ],
+  "commitsLatest": [
+    {
+      "hash": "b1",
+      "shortHash": "b1",
+      "subject": "asunto b1",
+      "branch": "feat/b",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1797073200000,
+      "costUsd": 1.0
+    },
+    {
+      "hash": "x1",
+      "shortHash": "x1",
+      "subject": "asunto x1",
+      "branch": "fix/x",
+      "projectKey": "<tmp>/beta",
+      "project": "beta",
+      "ts": 1796990400000,
+      "costUsd": 0.5
+    },
+    {
+      "hash": "m1",
+      "shortHash": "m1",
+      "subject": "asunto m1",
+      "branch": "main",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1796904000000,
+      "costUsd": null
+    },
+    {
+      "hash": "a2",
+      "shortHash": "a2",
+      "subject": "asunto a2",
+      "branch": "feat/a",
+      "projectKey": "<tmp>/atlas",
+      "project": "atlas",
+      "ts": 1796817600000,
+      "costUsd": 1.5
+    }
+  ],
+  "skipped": [
+    {
+      "project": "lento",
+      "reason": "timeout"
+    },
+    {
+      "project": "roto",
+      "reason": "fatal: bad config"
+    }
+  ],
+  "unread": []
+}

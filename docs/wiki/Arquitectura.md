@@ -13,7 +13,7 @@ binario nativo para Linux, Windows y macOS.
   se borra y se reconstruye leyendo los logs (no se migra). Si no se puede crear en disco, la
   sesión sigue en memoria. Un error de corrupción en ejecución pide una reconstrucción.
 - **Escritor único y lectores aparte.** El hilo de ingesta (`ingest_thread.rs`) es el único que
-  escribe: escaneos, cambios de precios y reconstrucciones, en transacciones por lote (5 000
+  escribe: escaneos, sincronizaciones de precios con el catálogo y reconstrucciones, en transacciones por lote (5 000
   filas o 200 ms). Los comandos, la bandeja y los avisos leen por un conjunto de 2 conexiones de
   solo lectura (`ReadPool`): en disco no esperan al escritor ni al revés; en memoria, como mucho
   un lote o una consulta. Cada `COMMIT` sube un contador de generación de datos.
@@ -26,6 +26,13 @@ binario nativo para Linux, Windows y macOS.
   guardan en memoria por consulta y filtro mientras no cambie la generación de datos.
 - **Caché fiel a los logs.** Cada archivo leído recuerda a qué sesiones aportó; si desaparece, se
   sustituye o encoge, sus datos se retiran y esas sesiones se rehacen con sus otros archivos.
+  Con «Conservar el historial» (`keepHistory`, `ingest::Retention::KeepHistory`) no se retira
+  nada: un archivo desaparecido (o una sesión que falta en la base de OpenCode) deja de
+  rastrearse y sus filas se quedan; uno sustituido o encogido se desvincula de sus sesiones y se
+  relee de cero, y lo nuevo se suma por id sin duplicar. Desactivar la opción no borra lo
+  conservado; «Reconstruir caché» sí. El hilo de ingesta recibe la política al arrancar y al
+  guardar los ajustes (`IngestHandle::set_retention`). El servidor MCP lee los logs a memoria al
+  arrancar, así que no ve lo conservado.
 - **Providers.** Cada agente es un módulo en `providers/` que implementa el trait `Provider`:
   detecta si el agente está instalado, dice dónde están sus logs y parsea sus registros a unos
   tipos comunes (sesiones, llamadas, turnos, usos de herramienta). Las fuentes pueden ser JSONL
@@ -35,8 +42,42 @@ binario nativo para Linux, Windows y macOS.
   `message_id` para no duplicar.
 - **Consultas.** `queries.rs` resuelve las cifras del panel con agregaciones SQL (por agente,
   modelo, proyecto, actividad, herramienta…), siempre respetando el filtro común.
-- **Precios.** `pricing.rs` guarda el precio por modelo (USD por millón de tokens) y calcula
-  coste y ahorro por caché. Los modelos sin precio conocido cuentan como 0.
+- **Precios.** El módulo `pricing/` calcula coste y ahorro por caché con el precio de cada
+  modelo (USD por millón de tokens). `catalog.rs` lee el catálogo de LiteLLM y resuelve cada
+  modelo en cascada (nombre exacto, alias, prefijos de proveedor); `source.rs` elige el catálogo
+  vigente: al arrancar, la caché `pricing-cache.json` sea cual sea su edad o, sin ella, el
+  integrado (snapshot de LiteLLM más entradas manuales), y un hilo de fondo lo descarga
+  (`http.rs`) si la caché tiene más de 24 h o al pulsar «Actualizar precios». `sync_prices`
+  materializa en `prices` solo los modelos usados, con su tramo de contexto largo, tocando solo
+  las filas que cambian. Los modelos sin precio conocido cuentan como 0 (o con el coste que
+  reporta el agente). Los precios no se editan a mano.
+- **Git (`git.rs` y `git/`).** El apartado Git sigue *Ports and Adapters*: el puerto `GitCli`
+  (`run(repo, args)`) tiene un adaptador real, `ProcessGit`, que lanza el binario `git` con
+  `std::process::Command` (`-C <repo>`, sin shell ni consola, sin credenciales, solo una lista
+  blanca de subcomandos de lectura y 10 s de plazo con `kill` al vencer), y un `FakeGit` para las
+  pruebas. `git/repo.rs` lee cada repo (rama por defecto, ramas locales, commits del periodo y su
+  rama con `name-rev` por lotes de 200, ramas fusionadas con `for-each-ref --merged`) y
+  `git/report.rs` calcula en memoria la tabla de ramas, los KPIs, la serie diaria y el coste de
+  los últimos commits. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
+  emails de la cuenta de GitHub (solo cuenta esos commits; sin emails no lanza git) y el reloj, así
+  que se prueba sin procesos ni repos reales. Los repos se agrupan por su carpeta raíz
+  (`rev-parse --show-toplevel`), que les da nombre. El comando no usa la caché de resultados: el estado
+  de los repos cambia sin que cambie la base.
+- **GitHub (`github/`).** También *Ports and Adapters*: el puerto `GithubHttp` (`get`,
+  `post_json`, `get_bytes`) tiene un adaptador real, `ReqwestGithubHttp` (8 s de plazo, sin
+  redirecciones), y un `FakeGithubHttp` para las pruebas; `headers_for` decide las cabeceras por
+  host y solo añade el token a `https://api.github.com/` (a `https://github.com/login/` solo
+  `Accept: application/json`). `device.rs` implementa el OAuth *Device Flow* (código, sondeo con
+  `slow_down`, caducidad y cancelación) sobre el puerto `LoginClock` (`clock.rs`, con espera
+  cancelable); `secrets.rs` define el puerto `SecretStore`, con el adaptador `KeyringStore` (crate
+  `keyring`: Credential Manager, Llavero o Secret Service) y un almacén en memoria para las
+  pruebas; `identity.rs` lee el login y los emails verificados; `account.rs` conecta, consulta,
+  desconecta y migra un token antiguo de `settings.json` al almacén. `parse.rs` lee el JSON REST y
+  GraphQL, `calendar.rs` normaliza los días y calcula rachas,
+  `avatar.rs` valida y codifica el avatar como data URL, y `cache.rs` define el puerto
+  `ProfileCache` con `DiskCache` (`github-cache.json`, escritura atómica) y `MemoryCache`.
+  `github::profile(http, cache, cuenta, force, now)` aplica la caché de 1 h y sirve la
+  copia antigua sin red, así que se prueba sin red ni reloj reales.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.
   Descarta los eventos de solo acceso y las rutas que ningún provider reconoce (los `-wal`/`-shm`
   de una base SQLite cuentan como la base), agrupa los eventos **por archivo** (150 ms de calma,
@@ -111,8 +152,12 @@ flowchart TD
   contiene el panel lateral, las tablas y los gráficos, dibujados a medida.
 - **Internacionalización.** `lib/i18n.ts` usa el **texto en español como clave** y diccionarios
   para inglés, portugués y francés.
-- **Estilo.** Un único tema oscuro (Grafito): paleta neutra con acento naranja, tarjetas rectas
-  con borde degradado y los colores en variables de `styles.css`.
+- **Estilo.** Paleta neutra, tarjetas rectas con borde degradado y los colores en variables de
+  `styles/tokens.css`: `:root` es el tema «Oscuro» y `:root[data-theme="piedra"]` cambia solo los
+  neutros para «Gris piedra». `lib/theme.ts` marca `data-theme` antes del primer pintado con lo
+  recordado en `localStorage` (`agentboard.theme`; sin él, un acento recordado indica una
+  instalación de antes de los temas y se pinta «Oscuro»), y luego manda `theme` de
+  `settings.json`. `lib/accent.ts` ajusta el acento a AA sobre los fondos del tema activo.
 - **Caché de datos (`lib/query.ts`).** Cada consulta se guarda por comando y filtro
   (`filterKey`) con la generación de datos en la que se pidió. Los avisos `data:changed` e
   `ingest://done` y guardar los ajustes cambian la generación: solo se vuelven a pedir las

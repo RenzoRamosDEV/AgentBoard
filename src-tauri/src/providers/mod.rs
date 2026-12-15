@@ -11,6 +11,7 @@ pub mod json;
 pub mod opencode;
 
 use anyhow::Result;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Cómo guarda sus datos el agente.
@@ -20,6 +21,15 @@ pub enum Source {
     Jsonl,
     /// Una base SQLite que se consulta desde un cursor de tiempo.
     Sqlite,
+}
+
+/// Lo que hay ahora en una base SQLite de agente, para detectar bajas y bases restauradas.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct DbInventory {
+    /// Ids de las sesiones presentes.
+    pub sessions: HashSet<String>,
+    /// La marca de actualización más reciente de la base: el cursor guardado no la supera.
+    pub newest: i64,
 }
 
 pub trait Provider: Send + Sync {
@@ -51,6 +61,10 @@ pub trait Provider: Send + Sync {
     /// Solo para `Source::Sqlite`: registros modificados después de `since` y el nuevo cursor.
     fn read_db(&self, _path: &Path, since: i64) -> Result<(Vec<Record>, i64)> {
         Ok((vec![], since))
+    }
+    /// Solo para `Source::Sqlite`: sesiones presentes y marca más reciente (`None` si no lo sabe).
+    fn db_inventory(&self, _path: &Path) -> Result<Option<DbInventory>> {
+        Ok(None)
     }
     /// Carpetas a vigilar en este sistema (ya resueltas con `dirs`).
     fn log_roots(&self) -> Vec<PathBuf>;
@@ -155,6 +169,26 @@ pub fn on_path(bin: &str) -> bool {
                 && (dir.join(format!("{bin}.exe")).is_file()
                     || dir.join(format!("{bin}.cmd")).is_file()))
     })
+}
+
+/// Ruta de una variable de entorno; vacía cuenta como no definida.
+pub fn env_path(name: &str) -> Option<PathBuf> {
+    non_empty_path(std::env::var_os(name))
+}
+
+fn non_empty_path(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Las rutas presentes, sin repetir y en el orden dado.
+pub fn unique_roots(candidates: impl IntoIterator<Item = Option<PathBuf>>) -> Vec<PathBuf> {
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for root in candidates.into_iter().flatten() {
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    roots
 }
 
 /// RFC 3339 → epoch ms UTC.
@@ -270,6 +304,23 @@ pub fn prompt_intent(text: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn variable_de_entorno_vacia_no_es_una_ruta() {
+        assert_eq!(non_empty_path(None), None);
+        assert_eq!(non_empty_path(Some("".into())), None);
+        assert_eq!(non_empty_path(Some("/x".into())), Some(PathBuf::from("/x")));
+    }
+
+    #[test]
+    fn raices_unicas_en_orden_sin_ausentes() {
+        let p = PathBuf::from;
+        assert_eq!(
+            unique_roots([Some(p("/b")), None, Some(p("/a")), Some(p("/b"))]),
+            vec![p("/b"), p("/a")]
+        );
+        assert!(unique_roots([None, None]).is_empty());
+    }
 
     #[test]
     fn intencion_del_prompt() {

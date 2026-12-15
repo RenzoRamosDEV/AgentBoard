@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ThemeId } from "./accent";
 
 /** Filtro común; campos vacíos = vista general. Fechas en epoch ms UTC. */
 export interface Filter {
@@ -44,6 +45,14 @@ export interface SeriesPoint {
   outputTokens: number;
 }
 
+export interface TodayLiveData {
+  today: number;
+  lastMinute: number;
+  lastHour: number;
+  hourly: { ts: number; costUsd: number }[];
+  session: Pick<SessionRow, "id" | "agentId" | "agentName" | "project" | "branch" | "startedAt" | "endedAt" | "model" | "costUsd"> | null;
+}
+
 export interface BreakdownRow {
   key: string;
   label: string;
@@ -56,6 +65,8 @@ export interface BreakdownRow {
   overheadTokens: number;
   /** Agente de la fila, en desgloses que mezclan agentes (tipos de subagente). */
   agent?: string;
+  /** Solo en el desglose de skills: si la fila es una skill o un subagente. */
+  kind?: "skill" | "subagent";
 }
 
 export type BreakdownBy = "agent" | "project" | "branch" | "model" | "tool" | "command" | "skill" | "mcp" | "agent_type";
@@ -108,11 +119,37 @@ export interface DataChanged {
   days: number[];
 }
 
+/** Estado de la reconstrucción de la caché; cada cambio llega también con `REBUILD_STATUS`. */
+export type RebuildStatus = { state: "idle" | "running" | "done" } | { state: "failed"; error: string };
+
+/** Aviso del backend con el `RebuildStatus` nuevo. */
+export const REBUILD_STATUS = "rebuild://status";
+
 export interface DataInfo {
   firstTs: number | null;
   calls: number;
   watchedFiles: number;
   lastScan: number | null;
+}
+
+/** Tipo genérico de un error de lectura (sin su mensaje, que podría llevar rutas). */
+export type ErrorKind = "notFound" | "permissionDenied" | "invalidData" | "database" | "io" | "other";
+
+/** Estado de una fuente de datos tras el último escaneo completo. */
+export interface SourceHealth {
+  id: string;
+  name: string;
+  health: "pending" | "ok" | "warning" | "empty";
+  lastScan: number | null;
+  files: number;
+  errors: number;
+  unreadable: number;
+  lastError: ErrorKind | null;
+}
+
+export interface SourcesStatus {
+  sources: SourceHealth[];
+  watcher: { state: "starting" | "active" | "stopped" } | { state: "failed"; error: ErrorKind };
 }
 
 export interface SessionRow {
@@ -251,29 +288,130 @@ export interface ScopedBudget {
   monthly: number;
 }
 
-export interface PriceOverride {
-  model: string;
-  input: number;
-  output: number;
-  cacheRead: number;
-  cacheWrite: number;
-  cacheWrite1h: number;
-}
-
 export interface Settings {
   language: Language;
   monthlyBudget: number | null;
   dailyBudget: number | null;
   budgets: ScopedBudget[];
-  priceOverrides: PriceOverride[];
   alertAt80: boolean;
   alertAt100: boolean;
   trayShowsToday: boolean;
   /** Sin caché en disco: al abrir la app se vuelven a leer todos los logs. */
   memoryOnly: boolean;
+  /** Conservar lo leído de logs que luego se borran; «Reconstruir caché» lo pierde. */
+  keepHistory: boolean;
+  /** Color de acento `#RRGGBB` elegido (no el ajustado a contraste), o `"rainbow"` para recorrer el círculo cromático. */
+  accent: string;
+  /** Tema de la interfaz: `piedra` en instalaciones nuevas; `oscuro` en las de antes de los temas. */
+  theme: ThemeId;
+  /** Login de la cuenta de GitHub conectada; solo lo cambian los comandos de la cuenta. */
+  githubUser: string | null;
+  /** Emails verificados y noreply de la cuenta: identifican los commits propios. */
+  githubEmails: string[];
 }
 
-export type PriceSource = "default" | "edited" | "reported" | "missing";
+export type SettingsPatch = Partial<Omit<Settings, "githubUser" | "githubEmails">>;
+
+/** Cuenta de GitHub conectada. */
+export interface GithubAccount {
+  login: string;
+  emails: string[];
+}
+
+/** Código del inicio de sesión con GitHub (Device Flow); `expiresAt` en epoch ms. */
+export interface DeviceCode {
+  userCode: string;
+  verificationUri: string;
+  expiresAt: number;
+}
+
+/** Errores del inicio de sesión y de la cuenta. */
+export type LoginErrorCode = "expired" | "denied" | "offline" | "cancelled" | "unauthorized" | "keychain" | "unexpected";
+
+export type BranchStatus = "active" | "merged" | "abandoned";
+
+export interface GitBranchRow {
+  projectKey: string;
+  project: string;
+  branch: string;
+  commits: number;
+  costUsd: number;
+  sessions: number;
+  firstTs: number;
+  lastTs: number;
+  status: BranchStatus;
+}
+
+export interface GitCommitRow {
+  hash: string;
+  shortHash: string;
+  subject: string;
+  branch: string | null;
+  projectKey: string;
+  project: string;
+  ts: number;
+  /** `null` = sin sesiones de IA en esa rama desde el commit anterior. */
+  costUsd: number | null;
+}
+
+export interface GitDay {
+  ts: number;
+  commits: number;
+  costUsd: number;
+}
+
+export interface GitOverview {
+  gitAvailable: boolean;
+  repos: number;
+  commits: number;
+  commitsPerDay: number;
+  activeBranches: number;
+  mergedBranches: number;
+  abandonedBranches: number;
+  costPerCommitUsd: number | null;
+  costPerMergedBranchUsd: number | null;
+  daily: GitDay[];
+  branches: GitBranchRow[];
+  commitsLatest: GitCommitRow[];
+  skipped: { project: string; reason: string }[];
+  /** Proyectos cuyos repos quedaron sin leer al agotarse el tiempo del informe. */
+  unread?: string[];
+}
+
+export interface ContributionDay {
+  /** `AAAA-MM-DD`. */
+  date: string;
+  count: number;
+}
+
+export interface GithubProfile {
+  login: string;
+  name: string | null;
+  bio: string | null;
+  publicRepos: number;
+  followers: number;
+  days: ContributionDay[];
+  totalLastYear: number;
+  currentStreak: number;
+  longestStreak: number;
+  approximate: boolean;
+  fetchedAt: number;
+  stale: boolean;
+  /** `data:image/…;base64,…`; `null` si no se pudo descargar (se dibuja el identicon). */
+  avatarDataUrl: string | null;
+}
+
+export type GithubErrorCode = "offline" | "not_found" | "unauthorized" | "rate_limited";
+
+/** Origen de un precio: su entrada en el catálogo, coste del agente o sin precio. */
+export type PriceSource = "litellm" | "snapshot" | "manual" | "modelsdev" | "local" | "free" | "reported" | "missing";
+
+/** Catálogo de precios vigente: descargado en esta sesión, leído de la caché o el integrado. */
+export interface PricingStatus {
+  catalog: "live" | "cache" | "snapshot";
+  /** Epoch ms de la descarga o de la generación del integrado. */
+  updatedAt: number;
+}
 
 export interface PriceRow {
   model: string;
@@ -299,14 +437,18 @@ export const api = {
   summary: (filter: Filter) => invoke<Summary>("get_summary", { filter }),
   timeseries: (filter: Filter, bucket: "day" | "hour") =>
     invoke<Point[]>("get_timeseries", { filter, bucket, tz: tzName() }),
-  timeseriesBy: (filter: Filter, by: "agent" | "model" | "project" | "branch" | "tool") =>
-    invoke<SeriesPoint[]>("get_timeseries_by", { filter, by, tz: tzName() }),
+  hourlyByAgent: (filter: Filter) =>
+    invoke<SeriesPoint[]>("get_agent_groups", { filter, group: "hour", tz: tzName() }),
+  categoriesByAgent: (filter: Filter, group: "tool" | "model") =>
+    invoke<Record<string, string[]>>("get_agent_groups", { filter, group }),
+  todayLive: (filter: Filter, at: number) =>
+    invoke<TodayLiveData>("get_today_live", { filter, at, tz: tzName() }),
   breakdown: (filter: Filter, by: BreakdownBy) => invoke<BreakdownRow[]>("get_breakdown", { filter, by }),
-  activity: (filter: Filter) => invoke<ActivityReport>("get_activity", { filter }),
-  activityDaily: (filter: Filter) => invoke<ActivityDay[]>("get_activity_daily", { filter, tz: tzName() }),
   agents: (filter: Filter) => invoke<AgentRow[]>("list_agents", { filter }),
   projects: (filter: Filter) => invoke<ProjectRow[]>("list_projects", { filter }),
   prices: (filter: Filter) => invoke<PriceRow[]>("list_prices", { filter }),
+  pricingStatus: () => invoke<PricingStatus>("pricing_status"),
+  refreshPrices: () => invoke<PricingStatus>("refresh_prices"),
   sessions: (filter: Filter, page?: PageRequest, projectKey?: string) =>
     invoke<Page<SessionRow>>("list_sessions", { filter, page, projectKey }),
   sessionTurns: (id: string, page?: { limit?: number; offset?: number }) => invoke<Page<TurnRow>>("list_session_turns", { id, page }),
@@ -315,8 +457,24 @@ export const api = {
   sessionDetail: (id: string) => invoke<SessionDetail>("get_session_detail", { id }),
   dataInfo: () => invoke<DataInfo>("get_data_info"),
   settings: () => invoke<Settings>("get_settings"),
-  saveSettings: (settings: Settings) => invoke<Settings>("set_settings", { settings }),
-  /** Vacía la caché y relee todos los logs; al terminar llega `ingest://done`. */
+  saveSettings: (settings: SettingsPatch) => invoke<Settings>("set_settings", { settings }),
+  sourcesStatus: () => invoke<SourcesStatus>("sources_status"),
+  /** Escaneo completo de las fuentes (sin vaciar la caché); al terminar llega `sources://status`. */
+  rescanSources: () => invoke<void>("rescan_sources"),
+  /** Vacía la caché y relee todos los logs; si ya hay una reconstrucción en curso no lanza otra. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
-  exportData: (filter: Filter, format: "csv" | "json") => invoke<string>("export_data", { filter, format }),
+  rebuildStatus: () => invoke<RebuildStatus>("rebuild_status"),
+  gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),
+  /** `null` = sin cuenta de GitHub. */
+  githubProfile: (force = false) => invoke<GithubProfile | null>("get_github_profile", { force }),
+  /** Pide un código de dispositivo; cancela cualquier inicio anterior. */
+  githubLoginStart: () => invoke<DeviceCode>("github_login_start"),
+  /** Espera a que el usuario autorice; falla con un `LoginErrorCode`. */
+  githubLoginWait: () => invoke<GithubAccount>("github_login_wait"),
+  githubLoginCancel: () => invoke<void>("github_login_cancel"),
+  /** `null` = sin cuenta conectada. */
+  githubAccount: () => invoke<GithubAccount | null>("github_account"),
+  githubLogout: () => invoke<{ revokeUrl: string }>("github_logout"),
+  /** Abre en el navegador del sistema la verificación o la revocación de la app. */
+  githubOpen: (target: "device" | "revoke") => invoke<void>("github_open", { target }),
 };

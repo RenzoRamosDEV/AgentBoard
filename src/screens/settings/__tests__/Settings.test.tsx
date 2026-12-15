@@ -1,0 +1,658 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { Settings } from "../Settings";
+import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
+import type { ErrorKind, Settings as S, SourceHealth, SourcesStatus } from "../../../lib/api";
+import { loadLanguage, setLang } from "../../../lib/i18n";
+import { queryStore } from "../../../lib/query";
+import { accentSet } from "../../../lib/accent";
+import { emit } from "@tauri-apps/api/event";
+import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
+
+const saved: S = { ...SETTINGS, monthlyBudget: 250, budgets: [{ kind: "project", key: "/w/atlas-api", label: "atlas-api", monthly: 40 }], alertAt100: false, trayShowsToday: true };
+
+beforeEach(() => resetAll());
+afterEach(() => {
+  vi.useRealTimers();
+  document.documentElement.removeAttribute("style");
+  document.documentElement.removeAttribute("data-theme");
+});
+
+const section = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
+
+describe("Ajustes", () => {
+  it("índice con las siete secciones", () => {
+    backend();
+    renderScreen(Settings, { settings: saved });
+    const index = screen.getByRole("navigation", { name: "Secciones de ajustes" });
+    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Acerca de"]);
+  });
+
+  describe("Apariencia: tema", () => {
+    const accent = () => document.documentElement.style.getPropertyValue("--accent");
+    const themeGroup = () => within(section("Apariencia")).getByRole("radiogroup", { name: "Tema" });
+
+    it("dos opciones con su muestra, marcada la de los ajustes", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const options = within(themeGroup()).getAllByRole("radio");
+      expect(options.map((b) => b.textContent)).toEqual(["Gris piedra", "Oscuro"]);
+      expect(options.map((b) => b.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+      expect(options.every((b) => b.querySelector(".theme-swatch"))).toBe(true);
+    });
+
+    it("elegir «Gris piedra» lo aplica al momento, reajusta el acento a ese fondo y lo guarda", () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }));
+      expect(document.documentElement.getAttribute("data-theme")).toBe("piedra");
+      expect(accent()).toBe(accentSet(saved.accent, "piedra").accent);
+      expect(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }).getAttribute("aria-checked")).toBe("true");
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+      expect(saveSettings.mock.calls[0][0]).toEqual({ theme: "piedra" });
+      expect(screen.getByText(/para llegar a contraste AA/)).toBeTruthy();
+    });
+
+    it("con gris piedra, un preajuste se ajusta a su fondo; volver a «Oscuro» lo deja como siempre", () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, theme: "piedra" } });
+      fireEvent.click(within(section("Apariencia")).getByRole("button", { name: "Azul" }));
+      expect(accent()).toBe(accentSet("#5b9cf5", "piedra").accent);
+      expect(accent()).not.toBe("#5b9cf5");
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Oscuro" }));
+      expect(document.documentElement.getAttribute("data-theme")).toBe("oscuro");
+      expect(accent()).toBe("#5b9cf5");
+      expect(saveSettings).toHaveBeenCalledWith({ theme: "oscuro" });
+    });
+
+    it("«Restablecer» con gris piedra vuelve al blanco y lo guarda", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, theme: "piedra", accent: "#57c785" } });
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect([accent(), document.documentElement.style.getPropertyValue("--accent-ink")]).toEqual(["#ffffff", "#2f3136"]);
+      expect((screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement).value).toBe("#ffffff");
+      await act(async () => vi.advanceTimersByTime(500));
+      expect(saveSettings.mock.calls.at(-1)![0]).toEqual({ accent: "#ffffff" });
+    });
+
+    it("«Restablecer» sigue al tema elegido en el momento: blanco tras pasar a piedra, naranja tras volver a oscuro", () => {
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: "#57c785" } });
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(accent()).toBe("#ffffff");
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Oscuro" }));
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(accent()).toBe("#f2a33a");
+    });
+
+    it("el arcoíris sigue en marcha al cambiar de tema", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });
+      fireEvent.click(within(themeGroup()).getByRole("radio", { name: "Gris piedra" }));
+      expect(accent()).toBe(accentSet(rainbowHex(0), "piedra").accent);
+      await act(async () => vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 2));
+      expect(accent()).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 2), "piedra").accent);
+    });
+  });
+
+  describe("Apariencia", () => {
+    it("un preajuste se aplica al momento y envía solo el acento tras el debounce", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(section("Apariencia")).getByRole("button", { name: "Verde" }));
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#57c785");
+      expect(saveSettings).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTime(500));
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+      expect(saveSettings.mock.calls[0][0]).toEqual({ accent: "#57c785" });
+    });
+
+    it("HEX inválido: aviso y no aplica ni guarda", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      fireEvent.change(screen.getByLabelText("Color personalizado (HEX)"), { target: { value: "#12345" } });
+      expect(screen.getByText("Escribe un color en formato #RRGGBB.")).toBeTruthy();
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe("");
+      await act(async () => vi.advanceTimersByTime(500));
+      expect(saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("ajuste AA visible y «Restablecer»", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      fireEvent.change(screen.getByLabelText("Color personalizado (HEX)"), { target: { value: "#3b4bd8" } });
+      expect(screen.getByText(/para llegar a contraste AA/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#f2a33a");
+    });
+
+    it("«Arcoíris»: tras los colores, recorre el círculo poco a poco, se guarda y otro color lo deja", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(0);
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const s = section("Apariencia");
+      const buttons = within(within(s).getByRole("group", { name: "Colores predefinidos" })).getAllByRole("button");
+      const rainbow = within(s).getByRole("button", { name: "Arcoíris" });
+      expect(buttons.at(-1)).toBe(rainbow);
+      expect(buttons).toHaveLength(10);
+      expect(rainbow.querySelector(".preset-swatch-rainbow")).toBeTruthy();
+      expect(within(s).queryByText("El acento recorre todos los colores poco a poco")).toBeNull();
+
+      fireEvent.click(rainbow);
+      const accent = () => document.documentElement.style.getPropertyValue("--accent");
+      expect(rainbow.getAttribute("aria-pressed")).toBe("true");
+      expect(accent()).toBe(accentSet(rainbowHex(0)).accent);
+      expect(within(s).getByText("El acento recorre todos los colores poco a poco")).toBeTruthy();
+      expect((screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement).value).toBe(saved.accent);
+      await act(async () => vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 2));
+      expect(accent()).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 2)).accent);
+      expect(saveSettings).toHaveBeenCalledTimes(1);
+      expect(saveSettings.mock.calls[0][0]).toEqual({ accent: RAINBOW });
+
+      fireEvent.click(within(s).getByRole("button", { name: "Verde" }));
+      expect(rainbow.getAttribute("aria-pressed")).toBe("false");
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(accent()).toBe("#57c785");
+    });
+
+    it("elegir «Arcoíris» con un HEX inválido escrito vuelve al último color válido y quita el aviso", () => {
+      vi.useFakeTimers();
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: "#57c785" } });
+      const input = screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "#3b4bd8" } });
+      fireEvent.change(input, { target: { value: "#12" } });
+      fireEvent.click(screen.getByRole("button", { name: "Arcoíris" }));
+      expect(input.value).toBe("#3b4bd8");
+      expect(input.getAttribute("aria-invalid")).toBe("false");
+      expect(screen.queryByText("Escribe un color en formato #RRGGBB.")).toBeNull();
+    });
+
+    it("con «rainbow» guardado, un HEX inválido y volver a «Arcoíris» deja el campo vacío", () => {
+      vi.useFakeTimers();
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });
+      const input = screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement;
+      fireEvent.change(input, { target: { value: "#zz" } });
+      fireEvent.click(screen.getByRole("button", { name: "Arcoíris" }));
+      expect(input.value).toBe("");
+      expect(input.getAttribute("aria-invalid")).toBe("false");
+    });
+
+    it("con «rainbow» guardado aparece marcado, y «Restablecer» vuelve al acento por defecto", () => {
+      backend();
+      renderScreen(Settings, { settings: { ...saved, accent: RAINBOW } });
+      const rainbow = screen.getByRole("button", { name: "Arcoíris" });
+      expect(rainbow.getAttribute("aria-pressed")).toBe("true");
+      expect((screen.getByLabelText("Color personalizado (HEX)") as HTMLInputElement).value).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Restablecer" }));
+      expect(rainbow.getAttribute("aria-pressed")).toBe("false");
+      expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#f2a33a");
+    });
+
+    it("derivados y vista previa", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const s = section("Apariencia");
+      for (const token of ["--accent", "--accent-soft", "--accent-muted", "--accent-line", "--accent-ink"]) expect(within(s).getByText(token)).toBeTruthy();
+      expect(within(s).getByText("Botón primario")).toBeTruthy();
+      expect(within(s).getByText("Presupuesto 37%")).toBeTruthy();
+      const chart = s.querySelector(".preview svg.preview-chart")!;
+      const [area, line] = [...chart.querySelectorAll("path")];
+      expect(line.getAttribute("stroke")).toBe("var(--accent)");
+      expect(area.getAttribute("fill")).toBe("var(--accent-area)");
+      expect(line.getAttribute("d")).toMatch(/^M0\.0,/);
+    });
+  });
+
+  describe("General", () => {
+    it("idioma del sistema aparece resuelto y elegir otro guarda", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, language: "system" } });
+      const radios = within(section("General")).getAllByRole("radio");
+      expect(radios.map((r) => r.textContent)).toEqual(["Español", "English", "Português", "Français"]);
+      expect(radios.find((r) => r.getAttribute("aria-checked") === "true")!.textContent).toBe("English");
+      fireEvent.click(radios[3]);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ language: "fr" }));
+    });
+  });
+
+  describe("Datos y privacidad", () => {
+    it("carpetas detectadas y reconstruir con confirmación", async () => {
+      const calls = backend({
+        list_agents: () => [{ id: "claude-code", name: "Claude Code", logRoot: "~/.claude/projects", costUsd: 0, calls: 0 }],
+        get_data_info: () => ({ firstTs: 1, calls: 1, watchedFiles: 212, lastScan: 1 }),
+        rebuild_cache: () => null,
+      });
+      renderScreen(Settings, { settings: saved });
+      const s = section("Datos y privacidad");
+      expect(await within(s).findByText("~/.claude/projects")).toBeTruthy();
+      fireEvent.click(within(s).getByRole("button", { name: "Reconstruir caché…" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog.textContent).toContain("212 archivos");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancelar" }));
+      expect(calls.some((c) => c.cmd === "rebuild_cache")).toBe(false);
+      fireEvent.click(within(s).getByRole("button", { name: "Reconstruir caché…" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Reconstruir" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_cache")).toBe(true));
+    });
+
+    describe("estado de la reconstrucción", () => {
+      const rebuildButton = () => within(section("Datos y privacidad")).getByRole("button", { name: /^Reconstru/ });
+      const confirmRebuild = async () => {
+        fireEvent.click(rebuildButton());
+        fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Reconstruir" }));
+      };
+
+      it("«Reconstruyendo…» con el botón desactivado hasta que el backend avisa de que terminó", async () => {
+        const calls = backend({ rebuild_status: () => ({ state: "idle" }), rebuild_cache: () => null });
+        renderScreen(Settings, { settings: saved });
+        await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_status")).toBe(true));
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
+        await confirmRebuild();
+        expect(rebuildButton().textContent).toBe("Reconstruyendo…");
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(true);
+        await act(() => emit("rebuild://status", { state: "done" }));
+        expect(rebuildButton().textContent).toBe("Reconstruir caché…");
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
+        expect(calls.filter((c) => c.cmd === "rebuild_cache")).toHaveLength(1);
+      });
+
+      it("la consulta inicial que llega tarde no pisa la reconstrucción ya pedida", async () => {
+        let answer: (s: unknown) => void = () => {};
+        const calls = backend({ rebuild_status: () => new Promise((r) => (answer = r)), rebuild_cache: () => null });
+        renderScreen(Settings, { settings: saved });
+        await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_status")).toBe(true));
+        await confirmRebuild();
+        await act(async () => answer({ state: "idle" }));
+        expect(rebuildButton().textContent).toBe("Reconstruyendo…");
+      });
+
+      it("al abrir Ajustes con una reconstrucción en curso, se ve en curso", async () => {
+        backend({ rebuild_status: () => ({ state: "running" }) });
+        renderScreen(Settings, { settings: saved });
+        await waitFor(() => expect(rebuildButton().textContent).toBe("Reconstruyendo…"));
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(true);
+      });
+
+      it("si el comando falla muestra el error y deja reintentar sin volver a confirmar", async () => {
+        let fail = true;
+        const calls = backend({
+          rebuild_status: () => ({ state: "idle" }),
+          rebuild_cache: () => {
+            if (fail) throw "el hilo de ingesta no está en marcha";
+            return null;
+          },
+        });
+        renderScreen(Settings, { settings: saved });
+        await confirmRebuild();
+        const alert = await screen.findByRole("alert");
+        expect(alert.textContent).toBe("No se pudo reconstruir la caché: el hilo de ingesta no está en marcha");
+        expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
+        fail = false;
+        fireEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await waitFor(() => expect(calls.filter((c) => c.cmd === "rebuild_cache")).toHaveLength(2));
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(rebuildButton().textContent).toBe("Reconstruyendo…");
+      });
+
+      it("si falla la relectura, el aviso del backend trae el error", async () => {
+        backend({ rebuild_status: () => ({ state: "idle" }), rebuild_cache: () => null });
+        renderScreen(Settings, { settings: saved });
+        await confirmRebuild();
+        await act(() => emit("rebuild://status", { state: "failed", error: "falló el escaneo: sin disco" }));
+        expect(screen.getByRole("alert").textContent).toBe("No se pudo reconstruir la caché: falló el escaneo: sin disco");
+        expect(rebuildButton().textContent).toBe("Reconstruir caché…");
+      });
+    });
+
+    it("conservar el historial: interruptor desactivado por defecto con su explicación, y guarda", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const s = section("Datos y privacidad");
+      const toggle = within(s).getByRole("switch", { name: /Conservar el historial/ });
+      expect(toggle.getAttribute("aria-checked")).toBe("false");
+      expect(within(s).getByText(/«Reconstruir caché» lo borra/)).toBeTruthy();
+      fireEvent.click(toggle);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ keepHistory: true }));
+    });
+
+    it("reconstruir avisa de que se pierde el historial conservado solo si la opción está activa", async () => {
+      const opts = {
+        list_agents: () => [],
+        get_data_info: () => ({ firstTs: 1, calls: 1, watchedFiles: 3, lastScan: 1 }),
+      };
+      const warning = /se perderá lo conservado de logs que ya no existen/;
+      backend(opts);
+      const off = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(section("Datos y privacidad")).getByRole("button", { name: "Reconstruir caché…" }));
+      expect((await screen.findByRole("dialog")).textContent).not.toMatch(warning);
+      off.unmount();
+      backend(opts);
+      renderScreen(Settings, { settings: { ...saved, keepHistory: true } });
+      fireEvent.click(within(section("Datos y privacidad")).getByRole("button", { name: "Reconstruir caché…" }));
+      expect((await screen.findByRole("dialog")).textContent).toMatch(warning);
+    });
+
+    it("modo solo en memoria", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(section("Datos y privacidad")).getByRole("switch", { name: /Solo en memoria/ }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ memoryOnly: true }));
+    });
+  });
+
+  describe("Presupuesto", () => {
+    it("valor no válido: error bajo el campo y no guarda; vaciar guarda null", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, dailyBudget: 15 } });
+      const daily = within(section("Presupuesto")).getByLabelText("Presupuesto diario (USD)");
+      fireEvent.change(daily, { target: { value: "-3" } });
+      fireEvent.blur(daily);
+      expect(screen.getByText("Escribe un importe en USD mayor que 0.")).toBeTruthy();
+      expect(saveSettings).not.toHaveBeenCalled();
+      fireEvent.change(daily, { target: { value: "" } });
+      fireEvent.blur(daily);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ dailyBudget: null }));
+    });
+
+    it("cambiar el mensual conserva los presupuestos por proyecto", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const monthly = within(section("Presupuesto")).getByLabelText("Presupuesto mensual (USD)");
+      fireEvent.change(monthly, { target: { value: "300" } });
+      fireEvent.blur(monthly);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ monthlyBudget: 300 }));
+    });
+
+    it("aviso al 80 %", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      fireEvent.click(within(section("Presupuesto")).getByRole("switch", { name: "Avisar al llegar al 80%" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ alertAt80: false }));
+    });
+  });
+
+  describe("Cuenta de GitHub", () => {
+    const CODE = { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device" };
+    const ACCOUNT = { login: "octocat", emails: ["yo@x.com"] };
+    /** Backend sin cuenta cuya espera de autorización termina cuando el test lo decide. */
+    function disconnected(over: Record<string, (a: Record<string, unknown>) => unknown> = {}) {
+      const wait: { ok: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
+      const calls = backend({
+        github_account: () => null,
+        github_login_start: () => ({ ...CODE, expiresAt: Date.now() + 900_000 }),
+        github_login_wait: () => new Promise((ok, fail) => wait.push({ ok, fail })),
+        ...over,
+      });
+      renderScreen(Settings, { settings: saved });
+      return { calls, wait };
+    }
+    const gh = () => section("Cuenta de GitHub");
+    const connectButton = () => within(gh()).findByRole("button", { name: "Conectar con GitHub" });
+    const startLogin = async () => {
+      fireEvent.click(await connectButton());
+      return within(gh()).findByText("WDJB-MJHT");
+    };
+
+    it("desconectado: explicación y «Conectar con GitHub» con el icono, sin campos de usuario ni token", async () => {
+      disconnected();
+      const button = await connectButton();
+      expect(button.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+      expect(within(gh()).queryAllByRole("textbox")).toHaveLength(0);
+      expect(gh().querySelector("input")).toBeNull();
+      expect(gh().textContent).not.toMatch(/token/i);
+    });
+
+    it("esperando: código en grande, «Copiar» lo copia y dice «Copiado», «Abrir GitHub» abre la verificación", async () => {
+      const writeText = vi.fn(async () => {});
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const { calls } = disconnected();
+      const code = await startLogin();
+      expect(code.classList.contains("gh-user-code")).toBe(true);
+      fireEvent.click(within(gh()).getByRole("button", { name: "Copiar" }));
+      expect(writeText).toHaveBeenCalledWith("WDJB-MJHT");
+      expect(await within(gh()).findByRole("button", { name: "Copiado" })).toBeTruthy();
+      fireEvent.click(within(gh()).getByRole("button", { name: "Abrir GitHub" }));
+      await waitFor(() => expect(calls).toContainEqual({ cmd: "github_open", args: { target: "device" } }));
+    });
+
+    it("cuenta atrás en minutos y segundos: 13:59 tras 61 s", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      disconnected();
+      await startLogin();
+      expect(within(gh()).getByText("15:00")).toBeTruthy();
+      act(() => vi.advanceTimersByTime(61_000));
+      expect(within(gh()).getByText("13:59")).toBeTruthy();
+    });
+
+    it("«Cancelar» cancela y vuelve a desconectado sin mensaje", async () => {
+      const { calls, wait } = disconnected();
+      await startLogin();
+      fireEvent.click(within(gh()).getByRole("button", { name: "Cancelar" }));
+      await connectButton();
+      expect(calls.some((c) => c.cmd === "github_login_cancel")).toBe(true);
+      await act(async () => wait[0].fail("cancelled"));
+      expect(within(gh()).queryByRole("alert")).toBeNull();
+      expect(within(gh()).getByRole("button", { name: "Conectar con GitHub" })).toBeTruthy();
+    });
+
+    it.each([
+      ["expired", "El código ha caducado"],
+      ["denied", "Has denegado el acceso en GitHub"],
+      ["offline", "Sin conexión con GitHub"],
+      ["keychain", "No se pudo acceder al almacén de credenciales del sistema"],
+      ["unexpected", "No se pudo conectar con GitHub"],
+      ["algo raro", "No se pudo conectar con GitHub"],
+    ])("error %s: «%s» con «Reintentar», que inicia otra vez", async (error, text) => {
+      const { calls, wait } = disconnected();
+      await startLogin();
+      await act(async () => wait[0].fail(error));
+      expect(within(gh()).getByRole("alert").textContent).toContain(text);
+      fireEvent.click(within(gh()).getByRole("button", { name: "Reintentar" }));
+      expect(await within(gh()).findByText("WDJB-MJHT")).toBeTruthy();
+      expect(calls.filter((c) => c.cmd === "github_login_start")).toHaveLength(2);
+    });
+
+    it("si no se puede pedir el código se muestra el error", async () => {
+      disconnected({
+        github_login_start: () => {
+          throw "offline";
+        },
+      });
+      fireEvent.click(await connectButton());
+      expect((await within(gh()).findByRole("alert")).textContent).toContain("Sin conexión con GitHub");
+    });
+
+    it("al autorizar queda conectado con su perfil", async () => {
+      const { calls, wait } = disconnected();
+      await startLogin();
+      await act(async () => wait[0].ok(ACCOUNT));
+      expect(await within(gh()).findByText("@octocat")).toBeTruthy();
+      // El Resumen y Git vuelven a leer la cuenta.
+      await waitFor(() => expect(calls.filter((c) => c.cmd === "github_account")).toHaveLength(2));
+      expect(within(gh()).getByRole("button", { name: "Desconectar" })).toBeTruthy();
+    });
+
+    it("conectado: avatar, nombre, @login con el icono y «Desconectar»", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const login = await within(gh()).findByText("@octocat");
+      expect(login.closest(".gh-login")!.querySelector("svg[aria-hidden='true']")).toBeTruthy();
+      expect(await within(gh()).findByText("Lucía Ferrer")).toBeTruthy();
+      expect(within(gh()).getByRole("img", { name: "octocat" })).toBeTruthy();
+      expect(within(gh()).getByRole("button", { name: "Desconectar" })).toBeTruthy();
+    });
+
+    it("«Desconectar» desconecta y ofrece revocar el acceso en GitHub", async () => {
+      let account: typeof ACCOUNT | null = ACCOUNT;
+      const calls = backend({
+        github_account: () => account,
+        github_logout: () => {
+          account = null;
+          return { revokeUrl: "https://github.com/settings/connections/applications/x" };
+        },
+      });
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
+      const revoke = await within(gh()).findByRole("button", { name: "Revocar el acceso en GitHub" });
+      expect(calls.some((c) => c.cmd === "github_logout")).toBe(true);
+      expect(within(gh()).getByRole("button", { name: "Conectar con GitHub" })).toBeTruthy();
+      await waitFor(() => expect(calls.filter((c) => c.cmd === "github_account")).toHaveLength(2));
+      fireEvent.click(revoke);
+      await waitFor(() => expect(calls).toContainEqual({ cmd: "github_open", args: { target: "revoke" } }));
+    });
+
+    it("si el almacén falla al desconectar se muestra el error y sigue conectada", async () => {
+      backend({
+        github_logout: () => {
+          throw "keychain";
+        },
+      });
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
+      expect((await within(gh()).findByRole("alert")).textContent).toContain("No se pudo acceder al almacén de credenciales del sistema");
+      expect(within(gh()).getByText("@octocat")).toBeTruthy();
+    });
+  });
+
+  describe("Estado de las fuentes", () => {
+    const src = (over: Partial<SourceHealth>): SourceHealth => ({
+      id: "claude-code", name: "Claude Code", health: "ok", lastScan: Date.now() - 120_000, files: 184, errors: 0, unreadable: 0, lastError: null, ...over,
+    });
+    const status = (sources: SourceHealth[], watcher: SourcesStatus["watcher"] = { state: "active" }): SourcesStatus => ({ sources, watcher });
+    const fuentes = () => section("Estado de las fuentes");
+    const rowOf = async (name: string) => (await within(fuentes()).findByRole("cell", { name })).closest("tr")!;
+    const cells = (tr: HTMLElement) => within(tr).getAllByRole("cell").map((c) => c.textContent);
+
+    it("una fila por proveedor con estado, última lectura, archivos y errores", async () => {
+      backend({
+        sources_status: () =>
+          status([
+            src({}),
+            src({ id: "opencode", name: "OpenCode", health: "warning", files: 3, errors: 2, unreadable: 1, lastError: "database" }),
+            src({ id: "gemini", name: "Gemini CLI", health: "empty", files: 0 }),
+          ]),
+      });
+      renderScreen(Settings, { settings: saved });
+      expect(cells(await rowOf("Claude Code"))).toEqual(["Claude Code", "OK", "hace 2 min", "184", "0"]);
+      expect(within(fuentes()).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Fuente", "Estado", "Última lectura", "Archivos", "Errores"]);
+      expect(cells(await rowOf("OpenCode"))).toEqual(["OpenCode", "Con avisos", "hace 2 min", "3", "2"]);
+      expect(cells(await rowOf("Gemini CLI"))).toEqual(["Gemini CLI", "Sin datos", "hace 2 min", "0", "0"]);
+    });
+
+    it("los avisos dicen qué pasó con mensajes genéricos", async () => {
+      backend({ sources_status: () => status([src({ health: "warning", errors: 1, unreadable: 2, lastError: "permissionDenied" })]) });
+      renderScreen(Settings, { settings: saved });
+      const warn = within(await rowOf("Claude Code")).getByText("Con avisos");
+      expect(warn.className).toContain("warn-text");
+      expect(warn.getAttribute("title")).toBe("2 carpetas no se pudieron leer · Último error: permiso denegado");
+    });
+
+    it("cada tipo de error tiene su mensaje y una sola carpeta va en singular", async () => {
+      const kinds = { notFound: "archivo no encontrado", permissionDenied: "permiso denegado", invalidData: "datos no válidos", database: "base de datos ilegible", io: "error de lectura", other: "error desconocido" } as const;
+      backend({
+        sources_status: () => status(Object.keys(kinds).map((k) => src({ id: k, name: k, health: "warning", errors: 1, lastError: k as ErrorKind }))),
+      });
+      renderScreen(Settings, { settings: saved });
+      for (const [k, text] of Object.entries(kinds)) {
+        expect(within(await rowOf(k)).getByText("Con avisos").getAttribute("title")).toBe(`Último error: ${text}`);
+      }
+      cleanup();
+      queryStore.clear();
+      backend({ sources_status: () => status([src({ health: "warning", unreadable: 1 })]) });
+      renderScreen(Settings, { settings: saved });
+      expect(within(await rowOf("Claude Code")).getByText("Con avisos").getAttribute("title")).toBe("1 carpeta no se pudo leer");
+    });
+
+    it("sin escaneo completo aún: «Leyendo…» y última lectura vacía", async () => {
+      backend({ sources_status: () => status([src({ health: "pending", lastScan: null, files: 0 })]) });
+      renderScreen(Settings, { settings: saved });
+      expect(cells(await rowOf("Claude Code"))).toEqual(["Claude Code", "Leyendo…", "—", "0", "0"]);
+    });
+
+    it("estado del vigilante: activo, arrancando, detenido o con fallo", async () => {
+      const cases: [SourcesStatus["watcher"], string, boolean][] = [
+        [{ state: "active" }, "Vigilante en vivo: activo", false],
+        [{ state: "starting" }, "Vigilante en vivo: arrancando…", false],
+        [{ state: "stopped" }, "Vigilante en vivo: detenido; los cambios se verán al volver a escanear", true],
+        [{ state: "failed", error: "permissionDenied" }, "Vigilante en vivo: no se pudo iniciar (permiso denegado); los cambios se verán al volver a escanear", true],
+      ];
+      for (const [watcher, text, warn] of cases) {
+        cleanup();
+        queryStore.clear();
+        backend({ sources_status: () => status([src({})], watcher) });
+        renderScreen(Settings, { settings: saved });
+        const el = await within(fuentes()).findByText(text);
+        expect(el.className.includes("warn-text")).toBe(warn);
+      }
+    });
+
+    it("cargando y sin fuentes", async () => {
+      let answer: (s: SourcesStatus) => void = () => undefined;
+      backend({ sources_status: () => new Promise<SourcesStatus>((r) => (answer = r)) });
+      renderScreen(Settings, { settings: saved });
+      expect(within(fuentes()).getByText("Cargando…")).toBeTruthy();
+      act(() => answer(status([])));
+      expect(await within(fuentes()).findByText("No hay fuentes de datos configuradas.")).toBeTruthy();
+      expect(within(fuentes()).queryByRole("table")).toBeNull();
+    });
+
+    it("«Volver a escanear» lanza un escaneo completo, no una reconstrucción", async () => {
+      const calls = backend({ sources_status: () => status([src({})]) });
+      renderScreen(Settings, { settings: saved });
+      await rowOf("Claude Code");
+      fireEvent.click(within(fuentes()).getByRole("button", { name: "Volver a escanear" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "rescan_sources")).toBe(true));
+      expect(calls.some((c) => c.cmd === "rebuild_cache")).toBe(false);
+    });
+
+    it("el botón queda desactivado mientras se encola el escaneo", async () => {
+      let done: () => void = () => undefined;
+      backend({ sources_status: () => status([src({})]), rescan_sources: () => new Promise<null>((r) => (done = () => r(null))) });
+      renderScreen(Settings, { settings: saved });
+      await rowOf("Claude Code");
+      const button = within(fuentes()).getByRole("button", { name: "Volver a escanear" }) as HTMLButtonElement;
+      fireEvent.click(button);
+      expect(button.disabled).toBe(true);
+      await act(async () => done());
+      await waitFor(() => expect(button.disabled).toBe(false));
+    });
+
+    it("no muestra rutas ni carpetas de logs, solo nombres y cifras", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      await rowOf("Claude Code");
+      expect(fuentes().textContent).not.toMatch(/[/\\]/);
+    });
+
+    it("en inglés", async () => {
+      await loadLanguage("en");
+      setLang("en");
+      backend({ sources_status: () => status([src({ health: "warning", errors: 1, lastError: "notFound" })]) });
+      renderScreen(Settings, { settings: { ...saved, language: "en" } });
+      const s = screen.getByRole("heading", { level: 2, name: "Source status" }).closest("section")!;
+      expect(await within(s).findByText("With warnings")).toBeTruthy();
+      expect(within(s).getByRole("button", { name: "Scan again" })).toBeTruthy();
+    });
+  });
+
+  describe("Acerca de", () => {
+    it("versión instalada y estado de actualización", async () => {
+      backend({ "plugin:app|version": () => "2.3.1" });
+      renderScreen(Settings, { settings: saved });
+      const s = section("Acerca de");
+      expect(await within(s).findByText("Versión 2.3.1")).toBeTruthy();
+      expect(within(s).getByText("Tienes la última versión")).toBeTruthy();
+    });
+  });
+});

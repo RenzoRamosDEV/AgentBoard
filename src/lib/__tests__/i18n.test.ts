@@ -1,18 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { resolveLang, setLang, systemLang, t } from "../i18n";
-import { GROUPS, SECTIONS } from "../sections";
+import { hasTranslation, resolveLang, loadLanguage, setLang, systemLang, t } from "../i18n";
+import { NAV_GROUPS } from "../nav";
+import { PERIODS } from "../period";
+import { PRESETS } from "../accent";
 
 describe("i18n", () => {
-  it("traduce y sustituye variables", () => {
+  it("traduce y sustituye variables", async () => {
+    await loadLanguage("en");
     setLang("en");
     expect(t("Coste")).toBe("Cost");
-    expect(t("{n} llamadas", { n: 5 })).toBe("5 calls");
+    expect(t("{n} errores", { n: 5 })).toBe("5 errors");
     setLang("es");
     expect(t("Coste")).toBe("Coste"); // el español es la clave
-    expect(t("{n} llamadas", { n: 3 })).toBe("3 llamadas");
+    expect(t("{n} errores", { n: 3 })).toBe("3 errores");
   });
 
-  it("una clave sin traducir cae al español", () => {
+  it("una clave sin traducir cae al español", async () => {
+    await loadLanguage("fr");
     setLang("fr");
     expect(t("clave inexistente 123")).toBe("clave inexistente 123");
     setLang("es");
@@ -25,26 +29,52 @@ describe("i18n", () => {
   });
 });
 
-describe("textos del panel", () => {
-  // Nombres propios que se escriben igual en todos los idiomas.
-  const same = /^[A-Za-z &]+$/;
-  const english = new Set(SECTIONS.filter((s) => s.nav == null && same.test(s.title) && s.id !== "overview" && s.id !== "projects").map((s) => s.title));
+/** Literales de texto dentro de las llamadas `t(…)` y `msg(…)` (paréntesis equilibrados). */
+function extractKeys(source: string): string[] {
+  const keys: string[] = [];
+  const call = /(?<![\w.$])(?:t|msg)\(/g;
+  for (let m = call.exec(source); m; m = call.exec(source)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    const start = i;
+    let quote: string | null = null;
+    for (; i < source.length && depth > 0; i++) {
+      const c = source[i];
+      if (quote) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = null;
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "(") depth++;
+      else if (c === ")") depth--;
+    }
+    const span = source.slice(start, i - 1).replace(/\{[^{}]*\}\s*\)?$/, "");
+    for (const lit of span.matchAll(/"((?:[^"\\]|\\.)*)"/g)) keys.push(lit[1]);
+  }
+  return keys;
+}
 
-  it.each(["en", "pt", "fr"] as const)("los grupos y apartados están traducidos (%s)", (lang) => {
-    setLang(lang);
-    const names = [...GROUPS.map((g) => g.title), ...SECTIONS.map((s) => s.nav ?? s.title)].filter((n) => !english.has(n));
-    expect(names.filter((n) => t(n) === n)).toEqual([]);
-    setLang("es");
+const SOURCES = import.meta.glob(["../../**/*.{ts,tsx}", "!../../**/__tests__/**", "!../../dev/**", "!../i18n.ts"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+
+/** Nombres propios que se escriben igual en todos los idiomas. */
+const SAME = new Set(["AgentBoard", "GitHub", "Git", "LiteLLM", "models.dev", "Claude", "GPT", "OpenCode", "MCP", "Skills", "Info", "Manual"]);
+
+function allKeys(): string[] {
+  const fromCode = Object.values(SOURCES).flatMap(extractKeys);
+  const tables = [
+    ...NAV_GROUPS.flatMap((g) => [g.label, ...g.items.flatMap((i) => [i.title, i.question])]),
+    ...PERIODS.map((p) => p.label),
+    ...PRESETS.map((p) => p.name),
+  ];
+  return [...new Set([...fromCode, ...tables])].filter((k) => k.trim() && !SAME.has(k));
+}
+
+describe("extracción de textos", () => {
+  it("toma los literales de t() y msg(), también en ternarios, y no las variables", () => {
+    expect(extractKeys('t("Hola {n}", { n: x }); t(a ? "Sí" : "No"); msg("Tabla"); t(variable); format("nada")')).toEqual(["Hola {n}", "Sí", "No", "Tabla"]);
   });
 
-  it.each([
-    ["en", "All local"],
-    ["pt", "Tudo local"],
-    ["fr", "Tout en local"],
-  ] as const)("el aviso de datos locales no habla de memoria (%s)", (lang, expected) => {
-    setLang(lang);
-    expect(t("Todo en local")).toBe(expected);
-    expect(t("se guardan en settings.json")).not.toBe("se guardan en settings.json");
-    setLang("es");
+  it.each(["en", "pt", "fr"] as const)("todas las claves usadas están traducidas en %s", async (lang) => {
+    await loadLanguage(lang);
+    expect(allKeys().filter((k) => !hasTranslation(lang, k))).toEqual([]);
   });
 });

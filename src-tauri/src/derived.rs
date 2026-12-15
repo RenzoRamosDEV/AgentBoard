@@ -10,23 +10,48 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-/// Coste con el precio vigente en la fecha de cada llamada: la fórmula de la vista `call_costs`
-/// de la migración 0004, con el mismo orden de operaciones (mismo resultado en coma flotante).
-/// `pricing::PriceBook` la repite en Rust para el escritor de la ingesta.
-const REFRESH_COSTS: &str = "UPDATE calls SET (has_price, cost_usd, cache_savings_usd) = (
+/// Tarifa `$column` de `prices p` para la llamada: la del tramo si los tokens de prompt superan su
+/// umbral, si no la base.
+macro_rules! rate {
+    ($column:literal) => {
+        concat!(
+            "(CASE WHEN p.tier_threshold IS NOT NULL AND calls.input_tokens + calls.cache_read",
+            " + calls.cache_write > p.tier_threshold THEN p.tier_",
+            $column,
+            " ELSE p.",
+            $column,
+            " END)"
+        )
+    };
+}
+
+/// Coste con el precio actual de cada modelo (la fila con `valid_from = 0`): si los tokens de
+/// prompt superan el umbral del tramo, todas las tarifas son las del tramo. `pricing::PriceBook`
+/// repite la misma fórmula y el mismo orden de operaciones en Rust para el escritor de la ingesta
+/// (mismo resultado en coma flotante).
+const REFRESH_COSTS: &str = concat!(
+    "UPDATE calls SET (has_price, cost_usd, cache_savings_usd) = (
        SELECT p.model IS NOT NULL OR calls.cost_reported IS NOT NULL,
          CASE WHEN p.model IS NOT NULL THEN (
-           calls.input_tokens * p.input +
-           calls.output_tokens * p.output +
-           calls.cache_read * p.cache_read +
-           (calls.cache_write - calls.cache_write_1h) * p.cache_write +
-           calls.cache_write_1h * p.cache_write_1h
-         ) / 1e6 ELSE COALESCE(calls.cost_reported, 0) END,
-         COALESCE(calls.cache_read * (p.input - p.cache_read) / 1e6, 0)
-       FROM (SELECT 1) LEFT JOIN prices p ON p.model = calls.model
-        AND p.valid_from = (SELECT MAX(valid_from) FROM prices
-                            WHERE model = calls.model AND valid_from <= calls.ts))
-     WHERE has_price IS NULL";
+           calls.input_tokens * ",
+    rate!("input"),
+    " + calls.output_tokens * ",
+    rate!("output"),
+    " + calls.cache_read * ",
+    rate!("cache_read"),
+    " + (calls.cache_write - calls.cache_write_1h) * ",
+    rate!("cache_write"),
+    " + calls.cache_write_1h * ",
+    rate!("cache_write_1h"),
+    ") / 1e6 ELSE COALESCE(calls.cost_reported, 0) END,
+         COALESCE(calls.cache_read * (",
+    rate!("input"),
+    " - ",
+    rate!("cache_read"),
+    ") / 1e6, 0)
+       FROM (SELECT 1) LEFT JOIN prices p ON p.model = calls.model AND p.valid_from = 0)
+     WHERE has_price IS NULL"
+);
 
 /// Las filas con coste pendiente cambiaron o son nuevas: su clave también.
 const MARK_PENDING_COSTS: &str = "INSERT OR IGNORE INTO dirty_keys
@@ -697,13 +722,14 @@ mod tests {
                     8 => {
                         conn.execute(
                             "INSERT OR REPLACE INTO prices (model, valid_from, input, output, cache_read)
-                             VALUES (?1, ?2, ?3, 1.0, 0.1)",
-                            rusqlite::params![model, ts, rng.next(10) as f64 + 0.5],
+                             VALUES (?1, 0, ?2, 1.0, 0.1)",
+                            rusqlite::params![model, rng.next(10) as f64 + 0.5],
                         )
                         .unwrap();
                     }
                     _ => {
-                        crate::pricing::apply_overrides(&conn, &[]).unwrap();
+                        crate::pricing::sync_prices(&conn, &crate::pricing::tests::old_table())
+                            .unwrap();
                     }
                 }
                 if rng.next(3) == 0 || step == 299 {

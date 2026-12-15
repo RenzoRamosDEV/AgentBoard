@@ -1,0 +1,21 @@
+{
+  "data": {
+    "viewer": {
+      "contributionsCollection": {
+        "contributionCalendar": {
+          "totalContributions": 14,
+          "weeks": [
+            { "contributionDays": [
+              { "date": "2026-11-29", "contributionCount": 0 },
+              { "date": "2026-11-30", "contributionCount": 2 }
+            ] },
+            { "contributionDays": [
+              { "date": "2026-12-03", "contributionCount": 12 },
+              { "date": "2026-12-04", "contributionCount": 0 }
+            ] }
+          ]
+        }
+      }
+    }
+  }
+}

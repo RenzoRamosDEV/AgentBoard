@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { periodRange, previousRange, projectMonth, PERIODS } from "../period";
+import { customRange, periodRange, previousRange, projectMonth, PERIODS } from "../period";
+import conformance from "./period-conformance.json";
+
+it.each(conformance)("calcula $period en $zone desde $now", ({ zone, period, now, from }) => {
+  const previousZone = process.env.TZ;
+  try {
+    process.env.TZ = zone;
+    const preset = PERIODS.find(({ kind }) => kind === period)!;
+    expect(periodRange({ kind: preset.kind }, new Date(now))).toEqual(
+      from === null ? {} : { from: Date.parse(from) },
+    );
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ;
+    else process.env.TZ = previousZone;
+  }
+});
 
 describe("periodRange", () => {
   const now = new Date(2026, 8, 25, 15, 0, 0); // 25 sep 2026, hora local
@@ -53,5 +68,39 @@ describe("previousRange", () => {
 
   it('"Todo" no tiene anterior', () => {
     expect(previousRange({ kind: "all" })).toBeNull();
+  });
+});
+
+describe("rango personalizado", () => {
+  it("de Desde a las 00:00 locales al inicio del día siguiente a Hasta", () => {
+    expect(customRange("2026-12-01", "2026-12-03")).toEqual({
+      kind: "custom",
+      from: new Date(2026, 11, 1).getTime(),
+      to: new Date(2026, 11, 4).getTime(),
+    });
+  });
+
+  it("un solo día vale", () => {
+    const r = customRange("2026-12-03", "2026-12-03")!;
+    expect(r.to - r.from).toBe(864e5);
+  });
+
+  it("cruza el cambio de hora con días locales", () => {
+    const r = customRange("2026-10-24", "2026-10-25")!;
+    expect(new Date(r.to)).toEqual(new Date(2026, 9, 26));
+  });
+
+  it.each([
+    ["2026-12-05", "2026-12-03"],
+    ["", "2026-12-03"],
+    ["2026-12-01", ""],
+    ["2026-13-01", "2026-12-03"],
+    ["ayer", "hoy"],
+  ])("inválido con Desde %j y Hasta %j", (from, to) => expect(customRange(from, to)).toBeNull());
+
+  it("periodRange usa sus límites y no tiene anterior", () => {
+    const p = { kind: "custom" as const, from: 10, to: 20 };
+    expect(periodRange(p)).toEqual({ from: 10, to: 20 });
+    expect(previousRange(p)).toBeNull();
   });
 });

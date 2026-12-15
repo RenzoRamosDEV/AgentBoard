@@ -173,20 +173,21 @@ fn sorted(mut rows: Vec<BreakdownRow>, limit: usize) -> Vec<BreakdownRow> {
 pub fn skills_and_agents(conn: &Connection, f: &Filter) -> Result<Vec<BreakdownRow>> {
     let (w, args) = f.sql("t.ts");
     let mut stmt = conn.prepare(&format!(
-        "SELECT t.detail, COUNT(*), SUM(t.is_error),
-                SUM((SELECT COALESCE(SUM(c.cost_usd), 0) FROM call_costs c WHERE c.message_id = t.message_id))
+        "SELECT t.detail, CASE WHEN t.tool = 'Skill' THEN 'skill' ELSE 'subagent' END,
+                COUNT(*), SUM(t.is_error),
+                SUM((SELECT COALESCE(SUM(c.cost_usd), 0) FROM call_costs c WHERE c.message_id = t.message_id)),
+                COUNT(DISTINCT t.session_id)
          FROM tool_calls t JOIN sessions s ON s.id = t.session_id
          WHERE {w} AND t.tool IN ('Skill', 'Agent', 'Task') AND t.detail IS NOT NULL
-         GROUP BY 1"
+         GROUP BY 1, 2"
     ))?;
     let rows = stmt
         .query_map(params_from_iter(args.iter()), |r| {
-            Ok(BreakdownRow::simple(
-                r.get::<_, String>(0)?,
-                r.get(1)?,
-                r.get(2)?,
-                r.get(3)?,
-            ))
+            Ok(BreakdownRow {
+                kind: Some(r.get(1)?),
+                sessions: r.get(5)?,
+                ..BreakdownRow::simple(r.get::<_, String>(0)?, r.get(2)?, r.get(3)?, r.get(4)?)
+            })
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(sorted(rows, 50))
@@ -239,10 +240,13 @@ pub(crate) fn mcp_servers_from(
 pub fn agent_types(conn: &Connection, f: &Filter) -> Result<Vec<BreakdownRow>> {
     let (w, args) = f.sql("c.ts");
     let mut stmt = conn.prepare(&format!(
-        "SELECT s.agent_id, COALESCE(a.detail, '(sin tipo)'), COUNT(*), SUM(c.cost_usd)
+        // El tipo sale de la llamada que lanzó el subagente (puede ser anterior al periodo), pero
+        // solo se busca, por índice, el de los subagentes con llamadas en el periodo.
+        "SELECT s.agent_id,
+                COALESCE((SELECT MIN(t.detail) FROM tool_calls t WHERE t.agent_id = c.agent_id),
+                         '(sin tipo)'),
+                COUNT(*), SUM(c.cost_usd)
          FROM call_costs c JOIN sessions s ON s.id = c.session_id
-         LEFT JOIN (SELECT agent_id, MIN(detail) AS detail FROM tool_calls
-                    WHERE agent_id IS NOT NULL GROUP BY agent_id) a ON a.agent_id = c.agent_id
          WHERE {w} AND c.is_sidechain = 1 GROUP BY 1, 2"
     ))?;
     let mut rows: Vec<BreakdownRow> = stmt
@@ -656,7 +660,7 @@ mod tests {
                       ('m2','s',1600,'claude-sonnet-4-5',1000000,0,NULL);",
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let f = Filter {
             from: Some(1000),
             to: Some(2000),
@@ -801,5 +805,86 @@ mod tests {
         );
         assert_eq!(get("opencode", "(sin tipo)"), Some(1));
         assert_eq!(rows.len(), 4, "las llamadas fuera de subagentes no cuentan");
+    }
+    #[test]
+    fn tipo_de_subagente_lanzado_antes_del_periodo_y_sin_recorrer_tool_calls() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
+             INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('c','claude-code',0,0);
+             INSERT INTO tool_calls (call_id,session_id,ts,tool,detail,agent_id) VALUES
+               ('u1','c',0,'Agent','Explore','a1'),('u2','c',0,'Agent','Plan','a1'),
+               ('u3','c',0,'Agent','general','viejo');
+             INSERT INTO calls (message_id,session_id,ts,model,is_sidechain,agent_id) VALUES
+               ('m0','c',5,'x',1,'viejo'),('m1','c',50,'x',1,'a1'),('m2','c',60,'x',1,NULL);",
+        )
+        .unwrap();
+        let f = Filter {
+            from: Some(10),
+            to: Some(100),
+            ..Filter::default()
+        };
+        let log = crate::db::trace::start(&conn);
+        let rows = agent_types(&conn, &f).unwrap();
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r.agent.as_deref().unwrap(), r.label.as_str(), r.calls))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("claude-code", "(sin tipo)", 1),
+                ("claude-code", "Explore", 1)
+            ],
+            "el tipo sale de la llamada que lanzó el subagente, aunque sea anterior al periodo"
+        );
+        let sql = crate::db::trace::take(log).pop().unwrap().sql;
+        let plan: Vec<String> = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map([0, 0], |r| r.get(3))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        // tool_calls solo se consulta por el agent_id de cada subagente del periodo, nunca
+        // entera (ni por un rango del índice ni materializada).
+        let tool_calls: Vec<_> = plan.iter().filter(|d| d.contains("tool_calls")).collect();
+        assert!(!tool_calls.is_empty(), "{plan:?}");
+        assert!(
+            tool_calls.iter().all(|d| d.ends_with("(agent_id=?)")),
+            "{plan:?}"
+        );
+    }
+    #[test]
+    fn skills_y_subagentes_llevan_tipo_y_sesiones() {
+        let conn = crate::db::open_in_memory().unwrap();
+        conn.execute_batch(
+            "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
+             INSERT INTO sessions (id,agent_id,started_at,ended_at) VALUES ('s1','claude-code',0,0),('s2','claude-code',0,0);
+             INSERT INTO tool_calls (call_id,session_id,ts,tool,detail) VALUES
+               ('u1','s1',0,'Skill','pdf'),('u2','s1',1,'Skill','pdf'),('u3','s2',2,'Skill','pdf'),
+               ('u4','s1',3,'Agent','Explore'),('u5','s2',4,'Task','pdf');",
+        )
+        .unwrap();
+        let rows = skills_and_agents(&conn, &Filter::default()).unwrap();
+        let get = |kind: &str, key: &str| {
+            rows.iter()
+                .find(|r| r.kind.as_deref() == Some(kind) && r.key == key)
+                .map(|r| (r.label.as_str(), r.calls, r.sessions))
+        };
+        assert_eq!(get("skill", "pdf"), Some(("pdf", 3, 2)));
+        assert_eq!(get("subagent", "Explore"), Some(("Explore", 1, 1)));
+        assert_eq!(
+            get("subagent", "pdf"),
+            Some(("pdf", 1, 1)),
+            "la misma etiqueta como subagente es otra fila"
+        );
+        assert_eq!(rows.len(), 3);
+    }
+
+    #[test]
+    fn el_tipo_se_omite_en_json_si_no_hay() {
+        let json = serde_json::to_string(&BreakdownRow::simple("x", 1, 0, 0.0)).unwrap();
+        assert!(!json.contains("kind"), "{json}");
     }
 }

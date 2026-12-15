@@ -1,0 +1,11 @@
+{
+  "data": { "viewer": null },
+  "errors": [
+    {
+      "type": "NOT_FOUND",
+      "path": ["viewer"],
+      "locations": [{ "line": 1, "column": 22 }],
+      "message": "Could not resolve to a User with the login of 'octocat'."
+    }
+  ]
+}

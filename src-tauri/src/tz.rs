@@ -3,8 +3,8 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use chrono::{Datelike, Duration, LocalResult, NaiveDateTime, Offset, TimeZone, Timelike};
-use chrono_tz::Tz;
+use chrono::{Datelike, Days, Duration, LocalResult, NaiveDateTime, Offset, TimeZone, Timelike};
+use chrono_tz::{GapInfo, Tz};
 
 /// Zona IANA pedida; si no existe, la del sistema; y si tampoco, UTC.
 pub fn parse(name: &str) -> Tz {
@@ -55,12 +55,22 @@ fn local(ts: i64, tz: &Tz) -> Option<NaiveDateTime> {
     dt.naive_utc().checked_add_offset(dt.offset().fix())
 }
 
+/// Inicio del día local de `ts` menos `days_ago` días de calendario, en epoch ms UTC.
+/// Si la medianoche cae en un salto, usa el primer instante posterior al salto.
+pub fn period_start(ts: i64, days_ago: u64, tz: &Tz) -> Option<i64> {
+    let day = local(ts, tz)?
+        .date()
+        .checked_sub_days(Days::new(days_ago))?;
+    let midnight = day.and_hms_opt(0, 0, 0)?;
+    tz.from_local_datetime(&midnight)
+        .earliest()
+        .or_else(|| GapInfo::new(&midnight, tz)?.end)
+        .map(|start| start.timestamp_millis())
+}
+
 /// Inicio del día local de `ts`, en epoch ms UTC (`ts` tal cual si no tiene hora local).
 pub fn day_start(ts: i64, tz: &Tz) -> i64 {
-    local(ts, tz)
-        .and_then(|l| l.date().and_hms_opt(0, 0, 0))
-        .map(|midnight| resolve(midnight, tz))
-        .unwrap_or(ts)
+    period_start(ts, 0, tz).unwrap_or(ts)
 }
 
 /// Día local de `ts` como entero `YYYYMMDD` (el de UTC si no tiene hora local; 0 si tampoco).
@@ -131,6 +141,15 @@ mod tests {
         }
         assert_eq!(day_start(i64::MAX, &madrid), i64::MAX);
         assert_eq!(hour_start(i64::MIN, &madrid), i64::MIN);
+    }
+
+    #[test]
+    fn medianoche_saltada_por_quince_minutos_empieza_al_final_del_hueco() {
+        let tz = parse("Asia/Kathmandu");
+        assert_eq!(
+            day_start(ms(1986, 1, 1, 12, 0), &tz),
+            ms(1985, 12, 31, 18, 30)
+        );
     }
 
     #[test]

@@ -1,13 +1,14 @@
 <div align="center">
 
-<img src="src/assets/app-icon.jpg" alt="Logo de AgentBoard" width="120">
+<img src="src/assets/app-icon.png" alt="Logo de AgentBoard" width="120">
 
 # AgentBoard
 
 **El panel de coste y actividad de tus agentes de código, en local.**
 
 Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini y OpenCode
-—y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Nada sale de la máquina.
+—y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Tus datos no salen de la
+máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo si conectas tu cuenta de GitHub, las del inicio de sesión y las de tu perfil (ver [Peticiones de red](#peticiones-de-red)).
 
 **[Documentación](https://docs.portafolio-renzoramos.com/agentboard/) · [Descargar](https://github.com/RenzoRamosDEV/AgentBoard/releases/latest)**
 
@@ -17,7 +18,7 @@ Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini 
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-cach%C3%A9%20local-003B57?logo=sqlite&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-22%20herramientas-000000)
+![MCP](https://img.shields.io/badge/MCP-24%20herramientas-000000)
 ![CI](https://github.com/RenzoRamosDEV/AgentBoard/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
@@ -38,13 +39,15 @@ deja registros (logs) en el ordenador; AgentBoard los **lee, los cruza y los pre
 panel con coste, tokens, sesiones, actividad, herramientas, modelos y proyectos. Todo el trabajo
 ocurre en la máquina:
 
-- **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato sale del equipo.
+- **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato tuyo sale del
+  equipo: las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo con la cuenta de GitHub conectada, las del inicio de sesión y las de su perfil (ver [Peticiones de red](#peticiones-de-red)).
 - **Solo lectura** — lee los logs que ya existen; no toca ni interfiere con el trabajo de los agentes.
 - **Caché local reconstruible** — lo leído de los logs se guarda en una caché **SQLite** en la
   carpeta de datos del usuario, solo legible por él, para que el arranque lea solo lo nuevo. Solo
   contiene lo que ya está en los logs (nunca el texto de prompts ni respuestas) y puede borrarse
   en cualquier momento: se reconstruye leyendo los logs. Con **«Solo memoria»** (Ajustes → Datos)
-  no se guarda nada en disco salvo los ajustes.
+  no se guarda en disco nada tuyo salvo los ajustes: solo queda además la copia del catálogo
+  público de precios (`pricing-cache.json`), que no contiene datos del usuario.
 
 ## Para qué sirve
 
@@ -74,7 +77,7 @@ ocurre en la máquina:
 | **By Project** | **By Model** |
 | <img src="docs/screenshots/by-project.png" alt="Coste por proyecto con sesiones, llamadas y overhead de contexto" width="100%"> | <img src="docs/screenshots/by-model.png" alt="Coste, llamadas, cache hit y 1-shot por modelo" width="100%"> |
 | **Proyectos** | **Precios y presupuestos** |
-| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo editables y agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%"> |
+| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo del catálogo, agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%"> |
 
 ---
 
@@ -90,12 +93,13 @@ con su tabla y su gráfico.
 | | 🤖 By Agent | Qué agente se usa más y cuánto cuesta cada uno |
 | | 📁 By Project | Coste por proyecto (y por rama al elegir uno), con el *overhead* de contexto |
 | | 🧠 By Model | Coste, cache hit y llamadas por modelo |
+| | 🌿 Git | Coste en IA por rama y por commit de los repos locales: ramas activas, fusionadas y abandonadas, commits por día y coste de los últimos commits |
 | **Trabajo** | 🧾 Proyectos | Cada proyecto con sus agentes, ramas, sesiones, tiempo activo, compactaciones y coste |
 | | 🧭 By Activity | Coding, testing, debugging, exploración, conversación… y el porcentaje *1-shot* |
 | **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
 | | ✨ Skills & Agents · MCP Servers · Agent Types | Skills, subagentes y servidores MCP |
 | **Configuración** | 🏷️ Precios y presupuestos | Precios por modelo y presupuestos |
-| | ⚙️ Ajustes | Idioma, datos (caché) y exportar |
+| | ⚙️ Ajustes | Idioma y datos (caché) |
 
 ### Filtrar y moverse
 
@@ -118,16 +122,20 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 
 - Modelos agrupados en secciones plegables (**Claude**, **GPT**, **OpenCode** y **Otros**),
   ordenados por familia y versión; los que **no tienen precio** quedan arriba.
-- Precios editables (USD por millón de tokens, con lectura y escritura de caché), modelos añadidos
-  a mano o **importados desde JSON**; cualquier cambio recalcula los costes al momento.
+- Precios de solo lectura (USD por millón de tokens, con lectura y escritura de caché) del
+  **catálogo de LiteLLM**, con el **origen** de cada uno (LiteLLM, snapshot, manual, models.dev,
+  local gratis, coste del agente o falta precio). Los modelos locales (Ollama, LM Studio, GGUF)
+  sin precio en el catálogo cuestan 0.
+- **Estado del catálogo** (en vivo, en caché o integrado, con su fecha) y botón **«Actualizar
+  precios»**; un catálogo nuevo recalcula los costes al momento.
 - **Presupuestos** mensual, diario y por proyecto o agente, con avisos al 80 % y al 100 %.
 
 ### Además
 
 - **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón, el de hoy en el
   menú y un **panel de hoy** emergente. Al cerrar la ventana, la app sigue ahí.
-- **Exportar** las llamadas del periodo y filtros actuales a CSV o JSON.
-- **Un único tema oscuro** (Grafito) e interfaz en español, inglés, portugués o francés (o el
+- **Dos temas**, «Gris piedra» (el de las instalaciones nuevas, con acento blanco) y «Oscuro»,
+  con color de acento ajustable, e interfaz en español, inglés, portugués o francés (o el
   idioma del sistema).
 
 ---
@@ -170,9 +178,13 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
   por su `message_id`, así que nunca duplica. Un único escritor confirma por lotes; la interfaz
   lee por conexiones aparte, de agregados diarios cuando el periodo son días completos.
 - **Caché fiel a los logs**: si un log desaparece, se sustituye o encoge, sus datos se retiran y
-  la caché dice lo mismo que leer los logs presentes desde cero.
+  la caché dice lo mismo que leer los logs presentes desde cero. Con **«Conservar el historial»**
+  (Ajustes → Datos, desactivado por defecto) lo ya leído se queda aunque el agente borre o rote
+  sus logs o se elimine una sesión de OpenCode; un log sustituido o truncado se relee y lo nuevo
+  se añade sin duplicar. **«Reconstruir caché»** pierde lo conservado de logs que ya no existen.
 - **Consultas** agregadas (SQL) que alimentan cada apartado, respetando el filtro común.
-- **Precios** por modelo para calcular coste y ahorro por caché.
+- **Precios** por modelo del catálogo de LiteLLM (caché de 24 h o integrado) para calcular coste
+  y ahorro por caché.
 - **Servidor MCP** aparte que reutiliza todo lo anterior.
 
 Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -193,28 +205,74 @@ Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRI
 Un agente aparece en la lista si está instalado, aunque aún no tenga sesiones; sus datos salen
 en cuanto existan. El texto de los prompts y las respuestas no se guarda en ningún sitio.
 
+La sección **Git** ejecuta el `git` instalado sobre las carpetas de los proyectos **en modo solo
+lectura**: solo subcomandos de consulta (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`,
+`name-rev`…), sin red, sin escribir en los repos, sin pedir credenciales y con un límite de 10 s
+por invocación (un repo que lo supera se omite y se avisa). Si git no está instalado, la sección
+lo indica. Solo cuenta los commits cuyo email de autor es uno de los emails verificados (o el
+`noreply`) de la cuenta de GitHub conectada; sin cuenta conectada pide conectarla y no lanza git.
+
 ### La caché
 
 | Sistema | Ruta |
 | --- | --- |
-| Linux | `~/.local/share/agentboard/cache.sqlite` (o `$XDG_DATA_HOME/agentboard/`) |
-| macOS | `~/Library/Application Support/agentboard/cache.sqlite` |
-| Windows | `%APPDATA%\agentboard\cache.sqlite` |
+| Linux | `~/.local/share/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` (o en `$XDG_DATA_HOME/agentboard/`) |
+| macOS | `~/Library/Application Support/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
+| Windows | `%APPDATA%\agentboard\cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
 
-Junto a ella pueden aparecer `cache.sqlite-wal` y `cache.sqlite-shm`. En Unix la carpeta es `0700`
+Junto a ella pueden aparecer `cache.sqlite-wal`, `cache.sqlite-shm` y `cache.sqlite-journal`. `pricing-cache.json` es la
+copia del catálogo de precios de LiteLLM (se descarga como mucho una vez cada 24 h; si se borra,
+se usa el catálogo integrado hasta la siguiente descarga). En Unix la carpeta es `0700`
 y los archivos `0600`. Para borrarla: **Ajustes → Datos → Reconstruir caché**, activar **«Solo
-memoria»** (la borra y deja de guardarla) o, con la app cerrada, borrar esos tres archivos. Si la
+memoria»** (borra `cache.sqlite` y `github-cache.json` y deja de guardarlos; si una consulta en
+curso la tiene abierta, la borra al terminar esta o, como tarde, en el siguiente arranque; el
+catálogo de precios, que es público, se sigue guardando) o, con la app cerrada, borrar esos tres archivos. Si la
 caché está dañada o es de otra versión, la app la borra y la reconstruye sola. Si se vuelve a una
 versión de AgentBoard sin caché, esta la ignora y el archivo puede borrarse a mano.
 
 ---
 
+### Peticiones de red
+
+Además del catálogo de precios, la app solo habla con GitHub, y solo si conectas tu cuenta en
+**Ajustes → Cuenta de GitHub** con **«Conectar con GitHub»** (OAuth *Device Flow*: la app muestra
+un código, lo escribes en `https://github.com/login/device` y autorizas a AgentBoard; nunca se
+escribe una contraseña ni un token a mano):
+
+| Petición | Cuándo | Qué se envía |
+| --- | --- | --- |
+| `POST https://github.com/login/device/code` | Al pulsar «Conectar con GitHub» | El `client_id` público de la app y los permisos `read:user user:email` |
+| `POST https://github.com/login/oauth/access_token` | Mientras esperas a autorizar, al ritmo que marca GitHub | El `client_id` y el código de dispositivo; nunca un secreto de cliente |
+| `GET https://api.github.com/user` | Al conectar y al pedir el perfil | El token |
+| `GET https://api.github.com/user/emails` | Al conectar, para saber qué commits son tuyos | El token |
+| `POST https://api.github.com/graphql` | Al pedir el perfil: calendario de contribuciones | El token |
+| `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen de perfil (tamaño pequeño) | Nada más que la URL del avatar; nunca el token |
+
+- **Cuándo.** Al conectar la cuenta y al abrir el Resumen con la cuenta conectada, como mucho una
+  vez por hora salvo al pulsar «Reintentar»; nunca en segundo plano.
+- **El token** se guarda en el **almacén de credenciales del sistema** (Credential Manager en
+  Windows, Llavero en macOS, Secret Service en Linux) y nunca en `settings.json`, que solo guarda
+  el login y los emails de la cuenta. Solo viaja a `https://api.github.com/`, no se siguen
+  redirecciones y no aparece en registros, cachés ni mensajes de error. Un token que una versión
+  anterior hubiera dejado en `settings.json` se mueve al almacén al arrancar.
+- **En Linux** hace falta un servicio de Secret Service en marcha (GNOME Keyring o KWallet, por
+  ejemplo); sin él, la conexión falla con «No se pudo acceder al almacén de credenciales del
+  sistema».
+- **Dónde se cachea.** El perfil, el calendario y el avatar (como data URL) se guardan en
+  `github-cache.json`, en la carpeta de datos; con **«Solo memoria»** viven solo en memoria y el
+  archivo se borra. Sin red se muestra la última copia.
+- **Cómo desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token
+  del almacén, el login y los emails de los ajustes y la caché del perfil; después, **«Revocar el
+  acceso en GitHub»** abre la página de GitHub donde se retira el permiso de la app.
+- El servidor MCP no expone el perfil de GitHub ni lee el token: para `get_git_overview` usa solo
+  los emails guardados en `settings.json`.
+
 ## Servidor MCP
 
 `agentboard-mcp` expone los mismos datos a cualquier agente por Model Context Protocol (stdio),
-**sin necesitar la app abierta**: escanea los logs a memoria al arrancar y responde por
-JSON-RPC. Así un agente puede preguntar «¿cuánto llevo gastado este mes?» o «¿qué modelo me sale
-más caro?» durante una conversación.
+**sin necesitar la app abierta**. Responde a la negociación JSON-RPC de inmediato y carga los
+logs en memoria con la primera consulta de datos. Así un agente puede preguntar «¿cuánto llevo
+gastado este mes?» o «¿qué modelo me sale más caro?» durante una conversación.
 
 **Viene incluido en la app.** Al instalar AgentBoard, el servidor queda junto al ejecutable:
 
@@ -232,18 +290,24 @@ AppImage o si solo se quiere el MCP. Registro en Claude Code:
 claude mcp add agentboard -- /usr/bin/agentboard-mcp
 ```
 
-Ofrece **22 herramientas**:
+Ofrece **24 herramientas**:
 
 | Para | Herramientas |
 | --- | --- |
 | Resumen y series | `get_summary`, `get_daily`, `get_hourly`, `get_data_info` |
-| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity` |
+| Actualización del historial | `refresh` |
+| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity`, `get_git_overview` |
 | Uso | `get_tools`, `get_shell_commands`, `get_skills`, `get_mcp_servers`, `get_agent_types` |
 | Proyectos y sesiones | `list_projects`, `get_projects`, `get_project_detail`, `get_sessions`, `get_session_detail` |
 | Agentes, precios y avisos | `list_agents`, `get_prices`, `get_insights` |
 
+`get_data_info` incluye `lastScanCompletedAt`, la fecha del último escaneo completado en
+milisegundos desde el epoch. `refresh` relee los cambios de forma incremental, con un mínimo
+de 30 segundos entre intentos. Si falla, las consultas siguen usando el historial anterior.
+
 `get_insights` devuelve avisos automáticos del periodo (compactaciones, un modelo caro en tareas
-sencillas, herramientas que fallan, picos de gasto, caída del cache hit…). Casi todas admiten un
+sencillas, herramientas que fallan, picos de gasto, caída del cache hit…) y `get_git_overview`, el
+coste en IA por rama y por commit de los repos git locales (leídos en modo solo lectura). Casi todas admiten un
 filtro opcional de `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`), `agents`, `projects` y
 `no_project`. Es un servidor MCP estándar: sirve para Claude Code, Codex, Gemini, Cursor,
 OpenCode… Guía completa en la [wiki del MCP](docs/wiki/Servidor-MCP.md).

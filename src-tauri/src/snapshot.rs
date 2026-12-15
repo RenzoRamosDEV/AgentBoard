@@ -1,5 +1,5 @@
-//! El Resumen en una sola petición: todos sus apartados (y el periodo anterior de la
-//! comparación) en una transacción de lectura, para que vean el mismo estado de los datos, con
+//! El Resumen en una sola petición: los apartados que lee la pantalla (y el periodo anterior de
+//! la comparación) en una transacción de lectura, para que vean el mismo estado de los datos, con
 //! `turn_stats` calculado una vez y compartido por `activity` y `activity_daily`.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
@@ -11,11 +11,57 @@ use crate::result_cache::{key_at_minute, ResultCache};
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// Lo que pide el Resumen: el filtro, la zona de la interfaz, el inicio del mes en curso (lo
-/// calcula la interfaz en su hora local), si las series por proyecto van por rama (un solo
-/// proyecto elegido) y el periodo anterior de la comparación.
+/// Un apartado del Resumen; en JSON, el nombre de su campo en `DashboardSnapshot`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Section {
+    Summary,
+    Agents,
+    Daily,
+    Hourly,
+    DailyByAgent,
+    DailyByModel,
+    Month,
+    Projects,
+    Models,
+    Activity,
+    ActivityDaily,
+    Tools,
+    Commands,
+    Skills,
+    Mcp,
+    AgentTypes,
+    Prev,
+}
+
+impl Section {
+    pub const ALL: [Section; 17] = [
+        Section::Summary,
+        Section::Agents,
+        Section::Daily,
+        Section::Hourly,
+        Section::DailyByAgent,
+        Section::DailyByModel,
+        Section::Month,
+        Section::Projects,
+        Section::Models,
+        Section::Activity,
+        Section::ActivityDaily,
+        Section::Tools,
+        Section::Commands,
+        Section::Skills,
+        Section::Mcp,
+        Section::AgentTypes,
+        Section::Prev,
+    ];
+}
+
+/// Lo que pide una pantalla del Resumen: el filtro, la zona de la interfaz, el inicio del mes en
+/// curso (lo calcula la interfaz en su hora local), el periodo anterior de la comparación y los
+/// apartados que lee.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardRequest {
@@ -23,9 +69,9 @@ pub struct DashboardRequest {
     pub tz: String,
     pub month_from: i64,
     #[serde(default)]
-    pub branch_view: bool,
-    #[serde(default)]
     pub previous: Option<Filter>,
+    /// Ordenados y sin repetir, así la clave de la caché no depende del orden de la petición.
+    pub sections: BTreeSet<Section>,
 }
 
 /// Periodo anterior de la comparación.
@@ -37,37 +83,56 @@ pub struct PreviousSnapshot {
     pub projects: Vec<BreakdownRow>,
 }
 
-/// Los apartados del Resumen, con los mismos tipos que sus comandos sueltos.
-#[derive(Debug, Clone, Serialize)]
+/// Los apartados pedidos del Resumen, con los mismos tipos que sus comandos sueltos; los no
+/// pedidos no se calculan ni viajan.
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DashboardSnapshot {
-    pub summary: Summary,
-    pub agents: Vec<BreakdownRow>,
-    pub daily: Vec<Point>,
-    pub hourly: Vec<Point>,
-    pub daily_by_agent: Vec<SeriesPoint>,
-    pub daily_by_model: Vec<SeriesPoint>,
-    /// Por proyecto, o por rama con `branch_view`.
-    pub daily_by_project: Vec<SeriesPoint>,
-    pub daily_by_tool: Vec<SeriesPoint>,
-    pub month: Vec<Point>,
-    pub projects: Vec<BreakdownRow>,
-    /// Solo con `branch_view`.
-    pub branches: Option<Vec<BreakdownRow>>,
-    pub models: Vec<BreakdownRow>,
-    pub activity: ActivityReport,
-    pub activity_daily: Vec<ActivityDay>,
-    pub tools: Vec<BreakdownRow>,
-    pub commands: Vec<BreakdownRow>,
-    pub skills: Vec<BreakdownRow>,
-    pub mcp: Vec<BreakdownRow>,
-    pub agent_types: Vec<BreakdownRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Summary>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agents: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily: Option<Vec<Point>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hourly: Option<Vec<Point>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_by_agent: Option<Vec<SeriesPoint>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_by_model: Option<Vec<SeriesPoint>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub month: Option<Vec<Point>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projects: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub models: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<ActivityReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity_daily: Option<Vec<ActivityDay>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub skills: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mcp: Option<Vec<BreakdownRow>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent_types: Option<Vec<BreakdownRow>>,
+    /// Solo con `previous`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub prev: Option<PreviousSnapshot>,
 }
 
 #[tracing::instrument(level = "debug", skip_all)]
 pub fn dashboard(conn: &Connection, req: &DashboardRequest, now: i64) -> Result<DashboardSnapshot> {
     dashboard_with(conn, req, now, &mut || {})
+}
+
+/// `Some` con el apartado calculado si `on`; sin consultar nada si no.
+fn when<T>(on: bool, compute: impl FnOnce() -> Result<T>) -> Result<Option<T>> {
+    on.then(compute).transpose()
 }
 
 /// `dashboard` llamando a `between` entre apartados (los tests confirman lotes ahí).
@@ -80,50 +145,62 @@ fn dashboard_with(
     // Una transacción de lectura: todos los apartados ven el mismo estado confirmado.
     let tx = conn.unchecked_transaction()?;
     let (f, tz) = (&req.filter, req.tz.as_str());
-    let project_key = if req.branch_view { "branch" } else { "project" };
+    let wants = |s: Section| req.sections.contains(&s);
+    let by = |on: Section, key: &str| when(wants(on), || queries::breakdown(&tx, f, key));
+    let series = |on: Section, filter: &Filter, bucket: &str| {
+        when(wants(on), || queries::timeseries(&tx, filter, bucket, tz))
+    };
+    let series_by =
+        |on: Section, key: &str| when(wants(on), || queries::timeseries_by(&tx, f, key, tz));
     let month = Filter {
         from: Some(req.month_from),
         to: None,
         ..f.clone()
     };
-    let summary = queries::summary(&tx, f, now)?;
+    let summary = when(wants(Section::Summary), || queries::summary(&tx, f, now))?;
     between();
-    let agents = queries::breakdown(&tx, f, "agent")?;
+    let agents = by(Section::Agents, "agent")?;
     between();
-    let daily = queries::timeseries(&tx, f, "day", tz)?;
-    let hourly = queries::timeseries(&tx, f, "hour", tz)?;
+    let daily = series(Section::Daily, f, "day")?;
+    let hourly = series(Section::Hourly, f, "hour")?;
     between();
-    let daily_by_agent = queries::timeseries_by(&tx, f, "agent", tz)?;
-    let daily_by_model = queries::timeseries_by(&tx, f, "model", tz)?;
-    let daily_by_project = queries::timeseries_by(&tx, f, project_key, tz)?;
-    let daily_by_tool = queries::timeseries_by(&tx, f, "tool", tz)?;
+    let daily_by_agent = series_by(Section::DailyByAgent, "agent")?;
+    let daily_by_model = series_by(Section::DailyByModel, "model")?;
     between();
-    let month = queries::timeseries(&tx, &month, "day", tz)?;
-    let projects = queries::breakdown(&tx, f, "project")?;
-    let branches = if req.branch_view {
-        Some(queries::breakdown(&tx, f, "branch")?)
-    } else {
-        None
+    let month = series(Section::Month, &month, "day")?;
+    let projects = by(Section::Projects, "project")?;
+    let models = by(Section::Models, "model")?;
+    between();
+    // `turn_stats` una sola vez para los dos apartados de actividad, y solo si se pide alguno.
+    let turns = when(
+        wants(Section::Activity) || wants(Section::ActivityDaily),
+        || insights::turn_stats(&tx, f),
+    )?;
+    let (activity, activity_daily) = match &turns {
+        Some(turns) => (
+            when(wants(Section::Activity), || {
+                insights::activity_from(&tx, f, turns)
+            })?,
+            when(wants(Section::ActivityDaily), || {
+                insights::activity_daily_from(&tx, f, tz, turns)
+            })?,
+        ),
+        None => (None, None),
     };
-    let models = queries::breakdown(&tx, f, "model")?;
-    between();
-    let turns = insights::turn_stats(&tx, f)?;
-    let activity = insights::activity_from(&tx, f, &turns)?;
-    let activity_daily = insights::activity_daily_from(&tx, f, tz, &turns)?;
     drop(turns);
     between();
-    let tools = queries::breakdown(&tx, f, "tool")?;
-    let commands = queries::breakdown(&tx, f, "command")?;
-    let skills = queries::breakdown(&tx, f, "skill")?;
-    let mcp = queries::breakdown(&tx, f, "mcp")?;
-    let agent_types = queries::breakdown(&tx, f, "agent_type")?;
-    let prev = match &req.previous {
-        Some(p) => Some(PreviousSnapshot {
+    let tools = by(Section::Tools, "tool")?;
+    let commands = by(Section::Commands, "command")?;
+    let skills = by(Section::Skills, "skill")?;
+    let mcp = by(Section::Mcp, "mcp")?;
+    let agent_types = by(Section::AgentTypes, "agent_type")?;
+    let prev = match (&req.previous, wants(Section::Prev)) {
+        (Some(p), true) => Some(PreviousSnapshot {
             summary: queries::summary(&tx, p, now)?,
             daily: queries::timeseries(&tx, p, "day", tz)?,
-            projects: queries::breakdown(&tx, p, project_key)?,
+            projects: queries::breakdown(&tx, p, "project")?,
         }),
-        None => None,
+        _ => None,
     };
     tx.commit()?;
     Ok(DashboardSnapshot {
@@ -133,11 +210,8 @@ fn dashboard_with(
         hourly,
         daily_by_agent,
         daily_by_model,
-        daily_by_project,
-        daily_by_tool,
         month,
         projects,
-        branches,
         models,
         activity,
         activity_daily,
@@ -182,9 +256,28 @@ mod tests {
             filter: Filter::default(),
             tz: "UTC".into(),
             month_from: 0,
-            branch_view: false,
             previous: None,
+            sections: Section::ALL.into_iter().collect(),
         }
+    }
+
+    fn only(sections: &[Section]) -> DashboardRequest {
+        DashboardRequest {
+            sections: sections.iter().copied().collect(),
+            ..request()
+        }
+    }
+
+    fn keys(snap: &DashboardSnapshot) -> Vec<String> {
+        let mut keys: Vec<String> = serde_json::to_value(snap)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
     }
 
     fn on_disk() -> (tempfile::TempDir, db::Storage) {
@@ -216,10 +309,10 @@ mod tests {
             .with(|c| dashboard_with(c, &request(), 5000, &mut between))
             .unwrap();
         assert!(n > 2, "el gancho corrió entre apartados");
-        let agents: i64 = snap.agents.iter().map(|r| r.calls).sum();
-        assert_eq!(snap.summary.calls, 1, "el estado del principio");
+        let agents: i64 = snap.agents.unwrap().iter().map(|r| r.calls).sum();
+        assert_eq!(snap.summary.unwrap().calls, 1, "el estado del principio");
         assert_eq!(agents, 1);
-        assert_eq!(snap.daily.iter().map(|p| p.calls).sum::<i64>(), 1);
+        assert_eq!(snap.daily.unwrap().iter().map(|p| p.calls).sum::<i64>(), 1);
     }
 
     #[test]
@@ -237,11 +330,140 @@ mod tests {
         };
         let snap = dashboard(&storage.writer, &req, 5000).unwrap();
         assert_eq!(
-            snap.month.iter().map(|p| p.calls).sum::<i64>(),
+            snap.month.unwrap().iter().map(|p| p.calls).sum::<i64>(),
             1,
             "solo m2"
         );
-        assert_eq!(snap.summary.calls, 1, "solo m1");
+        assert_eq!(snap.summary.unwrap().calls, 1, "solo m1");
+    }
+
+    #[test]
+    fn sin_apartados_no_devuelve_ninguno() {
+        let (_dir, storage) = on_disk();
+        let snap = dashboard(&storage.writer, &only(&[]), 5000).unwrap();
+        assert!(keys(&snap).is_empty(), "{:?}", keys(&snap));
+    }
+
+    #[test]
+    fn cada_apartado_pedido_solo_es_igual_al_del_snapshot_completo() {
+        let (_dir, storage) = on_disk();
+        let mut req = request();
+        req.previous = Some(Filter::default());
+        let full = serde_json::to_value(dashboard(&storage.writer, &req, 5000).unwrap()).unwrap();
+        for section in Section::ALL {
+            let one = DashboardRequest {
+                sections: [section].into_iter().collect(),
+                ..req.clone()
+            };
+            let got =
+                serde_json::to_value(dashboard(&storage.writer, &one, 5000).unwrap()).unwrap();
+            let name = serde_json::to_value(section).unwrap();
+            let name = name.as_str().unwrap();
+            let got = got.as_object().unwrap();
+            assert_eq!(got.keys().collect::<Vec<_>>(), vec![name], "{section:?}");
+            assert_eq!(got[name], full[name], "{section:?}");
+        }
+    }
+
+    #[test]
+    fn varios_apartados_devuelven_exactamente_esos() {
+        let (_dir, storage) = on_disk();
+        let req = only(&[Section::Summary, Section::Month, Section::AgentTypes]);
+        let snap = dashboard(&storage.writer, &req, 5000).unwrap();
+        assert_eq!(keys(&snap), ["agentTypes", "month", "summary"]);
+    }
+
+    #[test]
+    fn periodo_anterior_solo_si_se_pide_y_aplica() {
+        let (_dir, storage) = on_disk();
+        let w = &storage.writer;
+        let mut req = only(&[Section::Prev]);
+        assert!(keys(&dashboard(w, &req, 5000).unwrap()).is_empty());
+        req.previous = Some(Filter::default());
+        assert_eq!(keys(&dashboard(w, &req, 5000).unwrap()), ["prev"]);
+        req.sections.clear();
+        assert!(keys(&dashboard(w, &req, 5000).unwrap()).is_empty());
+    }
+
+    #[test]
+    fn turn_stats_solo_si_se_pide_alguna_actividad_y_una_vez() {
+        let (_dir, storage) = on_disk();
+        let w = &storage.writer;
+        let calls = |req: &DashboardRequest| {
+            let before = crate::insights::turn_stats_calls();
+            dashboard(w, req, 5000).unwrap();
+            crate::insights::turn_stats_calls() - before
+        };
+        let without: Vec<Section> = Section::ALL
+            .into_iter()
+            .filter(|s| !matches!(s, Section::Activity | Section::ActivityDaily))
+            .collect();
+        assert_eq!(calls(&only(&without)), 0);
+        assert_eq!(calls(&only(&[Section::Activity])), 1);
+        assert_eq!(calls(&only(&[Section::ActivityDaily])), 1);
+        assert_eq!(
+            calls(&only(&[Section::Activity, Section::ActivityDaily])),
+            1
+        );
+    }
+
+    #[test]
+    fn los_apartados_llegan_tipados_desde_la_interfaz() {
+        let base = r#""filter":{},"tz":"UTC","monthFrom":0"#;
+        let ok: DashboardRequest = serde_json::from_str(&format!(
+            r#"{{{base},"sections":["activityDaily","summary","agentTypes","summary"]}}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            ok.sections.into_iter().collect::<Vec<_>>(),
+            [
+                Section::Summary,
+                Section::ActivityDaily,
+                Section::AgentTypes
+            ]
+        );
+        let unknown = format!(r#"{{{base},"sections":["sumary"]}}"#);
+        assert!(serde_json::from_str::<DashboardRequest>(&unknown).is_err());
+        let missing = format!("{{{base}}}");
+        assert!(serde_json::from_str::<DashboardRequest>(&missing).is_err());
+    }
+
+    #[test]
+    fn los_apartados_retirados_se_rechazan_como_desconocidos() {
+        for section in ["dailyByProject", "dailyByTool", "branches"] {
+            let request = serde_json::json!({
+                "filter": {},
+                "tz": "UTC",
+                "monthFrom": 0,
+                "sections": ["summary", section],
+            });
+            let error = serde_json::from_value::<DashboardRequest>(request).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("unknown variant `{section}`")),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn la_cache_distingue_los_apartados_pero_no_su_orden() {
+        let (_dir, storage) = on_disk();
+        let cache = crate::result_cache::ResultCache::default();
+        let generation = crate::ingest_thread::DataGeneration::default();
+        let now = 60_000 * 1000;
+        let get = |req: &DashboardRequest| {
+            cached(&cache, &generation, req, now, || {
+                dashboard(&storage.writer, req, now)
+            })
+            .unwrap()
+        };
+        let a = get(&only(&[Section::Summary, Section::Daily]));
+        let b = get(&only(&[Section::Daily, Section::Summary]));
+        let c = get(&only(&[Section::Summary]));
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert!(!std::sync::Arc::ptr_eq(&a, &c));
     }
 
     #[test]
@@ -252,7 +474,6 @@ mod tests {
         assert_eq!(crate::insights::turn_stats_calls() - before, 1);
         let mut req = request();
         req.previous = Some(Filter::default());
-        req.branch_view = true;
         let before = crate::insights::turn_stats_calls();
         dashboard(&storage.writer, &req, 5000).unwrap();
         assert_eq!(crate::insights::turn_stats_calls() - before, 1);

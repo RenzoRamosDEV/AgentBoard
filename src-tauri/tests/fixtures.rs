@@ -1,9 +1,18 @@
 //! Importa los fixtures anonimizados de `tests/fixtures/` y comprueba los totales.
 
+#[path = "../benches/common/mod.rs"]
+mod common;
+
 use agentboard_lib::providers::claude_code::ClaudeCode;
 use agentboard_lib::providers::Provider;
 use agentboard_lib::{db, ingest, queries};
 use std::path::PathBuf;
+
+/// Base en memoria con el catálogo fijo de pruebas: los costes no dependen del snapshot embebido.
+fn open_db() -> rusqlite::Connection {
+    common::install_test_catalog();
+    db::open_in_memory().unwrap()
+}
 
 fn fixtures(agent: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -13,7 +22,7 @@ fn fixtures(agent: &str) -> PathBuf {
 
 #[test]
 fn claude_code_fixture() {
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     let providers: Vec<Box<dyn Provider>> = vec![Box::new(ClaudeCode::with_roots(vec![fixtures(
         "claude_code",
     )]))];
@@ -166,7 +175,7 @@ fn opencode_fixture() {
         .execute_batch(&sql)
         .unwrap();
 
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     let providers: Vec<Box<dyn Provider>> = vec![Box::new(OpenCode::with_roots(vec![root]))];
     let stats = ingest::scan_all(&mut conn, &providers).unwrap();
     assert_eq!((stats.files, stats.errors), (1, 0));
@@ -177,15 +186,11 @@ fn opencode_fixture() {
     assert_eq!(s.sessions, 1, "la sesión hija (subagente) no cuenta");
     assert!(
         s.unpriced_models.is_empty(),
-        "big-pickle trae coste reportado"
+        "big-pickle es gratuito (OpenCode Zen)"
     );
-    // big-pickle: 0.0123 + 0.001 reportados; sonnet: precio de tabla (200×3 + 300×15 + 8400×0.3 + 100×3.75)/1e6
+    // big-pickle: gratuito aunque reporte 0.0123 + 0.001; sonnet: precio del catálogo de pruebas (200×3 + 300×15 + 8400×0.3 + 100×3.75)/1e6
     let sonnet = (200.0 * 3.0 + 300.0 * 15.0 + 8400.0 * 0.3 + 100.0 * 3.75) / 1e6;
-    assert!(
-        (s.cost_usd - (0.0133 + sonnet)).abs() < 1e-9,
-        "{}",
-        s.cost_usd
-    );
+    assert!((s.cost_usd - sonnet).abs() < 1e-9, "{}", s.cost_usd);
 
     let q = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(q("SELECT COUNT(*) FROM agents WHERE id = 'opencode'"), 1);
@@ -241,7 +246,7 @@ fn opencode_fixture() {
 #[test]
 fn codex_fixture() {
     use agentboard_lib::providers::codex::Codex;
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     let providers: Vec<Box<dyn Provider>> =
         vec![Box::new(Codex::with_roots(vec![
             fixtures("codex").join("sessions")
@@ -336,7 +341,7 @@ fn codex_fixture() {
 #[test]
 fn copilot_fixture() {
     use agentboard_lib::providers::copilot::Copilot;
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     let providers: Vec<Box<dyn Provider>> =
         vec![Box::new(Copilot::with_roots(vec![
             fixtures("copilot").join("session-state")
@@ -416,7 +421,7 @@ fn copilot_fixture() {
 #[test]
 fn gemini_fixture() {
     use agentboard_lib::providers::gemini::Gemini;
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     let providers: Vec<Box<dyn Provider>> =
         vec![Box::new(Gemini::with_roots(vec![
             fixtures("gemini").join("tmp")
@@ -474,7 +479,7 @@ fn gemini_fixture() {
 #[test]
 fn cursor_fixture() {
     use agentboard_lib::providers::cursor::Cursor;
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     let providers: Vec<Box<dyn Provider>> =
         vec![Box::new(Cursor::with_roots(vec![
             fixtures("cursor").join("projects")
@@ -487,7 +492,11 @@ fn cursor_fixture() {
     assert_eq!(s.calls, 5, "4 respuestas + 1 del subagente");
     assert_eq!(s.sessions, 1);
     assert!(s.output_tokens > 0, "tokens estimados por caracteres");
-    assert_eq!(s.unpriced_models, vec!["cursor-auto".to_string()]);
+    assert_eq!(
+        s.unpriced_models,
+        Vec::<String>::new(),
+        "cursor-auto se valora por su alias incorporado"
+    );
 
     let q = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap() };
     assert_eq!(q("SELECT COUNT(*) FROM turns"), 2);
@@ -564,7 +573,7 @@ fn read_in_two_passes(fixture: &str, sub: &str, make: fn(Vec<PathBuf>) -> Box<dy
     copy_dir(&fixtures(fixture).join(sub), &root);
 
     // Referencia: todo de una vez.
-    let mut whole = db::open_in_memory().unwrap();
+    let mut whole = open_db();
     let stats = ingest::scan_all(&mut whole, &[make(vec![root.clone()])]).unwrap();
     assert_eq!(stats.errors, 0, "{fixture}: lectura completa");
     let expected = totals(&whole);
@@ -575,7 +584,7 @@ fn read_in_two_passes(fixture: &str, sub: &str, make: fn(Vec<PathBuf>) -> Box<dy
     let lines: Vec<&str> = full.lines().collect();
     let half = lines[..lines.len() / 2].join("\n") + "\n";
     std::fs::write(&file, &half).unwrap();
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     ingest::scan_all(&mut conn, &[make(vec![root.clone()])]).unwrap();
     std::fs::write(&file, &full).unwrap();
     let second = ingest::scan_all(&mut conn, &[make(vec![root.clone()])]).unwrap();
@@ -616,7 +625,7 @@ fn opencode_no_pierde_filas_con_el_mismo_time_updated_que_el_cursor() {
 
     let providers: Vec<Box<dyn Provider>> =
         vec![Box::new(OpenCode::with_roots(vec![root.clone()]))];
-    let mut conn = db::open_in_memory().unwrap();
+    let mut conn = open_db();
     ingest::scan_all(&mut conn, &providers).unwrap();
     let calls = |c: &rusqlite::Connection| -> i64 {
         c.query_row("SELECT COUNT(*) FROM calls", [], |r| r.get(0))

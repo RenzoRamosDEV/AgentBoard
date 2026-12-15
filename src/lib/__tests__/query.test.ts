@@ -246,6 +246,75 @@ describe("caché de consultas", () => {
   });
 });
 
+describe("reintentar una consulta", () => {
+  it("invalidate vuelve a pedir solo esa consulta y limpia el error al llegar el dato", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    const b = fakeFetch<string>();
+    store.subscribe("a", a.fetch, noop);
+    store.subscribe("b", b.fetch, noop);
+    a.calls[0].reject("sin conexión");
+    b.calls[0].resolve("y");
+    await flush();
+    expect(store.snapshot("a").error).toBe("sin conexión");
+    store.invalidate("a");
+    expect(a.calls).toHaveLength(2);
+    expect(b.calls).toHaveLength(1);
+    a.calls[1].resolve("x");
+    await flush();
+    expect(store.snapshot("a")).toEqual({ data: "x", error: null });
+  });
+
+  it("una consulta sin suscriptores se pide al volver a suscribirse", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    const off = store.subscribe("a", a.fetch, noop);
+    a.calls[0].resolve("x");
+    await flush();
+    off();
+    store.invalidate("a");
+    expect(a.calls).toHaveLength(1);
+    store.subscribe("a", a.fetch, noop);
+    expect(a.calls).toHaveLength(2);
+  });
+
+  it("invalidar una consulta desconocida no hace nada", () => {
+    expect(() => createQueryStore().invalidate("nada")).not.toThrow();
+  });
+});
+
+describe("peticiones en curso", () => {
+  it("cuenta las pendientes y avisa al empezar y terminar", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    const b = fakeFetch<string>();
+    const seen: number[] = [];
+    store.onPending(() => seen.push(store.pending()));
+    expect(store.pending()).toBe(0);
+    store.subscribe("a", a.fetch, noop);
+    store.subscribe("b", b.fetch, noop);
+    expect(store.pending()).toBe(2);
+    a.calls[0].resolve("x");
+    b.calls[0].reject("e");
+    await flush();
+    expect(store.pending()).toBe(0);
+    expect(seen).toEqual([1, 2, 1, 0]);
+  });
+});
+
+describe("clear", () => {
+  it("olvida todo lo cargado", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const a = fakeFetch<string>();
+    store.subscribe("a", a.fetch, noop)();
+    a.calls[0].resolve("x");
+    await flush();
+    expect(store.snapshot("a").data).toBe("x");
+    store.clear();
+    expect(store.snapshot("a").data).toBeUndefined();
+  });
+});
+
 describe("clave de un filtro", () => {
   const base = { from: 1, to: 2, agents: ["a", "b"], projects: [1, 2] };
 
@@ -265,5 +334,161 @@ describe("clave de un filtro", () => {
 
   it("sin filtro de agentes no es lo mismo que ninguno", () => {
     expect(filterKey({ agents: [] })).not.toBe(filterKey({}));
+  });
+
+  it("sin filtro de proyectos no es lo mismo que ninguno", () => {
+    expect(filterKey({ projects: [] })).not.toBe(filterKey({}));
+  });
+
+  it("no confunde ids de agente con comas colocadas en distinto sitio", () => {
+    expect(filterKey({ agents: ["a,b", "c"] })).not.toBe(filterKey({ agents: ["a", "b,c"] }));
+  });
+
+  it("no confunde ids de agente con barras verticales y comas combinadas", () => {
+    expect(filterKey({ agents: ["a|b,c"] })).not.toBe(filterKey({ agents: ["a|b", "c"] }));
+  });
+
+  it("no confunde ids de proyecto [1,2] con [12]", () => {
+    expect(filterKey({ projects: [1, 2] })).not.toBe(filterKey({ projects: [12] }));
+  });
+});
+
+describe("ventana oculta", () => {
+  it("oculta, los avisos dejan obsoletas las montadas sin pedirlas ni avisar a los oyentes de la generación", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    q.calls[0].resolve("v0");
+    await flush();
+    let seen = 0;
+    store.onGeneration(() => seen++);
+
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setGeneration(2);
+    store.invalidateAll();
+
+    expect(q.calls).toHaveLength(1);
+    expect(seen).toBe(0);
+    expect(store.generation()).toBe(3);
+    expect(store.snapshot("montada").data).toBe("v0");
+  });
+
+  it("al volver a visible pide una sola vez las montadas obsoletas y avisa una vez de la generación", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const mounted = fakeFetch<string>();
+    const idle = fakeFetch<string>();
+    store.subscribe("montada", mounted.fetch, noop);
+    const off = store.subscribe("sin-montar", idle.fetch, noop);
+    mounted.calls[0].resolve("m0");
+    idle.calls[0].resolve("i0");
+    await flush();
+    off();
+    let seen = 0;
+    store.onGeneration(() => seen++);
+
+    store.setHidden(true);
+    for (let g = 1; g <= 5; g++) store.setGeneration(g);
+    store.setHidden(false);
+
+    expect(mounted.calls).toHaveLength(2);
+    expect(idle.calls).toHaveLength(1);
+    expect(seen).toBe(1);
+    mounted.calls[1].resolve("m5");
+    await flush();
+    expect(store.snapshot("montada").data).toBe("m5");
+  });
+
+  it("volver a visible sin avisos pendientes no pide nada ni avisa", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    q.calls[0].resolve("v0");
+    await flush();
+    let seen = 0;
+    store.onGeneration(() => seen++);
+
+    store.setHidden(true);
+    store.setHidden(false);
+    store.setHidden(false);
+
+    expect(q.calls).toHaveLength(1);
+    expect(seen).toBe(0);
+  });
+
+  it("un segundo setHidden(false) tras revalidar no repite la revalidación", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    let seen = 0;
+    store.onGeneration(() => seen++);
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setHidden(false);
+    store.setHidden(false);
+    expect(q.calls).toHaveLength(2);
+    expect(seen).toBe(1);
+  });
+
+  it("oculta, «Reintentar» y las suscripciones nuevas esperan a que vuelva a ser visible", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const retried = fakeFetch<string>();
+    const fresh = fakeFetch<string>();
+    store.subscribe("reintentar", retried.fetch, noop);
+    retried.calls[0].reject("fallo");
+    await flush();
+
+    store.setHidden(true);
+    store.invalidate("reintentar");
+    store.subscribe("nueva", fresh.fetch, noop);
+    expect(retried.calls).toHaveLength(1);
+    expect(fresh.calls).toHaveLength(0);
+
+    store.setHidden(false);
+    expect(retried.calls).toHaveLength(2);
+    expect(fresh.calls).toHaveLength(1);
+  });
+
+  it("visible, setHidden(false) no altera el comportamiento normal", () => {
+    const store = createQueryStore({ now: clock().now });
+    const q = fakeFetch<string>();
+    store.setHidden(false);
+    store.subscribe("montada", q.fetch, noop);
+    store.setGeneration(1);
+    expect(q.calls).toHaveLength(2);
+  });
+
+  it("ocultar dos veces no avisa de la generación pendiente hasta mostrarse", () => {
+    const store = createQueryStore({ now: clock().now });
+    let seen = 0;
+    store.onGeneration(() => seen++);
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setHidden(true);
+    expect(seen).toBe(0);
+  });
+
+  it("cada ciclo ocultar/mostrar avisa solo si hubo cambios en ese ciclo", () => {
+    const store = createQueryStore({ now: clock().now });
+    let seen = 0;
+    store.onGeneration(() => seen++);
+    store.setHidden(true);
+    store.setGeneration(1);
+    store.setHidden(false);
+    store.setHidden(true);
+    store.setHidden(false);
+    expect(seen).toBe(1);
+  });
+
+  it("visible, setHidden(false) no vuelve a pedir lo que caducó por tiempo", async () => {
+    const c = clock();
+    const store = createQueryStore({ now: c.now, staleMs: 10 });
+    const q = fakeFetch<string>();
+    store.subscribe("montada", q.fetch, noop);
+    q.calls[0].resolve("v0");
+    await flush();
+    c.advance(100);
+    store.setHidden(false);
+    expect(q.calls).toHaveLength(1);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fmt, modelName } from "../format";
+import { loadLanguage, setLang } from "../i18n";
 
 describe("modelName", () => {
   it("acorta modelos de Claude", () => {
@@ -27,5 +28,51 @@ describe("duraciones", () => {
     expect(fmt.ms(2100)).toBe("2.1 s");
     expect(fmt.ms(38_000)).toBe("38 s");
     expect(fmt.ms(130_000)).toBe("2 m 10 s");
+  });
+});
+
+describe("formato del nuevo diseño", () => {
+  it.each(["es", "en", "pt", "fr"] as const)("dinero con formato estadounidense en %s", async (lang) => {
+    await loadLanguage(lang);
+    setLang(lang);
+    expect(fmt.usd(1234.5)).toBe("$1,234.50");
+    expect(fmt.int(3214)).toBe("3,214");
+  });
+
+  it.each([
+    [0, "0"],
+    [950, "950"],
+    [141_000, "141 k"],
+    [141_499, "141 k"],
+    [9_200_000, "9.2 M"],
+    [12_000_000, "12 M"],
+    [1_500_000_000, "1.5 B"],
+  ])("tokens %s → %s", (n, out) => expect(fmt.tokens(n)).toBe(out));
+
+  it("fecha relativa de un commit", async () => {
+    setLang("es");
+    const now = new Date(2026, 11, 12, 21, 0).getTime();
+    expect(fmt.commitDate(new Date(2026, 11, 12, 20, 41).getTime(), now)).toBe("hoy 20:41");
+    expect(fmt.commitDate(new Date(2026, 11, 11, 17, 20).getTime(), now)).toBe("ayer 17:20");
+    expect(fmt.commitDate(new Date(2026, 11, 11, 0, 0).getTime(), new Date(2026, 11, 12, 0, 5).getTime())).toBe("ayer 00:00");
+    expect(fmt.commitDate(new Date(2026, 11, 10, 23, 59).getTime(), now)).toBe("10 dic 23:59");
+    await loadLanguage("en");
+    setLang("en");
+    expect(fmt.commitDate(new Date(2026, 11, 12, 8, 5).getTime(), now)).toBe("today 08:05");
+  });
+});
+
+describe("día de la semana corto", () => {
+  it.each([
+    ["es", "dom", "sáb"],
+    ["en", "Sun", "Sat"],
+    ["pt", "dom", "sáb"],
+    ["fr", "dim", "sam"],
+  ] as const)("en %s, sin punto final", async (lang, sunday, saturday) => {
+    await loadLanguage(lang);
+    setLang(lang);
+    expect(fmt.weekday(new Date(2026, 11, 13).getTime())).toBe(sunday);
+    expect(fmt.weekday(new Date(2026, 11, 5, 23, 59).getTime())).toBe(saturday);
+    setLang("es");
   });
 });

@@ -136,7 +136,7 @@ pub struct Summary {
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 
-fn ratio(num: i64, den: i64) -> f64 {
+pub(crate) fn ratio(num: i64, den: i64) -> f64 {
     if den > 0 {
         num as f64 / den as f64
     } else {
@@ -378,10 +378,29 @@ pub(crate) fn timeseries_by_from(
     if let Source::Days { .. } = src {
         return timeseries_by_days(conn, f, by, tz, src);
     }
+    timeseries_by_detail(conn, f, by, tz, false)
+}
+
+/// Serie horaria de todos los agentes del filtro en una única lectura de llamadas.
+pub fn hourly_by_agent(conn: &Connection, f: &Filter, tz: &str) -> Result<Vec<SeriesPoint>> {
+    timeseries_by_detail(conn, f, "agent", tz, true)
+}
+
+fn timeseries_by_detail(
+    conn: &Connection,
+    f: &Filter,
+    by: &str,
+    tz: &str,
+    hourly: bool,
+) -> Result<Vec<SeriesPoint>> {
     let zone = crate::tz::parse(tz);
     let mut acc: BTreeMap<(i64, String), SeriesPoint> = BTreeMap::new();
     let mut add = |ts: i64, key: String, label: String, cost: f64, out: i64| {
-        let b = crate::tz::day_start(ts, &zone);
+        let b = if hourly {
+            crate::tz::hour_start(ts, &zone)
+        } else {
+            crate::tz::day_start(ts, &zone)
+        };
         let e = acc.entry((b, key.clone())).or_insert_with(|| SeriesPoint {
             ts: b,
             key,
@@ -524,6 +543,156 @@ fn timeseries_by_days(
     Ok(out)
 }
 
+/// Categorías de cada agente, con el mismo orden y límite que el desglose individual.
+pub fn categories_by_agent(
+    conn: &Connection,
+    f: &Filter,
+    by: &str,
+) -> Result<BTreeMap<String, Vec<String>>> {
+    let src = source(conn, f, None)?;
+    let days = src != Source::Detail;
+    let (table, time, total) = match (by, days) {
+        ("model", true) => ("daily_stats", "c.day", "SUM(c.calls)"),
+        ("model", false) => ("call_costs", "c.ts", "COUNT(*)"),
+        ("tool", true) => ("tool_stats", "c.day", "SUM(c.uses)"),
+        ("tool", false) => ("tool_calls", "c.ts", "COUNT(*)"),
+        _ => anyhow::bail!("agrupación por agente desconocida: {by}"),
+    };
+    let (w, args) = src.where_sql(f, time);
+    let sql = if by == "tool" {
+        format!(
+            r"WITH ranked AS (
+                 SELECT s.agent_id, c.tool, ROW_NUMBER() OVER (
+                     PARTITION BY s.agent_id ORDER BY {total} DESC, c.tool DESC
+                 ) AS rank
+                 FROM {table} c JOIN sessions s ON s.id = c.session_id
+                 WHERE {w} AND c.tool NOT LIKE 'mcp\_\_%' ESCAPE '\'
+                 GROUP BY s.agent_id, c.tool
+             )
+             SELECT agent_id, tool FROM ranked WHERE rank <= 50 ORDER BY agent_id, rank"
+        )
+    } else {
+        format!(
+            "SELECT s.agent_id, c.model FROM {table} c JOIN sessions s ON s.id = c.session_id
+             WHERE {w} GROUP BY s.agent_id, c.model
+             ORDER BY s.agent_id, SUM(c.cost_usd) DESC, {total} DESC, c.model"
+        )
+    };
+    let mut groups: BTreeMap<_, Vec<_>> = f
+        .agents
+        .iter()
+        .flatten()
+        .map(|id| (id.clone(), Vec::new()))
+        .collect();
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args.iter()))?;
+    while let Some(row) = rows.next()? {
+        groups.entry(row.get(0)?).or_default().push(row.get(1)?);
+    }
+    Ok(groups)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSession {
+    pub id: String,
+    pub agent_id: String,
+    pub agent_name: String,
+    pub project: Option<String>,
+    pub branch: Option<String>,
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub model: String,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HourlyCost {
+    pub ts: i64,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TodayLive {
+    pub today: f64,
+    pub last_minute: f64,
+    pub last_hour: f64,
+    pub hourly: Vec<HourlyCost>,
+    pub session: Option<LiveSession>,
+}
+
+/// Lee como máximo el día en curso y la parte de la última hora anterior a medianoche.
+pub fn today_live(conn: &Connection, scope: &Filter, at: i64, tz: &str) -> Result<TodayLive> {
+    let zone = crate::tz::parse(tz);
+    let today = crate::tz::day_start(at, &zone);
+    let last_minute = at.saturating_sub(60_000);
+    let last_hour = at.saturating_sub(HOUR_MS);
+    let active_since = at.saturating_sub(15 * 60_000);
+    let filter = Filter {
+        from: Some(today.min(last_hour)),
+        to: Some(at.saturating_add(1)),
+        ..scope.clone()
+    };
+    let (w, args) = filter.sql("c.ts");
+    let sql = format!(
+        "WITH scoped AS MATERIALIZED (
+             SELECT c.session_id, c.ts, c.cost_usd, c.model, MIN(s.ended_at, {at}) AS ended_at
+             FROM call_costs c JOIN sessions s ON s.id = c.session_id WHERE {w}
+         ), latest AS (
+             SELECT session_id, MIN(ts) AS start, MAX(MAX(ts, ended_at)) AS end, SUM(cost_usd) AS cost
+             FROM scoped WHERE ts >= {today} GROUP BY session_id
+             HAVING end > {active_since}
+             ORDER BY end DESC, start DESC, session_id LIMIT 1
+         )
+         SELECT ts, cost_usd, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM scoped
+         UNION ALL
+         SELECT NULL, l.cost, s.id, s.agent_id, COALESCE(a.name, s.agent_id), p.name,
+                s.git_branch, l.start, l.end,
+                (SELECT model FROM scoped WHERE session_id = s.id AND ts >= {today}
+                 GROUP BY model ORDER BY SUM(cost_usd) DESC, COUNT(*) DESC, model LIMIT 1)
+         FROM latest l JOIN sessions s ON s.id = l.session_id
+         LEFT JOIN agents a ON a.id = s.agent_id LEFT JOIN projects p ON p.id = s.project_id"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let mut rows = stmt.query(params_from_iter(args.iter()))?;
+    let mut live = TodayLive::default();
+    let mut hourly = BTreeMap::<i64, f64>::new();
+    while let Some(row) = rows.next()? {
+        let cost_usd = row.get(1)?;
+        if let Some(ts) = row.get::<_, Option<i64>>(0)? {
+            if ts >= last_hour {
+                live.last_hour += cost_usd;
+            }
+            if ts >= last_minute {
+                live.last_minute += cost_usd;
+            }
+            if ts >= today {
+                live.today += cost_usd;
+                *hourly.entry(crate::tz::hour_start(ts, &zone)).or_default() += cost_usd;
+            }
+        } else {
+            live.session = Some(LiveSession {
+                id: row.get(2)?,
+                agent_id: row.get(3)?,
+                agent_name: row.get(4)?,
+                project: row.get(5)?,
+                branch: row.get(6)?,
+                started_at: row.get(7)?,
+                ended_at: row.get(8)?,
+                model: row.get(9)?,
+                cost_usd,
+            });
+        }
+    }
+    live.hourly = hourly
+        .into_iter()
+        .map(|(ts, cost_usd)| HourlyCost { ts, cost_usd })
+        .collect();
+    Ok(live)
+}
+
 #[derive(Debug, Serialize, PartialEq, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct BreakdownRow {
@@ -540,6 +709,9 @@ pub struct BreakdownRow {
     /// Agente al que pertenece la fila, en los desgloses que mezclan agentes (tipos de subagente).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// `skill` o `subagent` en el desglose de skills.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 impl BreakdownRow {
@@ -556,6 +728,7 @@ impl BreakdownRow {
             sessions: 0,
             overhead_tokens: 0.0,
             agent: None,
+            kind: None,
         }
     }
 }
@@ -669,6 +842,7 @@ pub(crate) fn breakdown_from(
                 sessions: r.get(8)?,
                 overhead_tokens: r.get(9)?,
                 agent: None,
+                kind: None,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -833,7 +1007,7 @@ pub(crate) mod testdata {
             )
             .unwrap();
         }
-        crate::derived::refresh(conn).unwrap();
+        crate::pricing::tests::sync_used_prices(conn);
     }
 }
 
@@ -843,8 +1017,160 @@ mod tests {
     use crate::db;
 
     #[test]
-    fn resumen_general() {
+    fn consultas_agrupadas_equivalen_a_las_individuales() {
         let conn = db::open_in_memory().unwrap();
+        db::set_cache_tz(&conn, "UTC").unwrap();
+        testdata::seed(&conn);
+        conn.execute_batch(
+            "INSERT INTO projects (id,name,cwd,repo_root) VALUES (3,'web','/w/child','/w');
+             UPDATE sessions SET project_id=3 WHERE id='s3';
+             WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<51)
+             INSERT INTO tool_calls (call_id, session_id, ts, tool, is_error)
+             SELECT 't'||i, 's1', 4000, printf('Tool%02d',i), 0 FROM n;
+             INSERT INTO tool_calls (call_id, session_id, ts, tool, is_error) VALUES
+                ('mcp','s1',4000,'mcp__test__tool',0),('read','s3',9000,'Read',0);",
+        )
+        .unwrap();
+        crate::derived::refresh(&conn).unwrap();
+        let scope = Filter {
+            agents: Some(vec!["claude-code".into(), "codex".into(), "vacio".into()]),
+            projects: Some(vec![1]),
+            ..Default::default()
+        };
+        for filter in [
+            Filter {
+                from: Some(1000),
+                to: Some(9500),
+                ..scope.clone()
+            },
+            Filter {
+                from: Some(0),
+                to: Some(DAY_MS),
+                ..scope
+            },
+            Filter {
+                agents: Some(Vec::new()),
+                ..Default::default()
+            },
+        ] {
+            let hourly = hourly_by_agent(&conn, &filter, "Asia/Kathmandu").unwrap();
+            let tools = categories_by_agent(&conn, &filter, "tool").unwrap();
+            let models = categories_by_agent(&conn, &filter, "model").unwrap();
+            for id in filter.agents.as_ref().unwrap() {
+                let f = Filter {
+                    agents: Some(vec![id.clone()]),
+                    ..filter.clone()
+                };
+                let expected = timeseries(&conn, &f, "hour", "Asia/Kathmandu").unwrap();
+                let actual = hourly
+                    .iter()
+                    .filter(|p| &p.key == id)
+                    .map(|p| (p.ts, p.cost_usd, p.calls, p.output_tokens))
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    actual,
+                    expected
+                        .into_iter()
+                        .map(|p| (p.ts, p.cost_usd, p.calls, p.output_tokens))
+                        .collect::<Vec<_>>(),
+                    "{id}"
+                );
+                for (kind, category) in [("tool", &tools), ("model", &models)] {
+                    let expected = breakdown(&conn, &f, kind)
+                        .unwrap()
+                        .into_iter()
+                        .map(|r| r.key)
+                        .collect::<Vec<_>>();
+                    assert_eq!(category[id], expected, "{id} {kind}");
+                }
+            }
+            if filter.agents.as_ref().is_some_and(Vec::is_empty) {
+                assert!(hourly.is_empty() && tools.is_empty() && models.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn hoy_en_vivo_cortes_y_sesion_mas_reciente() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        let at = HOUR_MS + 30_000;
+        conn.execute_batch(&format!(
+            "UPDATE sessions SET ended_at={at} WHERE id='s1';
+             UPDATE calls SET cost_usd=1, has_price=1;
+             INSERT INTO calls (message_id,session_id,ts,model,cost_usd,has_price) VALUES
+               ('outside','s1',29999,'old',2,1),('hour','s1',30000,'today',4,1),
+               ('minute','s1',{},'today',8,1),('now','s1',{at},'now',16,1),
+               ('future','s1',{},'future',32,1);",
+            at - 60_000,
+            at + 1
+        ))
+        .unwrap();
+        let f = Filter {
+            projects: Some(vec![1]),
+            ..Default::default()
+        };
+        let live = today_live(&conn, &f, at, "UTC").unwrap();
+        assert_eq!(
+            (live.today, live.last_minute, live.last_hour),
+            (33.0, 24.0, 28.0)
+        );
+        assert_eq!(
+            live.hourly
+                .iter()
+                .map(|p| (p.ts, p.cost_usd))
+                .collect::<Vec<_>>(),
+            [(0, 17.0), (HOUR_MS, 16.0)]
+        );
+        let s = live.session.unwrap();
+        assert_eq!(
+            (
+                s.id.as_str(),
+                s.model.as_str(),
+                s.started_at,
+                s.ended_at,
+                s.cost_usd
+            ),
+            ("s1", "now", 1000, at, 32.0)
+        );
+        let idle = today_live(&conn, &f, at + 1 + 15 * 60_000, "UTC").unwrap();
+        assert!(idle.session.is_none());
+    }
+
+    #[test]
+    fn hoy_en_vivo_cuenta_ventanas_moviles_antes_de_medianoche() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        // En 2024 Katmandú usa UTC+05:45; en enero de 1970 aún usaba UTC+05:30.
+        let midnight = 20_000 * DAY_MS - 5 * HOUR_MS - 45 * 60_000;
+        let at = midnight + 30_000;
+        for (id, ts, cost) in [
+            ("before_minute", at - 60_000 - 1, 1),
+            ("minute", at - 60_000, 2),
+            ("midnight", midnight, 3),
+        ] {
+            conn.execute(
+                "INSERT INTO calls (message_id,session_id,ts,model,cost_usd,has_price)
+                 VALUES (?1,'s1',?2,'model',?3,1)",
+                rusqlite::params![id, ts, cost],
+            )
+            .unwrap();
+        }
+        let live = today_live(&conn, &Filter::default(), at, "Asia/Kathmandu").unwrap();
+        assert_eq!(
+            (live.today, live.last_minute, live.last_hour),
+            (3.0, 5.0, 6.0)
+        );
+        assert_eq!(
+            (live.hourly[0].ts, live.hourly[0].cost_usd),
+            (midnight, 3.0)
+        );
+        assert_eq!(live.session.unwrap().started_at, midnight);
+    }
+
+    #[test]
+    fn resumen_general() {
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let s = summary(&conn, &Filter::default(), 0).unwrap();
         assert_eq!((s.calls, s.sessions), (4, 3));
@@ -854,8 +1180,27 @@ mod tests {
     }
 
     #[test]
+    fn los_modelos_locales_no_cuentan_como_sin_precio() {
+        let conn = crate::db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        conn.execute(
+            "INSERT INTO calls (message_id,session_id,ts,model,input_tokens,output_tokens,cost_reported)
+             VALUES ('m5','s3',9100,'llama3.1:8b',10,10,0.42),('m6','s3',9200,'phi-3-gguf',10,10,NULL)",
+            [],
+        )
+        .unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
+        let s = summary(&conn, &Filter::default(), 0).unwrap();
+        assert_eq!(s.unpriced_models, vec!["modelo-x".to_string()]);
+        assert!(
+            (s.cost_usd - 5.5).abs() < 1e-9,
+            "el local no suma su coste reportado"
+        );
+    }
+
+    #[test]
     fn filtros_por_agente_proyecto_y_periodo() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let by_agent = summary(
             &conn,
@@ -901,15 +1246,23 @@ mod tests {
     }
 
     #[test]
+    fn ratio_divide_solo_si_el_denominador_es_positivo() {
+        assert_eq!(ratio(1, 2), 0.5);
+        assert_eq!(ratio(1, 1), 1.0);
+        assert_eq!(ratio(1, 0), 0.0);
+        assert_eq!(ratio(1, -1), 0.0);
+    }
+
+    #[test]
     fn cache_hit_y_burn_rate() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         conn.execute(
             "INSERT INTO calls (message_id,session_id,ts,model,input_tokens,cache_read,cache_write) VALUES ('c','s1',100000,'claude-sonnet-4-5',100,800,100)",
             [],
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let s = summary(
             &conn,
             &Filter {
@@ -930,7 +1283,7 @@ mod tests {
     #[test]
     fn serie_diaria_agrupa_cada_fecha_con_su_horario() {
         use chrono::{TimeZone, Utc};
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         // Enero es UTC+1 en Madrid y julio UTC+2: ambas llamadas son las 00:30 locales del 16.
         let enero = Utc
@@ -966,7 +1319,7 @@ mod tests {
 
     #[test]
     fn desglose_por_modelo_proyecto_y_rama() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let models = breakdown(&conn, &Filter::default(), "model").unwrap();
         assert_eq!(models[0].key, "claude-sonnet-4-5");
@@ -989,7 +1342,7 @@ mod tests {
 
     #[test]
     fn serie_diaria_por_agente() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let rows = timeseries_by(&conn, &Filter::default(), "agent", "UTC").unwrap();
         assert_eq!(rows.len(), 2, "un día, dos agentes");
@@ -1009,7 +1362,7 @@ mod tests {
             vec!["web", "api"]
         );
         conn.execute("INSERT INTO tool_calls (call_id,session_id,ts,tool) VALUES ('x1','s1',1000,'Bash'),('x2','s1',1000,'Bash'),('x3','s1',1000,'mcp__srv__t')", []).unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let tools = timeseries_by(&conn, &Filter::default(), "tool", "UTC").unwrap();
         assert_eq!(
             tools
@@ -1023,7 +1376,7 @@ mod tests {
 
     #[test]
     fn desglose_por_agente() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let rows = breakdown(&conn, &Filter::default(), "agent").unwrap();
         assert_eq!(
@@ -1036,7 +1389,7 @@ mod tests {
 
     #[test]
     fn comandos_agrupados_por_primera_palabra() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         for (i, (tool, target, err)) in [
             ("Bash", "git status", 0),
@@ -1053,7 +1406,7 @@ mod tests {
             )
             .unwrap();
         }
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let cmds = breakdown(&conn, &Filter::default(), "command").unwrap();
         assert_eq!(cmds.len(), 2);
         assert_eq!(
@@ -1067,7 +1420,7 @@ mod tests {
 
     #[test]
     fn listas_de_agentes_y_proyectos() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let agents = list_agents(
             &conn,
@@ -1094,7 +1447,7 @@ mod tests {
 
     #[test]
     fn worktrees_cuentan_en_su_proyecto() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         conn.execute_batch(
             "INSERT INTO projects (id,name,cwd,repo_root) VALUES (3,'web','/w/.claude/worktrees/x','/w');
@@ -1102,7 +1455,7 @@ mod tests {
              INSERT INTO calls (message_id,session_id,ts,model,input_tokens) VALUES ('m5','s4',1,'claude-sonnet-4-5',1000000);",
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let web = summary(
             &conn,
             &Filter {
@@ -1133,12 +1486,12 @@ mod tests {
             rusqlite::params![id, session, ts, sidechain],
         )
         .unwrap();
-        crate::derived::refresh(conn).unwrap();
+        crate::pricing::tests::sync_used_prices(conn);
     }
 
     #[test]
     fn la_primera_llamada_de_la_sesion_es_la_de_menor_ts_y_orden() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         assert_eq!(first_call(&conn, "s1").as_deref(), Some("m1"));
         assert_eq!(first_call(&conn, "s3").as_deref(), Some("m4"));
@@ -1154,17 +1507,17 @@ mod tests {
         );
         conn.execute("UPDATE calls SET ts = 100 WHERE message_id = 'tarde'", [])
             .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         assert_eq!(first_call(&conn, "s1").as_deref(), Some("tarde"));
         conn.execute("DELETE FROM calls WHERE message_id = 'tarde'", [])
             .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         assert_eq!(first_call(&conn, "s1").as_deref(), Some("antes"));
     }
 
     #[test]
     fn una_llamada_de_subagente_nunca_es_la_primera() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         add_call(&conn, "sub", "s2", 1, true);
         assert_eq!(first_call(&conn, "s2").as_deref(), Some("m3"));
@@ -1178,7 +1531,7 @@ mod tests {
 
     #[test]
     fn el_desglose_no_numera_todas_las_llamadas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let log = db::trace::start(&conn);
         for by in ["agent", "project", "branch", "model", "activity"] {
@@ -1212,7 +1565,7 @@ mod tests {
 
     #[test]
     fn la_ruta_de_agregados_exige_dias_completos_de_la_zona_de_la_cache() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         madrid(&conn);
         let days = |from, to| Source::Days { from, to };
         for (f, tz, expected) in [
@@ -1256,7 +1609,7 @@ mod tests {
 
     #[test]
     fn con_dias_completos_las_consultas_no_leen_las_llamadas() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         madrid(&conn);
         testdata::seed(&conn);
         let f = range(None, Some(MIDNIGHT));
@@ -1365,7 +1718,7 @@ mod tests {
 
     #[test]
     fn las_dos_rutas_dan_lo_mismo_en_cada_particion_del_filtro() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         madrid(&conn);
         testdata::seed(&conn);
         // Llamadas y herramientas en varios días alrededor del cambio de hora del 25 de octubre.
@@ -1393,7 +1746,7 @@ mod tests {
              INSERT INTO calls (message_id,session_id,ts,model,input_tokens) VALUES ('x1','sub',1792540800000,'claude-sonnet-4-5',9);",
         )
         .unwrap();
-        crate::derived::refresh(&conn).unwrap();
+        crate::pricing::tests::sync_used_prices(&conn);
         let week = MIDNIGHT + 7 * DAY_MS + HOUR_MS;
         for (name, f) in [
             ("todo", Filter::default()),
@@ -1463,7 +1816,7 @@ mod tests {
 
     #[test]
     fn consultas_usan_indices() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         madrid(&conn);
         testdata::seed(&conn);
         let thirty = range(Some(MIDNIGHT - 30 * DAY_MS), Some(MIDNIGHT));
@@ -1534,7 +1887,7 @@ mod tests {
 
     #[test]
     fn info_de_datos() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let info = data_info(&conn).unwrap();
         assert_eq!(
@@ -1626,11 +1979,10 @@ fn csv_cell(s: &str) -> String {
 #[cfg(test)]
 mod export_tests {
     use super::*;
-    use crate::db;
 
     #[test]
     fn exporta_csv_y_json() {
-        let conn = db::open_in_memory().unwrap();
+        let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let csv = export(&conn, &Filter::default(), "csv").unwrap();
         assert!(csv
@@ -1692,14 +2044,14 @@ pub fn month_progress(conn: &Connection, f: &Filter) -> Result<(f64, f64)> {
 mod span_tests {
     use super::*;
     use crate::providers::{claude_code::ClaudeCode, Provider};
-    use crate::{db, ingest, insights, sessions};
+    use crate::{ingest, insights, sessions};
 
     #[test]
     fn cada_consulta_de_los_comandos_abre_su_span() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/fixtures/claude_code");
         let providers: Vec<Box<dyn Provider>> = vec![Box::new(ClaudeCode::with_roots(vec![root]))];
-        let mut conn = db::open_in_memory().unwrap();
+        let mut conn = crate::db::open_in_memory().unwrap();
         ingest::scan_all(&mut conn, &providers).unwrap();
         let f = Filter::default();
         let spans = crate::telemetry::tests::closed_spans(|| {

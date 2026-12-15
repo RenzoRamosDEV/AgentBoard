@@ -1,23 +1,24 @@
 //! Hilo de ingesta: el único escritor de la base. Es dueño de la conexión de escritura y atiende
-//! por canal los escaneos (inicial y del vigilante, que se agrupan), los cambios de precios, que
-//! se aplican entre dos lotes aunque haya un escaneo en curso, y las reconstrucciones de la caché
+//! por canal los escaneos (inicial y del vigilante, que se agrupan), las sincronizaciones de
+//! precios, que se aplican entre dos lotes aunque haya un escaneo en curso, y las reconstrucciones de la caché
 //! (pedidas por el usuario o tras detectar una base dañada). Tras cada `COMMIT` sube la
 //! generación de datos, que invalida la caché de resultados.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-use crate::db::{CacheMode, ReadPool, SharedReaders, Storage};
+use crate::db::{CacheMode, Checkpoint, ReadPool, SharedReaders, Storage, Target};
 use crate::derived::Touched;
-use crate::ingest::{self, BatchHooks, ScanStats};
+use crate::ingest::{self, BatchHooks, Retention, ScanStats};
+use crate::pricing::source::{CatalogState, PricingStatus};
 use crate::providers::Provider;
-use crate::settings::PriceOverride;
 use anyhow::Result;
 use rusqlite::Connection;
 use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 /// Quién pide el escaneo: decide qué aviso recibe la interfaz al terminar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,9 +35,15 @@ pub enum Job {
     Scan(Origen),
     /// Relectura dirigida de los archivos que avisó el vigilante.
     Rescan(BTreeSet<PathBuf>),
-    AplicarPrecios(Vec<PriceOverride>, Reply),
+    /// Sincroniza los precios con el catálogo candidato o con el vigente.
+    SincronizarPrecios {
+        candidate: Option<CatalogState>,
+        reply: Option<Reply>,
+    },
     /// Vacía la caché (en el modo pedido o, sin él, el actual) y vuelve a leer todos los logs.
     Reconstruir(Option<CacheMode>, Option<Reply>),
+    /// Qué hacer en los escaneos siguientes con lo leído de logs que desaparecen.
+    Retencion(Retention),
 }
 
 /// Contador que sube tras cada transacción confirmada por el escritor (lote, precios…). Una
@@ -59,27 +66,120 @@ impl DataGeneration {
     }
 }
 
+/// Estado de la reconstrucción de la caché, para la interfaz.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum RebuildStatus {
+    Idle,
+    Running,
+    Done,
+    Failed { error: String },
+}
+
+type StatusListener = dyn Fn(&RebuildStatus) + Send + Sync;
+
+/// Estado de la reconstrucción en curso (pedida o por una base dañada) y a quién avisar de cada
+/// cambio. El aviso se hace con el estado bloqueado, así llegan en orden; no puede consultarlo.
+pub struct RebuildTracker {
+    status: Mutex<RebuildStatus>,
+    listener: Mutex<Option<Box<StatusListener>>>,
+}
+
+impl Default for RebuildTracker {
+    fn default() -> Self {
+        Self {
+            status: Mutex::new(RebuildStatus::Idle),
+            listener: Mutex::new(None),
+        }
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl RebuildTracker {
+    pub fn status(&self) -> RebuildStatus {
+        lock(&self.status).clone()
+    }
+
+    pub fn on_change(&self, f: impl Fn(&RebuildStatus) + Send + Sync + 'static) {
+        *lock(&self.listener) = Some(Box::new(f));
+    }
+
+    /// Cambia el estado y avisa, salvo que ya fuera ese.
+    fn set(&self, next: RebuildStatus) {
+        let mut status = lock(&self.status);
+        if *status != next {
+            *status = next;
+            self.notify(&status);
+        }
+    }
+
+    /// Pasa a «en curso» si no lo estaba ya; devuelve si lo hizo.
+    fn try_start(&self) -> bool {
+        let mut status = lock(&self.status);
+        if *status == RebuildStatus::Running {
+            return false;
+        }
+        *status = RebuildStatus::Running;
+        self.notify(&status);
+        true
+    }
+
+    /// Fin de la relectura que sigue a vaciar la caché.
+    fn scan_finished(&self, error: Option<&anyhow::Error>) {
+        self.set(match error {
+            None => RebuildStatus::Done,
+            Some(e) => RebuildStatus::Failed {
+                error: format!("{e:#}"),
+            },
+        });
+    }
+
+    fn notify(&self, status: &RebuildStatus) {
+        if let Some(f) = lock(&self.listener).as_ref() {
+            f(status);
+        }
+    }
+}
+
 /// Para pedir trabajos al hilo de ingesta desde cualquier hebra.
 #[derive(Clone)]
-pub struct IngestHandle(Sender<Job>);
+pub struct IngestHandle {
+    jobs: Sender<Job>,
+    tracker: Arc<RebuildTracker>,
+}
 
 impl IngestHandle {
     /// Encola un escaneo. Si el hilo ya terminó no hay nada que hacer.
     pub fn request(&self, origen: Origen) {
-        let _ = self.0.send(Job::Scan(origen));
+        let _ = self.jobs.send(Job::Scan(origen));
     }
 
     /// Encola la relectura dirigida de `paths` (del vigilante).
     pub fn rescan(&self, paths: BTreeSet<PathBuf>) {
-        let _ = self.0.send(Job::Rescan(paths));
+        let _ = self.jobs.send(Job::Rescan(paths));
     }
 
-    /// Aplica los precios del usuario y espera a que estén confirmados (bloquea: desde un
-    /// comando, dentro de `spawn_blocking`).
-    pub fn apply_prices(&self, overrides: Vec<PriceOverride>) -> Result<(), String> {
+    /// Sincroniza los precios con el catálogo vigente y espera a que estén confirmados (bloquea:
+    /// desde un comando, dentro de `spawn_blocking`).
+    pub fn sync_prices(&self) -> Result<(), String> {
+        self.send_price_job(None)
+    }
+
+    /// Confirma los precios y costes y publica el catálogo en el propio escritor.
+    pub fn apply_catalog(&self, candidate: CatalogState) -> Result<(), String> {
+        self.send_price_job(Some(candidate))
+    }
+
+    fn send_price_job(&self, candidate: Option<CatalogState>) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
-        self.0
-            .send(Job::AplicarPrecios(overrides, tx))
+        self.jobs
+            .send(Job::SincronizarPrecios {
+                candidate,
+                reply: Some(tx),
+            })
             .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
         rx.recv()
             .map_err(|_| "el hilo de ingesta no respondió".to_string())?
@@ -89,11 +189,39 @@ impl IngestHandle {
     /// escaneo completo sigue después y avisa con `ingest://done`.
     pub fn rebuild(&self, mode: Option<CacheMode>) -> Result<(), String> {
         let (tx, rx) = mpsc::channel();
-        self.0
+        self.jobs
             .send(Job::Reconstruir(mode, Some(tx)))
             .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
         rx.recv()
             .map_err(|_| "el hilo de ingesta no respondió".to_string())?
+    }
+
+    /// Reconstrucción pedida por el usuario: como `rebuild(None)`, pero si ya hay una en curso
+    /// no lanza otra.
+    pub fn rebuild_cache(&self) -> Result<(), String> {
+        if !self.tracker.try_start() {
+            return Ok(());
+        }
+        self.rebuild(None).inspect_err(|e| {
+            // Si el hilo no llegó a atenderla, nadie más la da por fallida.
+            if self.tracker.status() == RebuildStatus::Running {
+                self.tracker.set(RebuildStatus::Failed { error: e.clone() });
+            }
+        })
+    }
+
+    pub fn rebuild_status(&self) -> RebuildStatus {
+        self.tracker.status()
+    }
+
+    /// Avisa a `f` de cada cambio del estado de la reconstrucción.
+    pub fn on_rebuild_status(&self, f: impl Fn(&RebuildStatus) + Send + Sync + 'static) {
+        self.tracker.on_change(f);
+    }
+
+    /// Fija la política de los escaneos siguientes (los ya encolados también la usan).
+    pub fn set_retention(&self, retention: Retention) {
+        let _ = self.jobs.send(Job::Retencion(retention));
     }
 
     /// Si `e` es de una base dañada, pide reconstruir la caché (sin esperar).
@@ -102,18 +230,51 @@ impl IngestHandle {
             tracing::warn!(
                 "agentboard: la caché está dañada; se reconstruye desde los logs: {e:#}"
             );
-            let _ = self.0.send(Job::Reconstruir(None, None));
+            let _ = self.jobs.send(Job::Reconstruir(None, None));
         }
     }
 }
 
-/// Lo que posee el escritor: la base, el conjunto de lectores que publica y de dónde saca los
-/// precios del usuario al reconstruir.
+/// Lo que posee el escritor: la base, el conjunto de lectores que publica y a quién avisa.
 struct WriterState {
     storage: Storage,
     readers: SharedReaders,
-    prices: Box<dyn Fn() -> Vec<PriceOverride> + Send>,
     on_change: Box<OnChange>,
+    catalog: CatalogSync,
+    retention: Retention,
+}
+
+/// De dónde saca el escritor el catálogo vigente.
+type CatalogSource = dyn Fn() -> Arc<CatalogState> + Send;
+
+/// Sincronización de `prices` con el catálogo vigente, recordando con qué catálogo se hizo la
+/// última: un catálogo nuevo cambia el origen y la fecha que muestra la vista Precios aunque no
+/// cambie ningún precio, así que también se avisa.
+struct CatalogSync {
+    current: Box<CatalogSource>,
+    synced: PricingStatus,
+}
+
+impl CatalogSync {
+    fn of_current() -> Self {
+        Self {
+            current: Box::new(crate::pricing::source::current),
+            synced: crate::pricing::source::current().status(),
+        }
+    }
+
+    /// Sincroniza en `conn` y devuelve si escribió algo o si el catálogo es otro.
+    fn sync(&mut self, conn: &Connection) -> Result<bool> {
+        let catalog = (self.current)();
+        self.sync_state(conn, &catalog)
+    }
+
+    fn sync_state(&mut self, conn: &Connection, catalog: &CatalogState) -> Result<bool> {
+        let wrote = crate::pricing::sync_prices(conn, &catalog.catalog)?;
+        let changed = catalog.status() != self.synced;
+        self.synced = catalog.status();
+        Ok(wrote || changed)
+    }
 }
 
 /// Aviso tras cada transacción confirmada con cambios: generación nueva y lo que cambió.
@@ -127,6 +288,23 @@ impl WriterState {
             (self.on_change)(generation.get(), touched);
         }
     }
+
+    fn sync_prices(
+        &mut self,
+        candidate: Option<CatalogState>,
+        reply: Option<Reply>,
+        generation: &DataGeneration,
+    ) {
+        sync_catalog(
+            &mut self.catalog,
+            &self.storage.writer,
+            candidate,
+            reply,
+            generation,
+            &mut *self.on_change,
+        );
+        checkpoint_after_write(&self.storage.writer, &self.storage.target, &self.readers);
+    }
 }
 
 pub struct IngestThread;
@@ -138,20 +316,11 @@ impl IngestThread {
     pub fn spawn(
         storage: Storage,
         readers: SharedReaders,
-        prices: impl Fn() -> Vec<PriceOverride> + Send + 'static,
         providers: Vec<Box<dyn Provider>>,
         generation: Arc<DataGeneration>,
         on_done: impl FnMut(Origen, &ScanStats) + Send + 'static,
     ) -> IngestHandle {
-        Self::spawn_with_changes(
-            storage,
-            readers,
-            prices,
-            providers,
-            generation,
-            on_done,
-            |_, _| {},
-        )
+        Self::spawn_with_changes(storage, readers, providers, generation, on_done, |_, _| {})
     }
 
     /// `spawn` avisando a `on_change` tras cada transacción confirmada con cambios, con la
@@ -159,7 +328,6 @@ impl IngestThread {
     pub fn spawn_with_changes(
         storage: Storage,
         readers: SharedReaders,
-        prices: impl Fn() -> Vec<PriceOverride> + Send + 'static,
         providers: Vec<Box<dyn Provider>>,
         generation: Arc<DataGeneration>,
         on_done: impl FnMut(Origen, &ScanStats) + Send + 'static,
@@ -169,11 +337,14 @@ impl IngestThread {
         let state = WriterState {
             storage,
             readers,
-            prices: Box::new(prices),
             on_change: Box::new(on_change),
+            catalog: CatalogSync::of_current(),
+            retention: Retention::default(),
         };
-        std::thread::spawn(move || run(rx, state, &providers, &generation, on_done));
-        IngestHandle(tx)
+        let tracker = Arc::new(RebuildTracker::default());
+        let shared = tracker.clone();
+        std::thread::spawn(move || run(rx, state, &providers, &generation, &shared, on_done));
+        IngestHandle { jobs: tx, tracker }
     }
 }
 
@@ -181,9 +352,12 @@ impl IngestThread {
 /// reconstrucciones pedidos mientras tanto, al terminar.
 struct Between<'a> {
     rx: &'a Receiver<Job>,
+    catalog: &'a mut CatalogSync,
     generation: &'a DataGeneration,
     deferred: &'a mut VecDeque<Job>,
-    on_change: &'a mut dyn FnMut(u64, &Touched),
+    on_change: &'a mut OnChange,
+    target: &'a Target,
+    readers: &'a SharedReaders,
 }
 
 impl Between<'_> {
@@ -197,6 +371,7 @@ impl Between<'_> {
 
 impl BatchHooks for Between<'_> {
     fn committed(&mut self, conn: &mut Connection, touched: &Touched) -> Result<()> {
+        checkpoint_after_write(conn, self.target, self.readers);
         self.changed(touched);
         self.waiting(conn)
     }
@@ -204,10 +379,16 @@ impl BatchHooks for Between<'_> {
     fn waiting(&mut self, conn: &mut Connection) -> Result<()> {
         while let Ok(job) = self.rx.try_recv() {
             match job {
-                Job::AplicarPrecios(overrides, reply) => {
-                    if apply_prices(conn, &overrides, &reply) {
-                        self.changed(&Touched::everything());
-                    }
+                Job::SincronizarPrecios { candidate, reply } => {
+                    sync_catalog(
+                        self.catalog,
+                        conn,
+                        candidate,
+                        reply,
+                        self.generation,
+                        self.on_change,
+                    );
+                    checkpoint_after_write(conn, self.target, self.readers);
                 }
                 other => self.deferred.push_back(other),
             }
@@ -216,16 +397,38 @@ impl BatchHooks for Between<'_> {
     }
 }
 
-/// Aplica los precios y responde; devuelve si se confirmaron.
-fn apply_prices(conn: &Connection, overrides: &[PriceOverride], reply: &Reply) -> bool {
-    let result = crate::pricing::apply_overrides(conn, overrides);
-    if let Err(e) = &result {
-        tracing::error!("agentboard: no se pudieron aplicar los precios: {e:#}");
+/// Aplica el candidato antes de publicarlo. Avisa de los cambios antes de responder, para que
+/// las consultas iniciadas tras la respuesta usen la nueva generación.
+fn sync_catalog(
+    catalog: &mut CatalogSync,
+    conn: &Connection,
+    candidate: Option<CatalogState>,
+    reply: Option<Reply>,
+    generation: &DataGeneration,
+    on_change: &mut OnChange,
+) {
+    let result = match candidate {
+        Some(state) => catalog
+            .sync_state(conn, &state)
+            .inspect(|_| crate::pricing::source::set_current(state)),
+        None => catalog.sync(conn),
+    };
+    match &result {
+        Ok(true) => {
+            generation.bump();
+            on_change(generation.get(), &Touched::everything());
+        }
+        Ok(false) => {}
+        Err(e) => tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}"),
     }
-    let ok = result.is_ok();
-    let _ = reply.send(result.map_err(|e| format!("{e:#}")));
-    ok
+    if let Some(reply) = reply {
+        let _ = reply.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
+    }
 }
+
+/// Lo que se espera, como mucho, a que terminen las consultas que aún usan la caché en disco
+/// antes de dar por imposible su borrado (el siguiente arranque lo reintenta).
+const RELEASE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Vacía la caché: crea la base nueva (borrando antes los archivos si había caché en disco),
 /// aplica los precios, publica sus lectores (las consultas en curso terminan con los anteriores)
@@ -239,13 +442,15 @@ fn rebuild(
     if let CacheMode::Disco(old) = state.storage.mode.clone() {
         // Windows no deja borrar una base abierta: se sueltan antes el escritor y los lectores
         // publicados, pasando por una base vacía en memoria.
+        // Las consultas en curso conservan los anteriores: se espera a que terminen.
+        let old_readers = Arc::downgrade(&*state.readers.read().unwrap_or_else(|e| e.into_inner()));
         let placeholder = Storage::open(CacheMode::Memoria)?;
         publish(state, Arc::new(placeholder.readers(1)?));
         state.storage = placeholder;
-        crate::db::delete_cache_files(&old);
+        crate::db::delete_cache_files_when_released(&old, &old_readers, RELEASE_TIMEOUT);
     }
     let storage = Storage::open(mode)?;
-    crate::pricing::apply_overrides(&storage.writer, &(state.prices)())?;
+    state.catalog.sync(&storage.writer)?;
     publish(state, Arc::new(storage.readers(ReadPool::SIZE)?));
     state.storage = storage;
     state.changed(generation, &Touched::everything());
@@ -260,15 +465,39 @@ fn publish(state: &WriterState, pool: Arc<ReadPool>) {
     }
 }
 
-/// Checkpoint `TRUNCATE` del WAL si supera su límite; si un lector lo impide, se reintenta tras
-/// el siguiente trabajo.
-fn checkpoint(storage: &Storage) {
-    match crate::db::checkpoint_if_large(&storage.writer, &storage.target) {
-        Ok(crate::db::Checkpoint::Busy) => {
-            tracing::debug!("agentboard: checkpoint del WAL aplazado por un lector")
+/// Comprueba el WAL entre lotes aunque haya trabajo en cola.
+fn checkpoint_after_write(conn: &Connection, target: &Target, readers: &SharedReaders) {
+    let pool = readers.read().unwrap_or_else(|e| e.into_inner()).clone();
+    match pool.checkpoint_under_pressure(conn, target) {
+        Ok(Checkpoint::Busy) => {
+            tracing::warn!("agentboard: un lector ajeno al pool impide truncar el WAL")
         }
         Ok(_) => {}
         Err(e) => tracing::warn!("agentboard: falló el checkpoint del WAL: {e:#}"),
+    }
+}
+
+/// Intenta truncar un WAL grande durante el reposo. Solo hay temporizador si quedó pendiente.
+fn recv_idle(rx: &Receiver<Job>, storage: &Storage) -> Option<Job> {
+    match rx.try_recv() {
+        Ok(job) => return Some(job),
+        Err(TryRecvError::Disconnected) => return None,
+        Err(TryRecvError::Empty) => {}
+    }
+    loop {
+        match crate::db::checkpoint_if_large(&storage.writer, &storage.target) {
+            Ok(Checkpoint::Busy) => {}
+            Ok(_) => return rx.recv().ok(),
+            Err(e) => {
+                tracing::warn!("agentboard: falló el checkpoint del WAL: {e:#}");
+                return rx.recv().ok();
+            }
+        }
+        match rx.recv_timeout(Duration::from_secs(2)) {
+            Ok(job) => return Some(job),
+            Err(RecvTimeoutError::Disconnected) => return None,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 
@@ -322,32 +551,41 @@ fn run(
     mut state: WriterState,
     providers: &[Box<dyn Provider>],
     generation: &DataGeneration,
+    tracker: &RebuildTracker,
     mut on_done: impl FnMut(Origen, &ScanStats),
 ) {
     let mut deferred: VecDeque<Job> = VecDeque::new();
+    // Vaciada la caché, la siguiente lectura completa termina la reconstrucción.
+    let mut rebuilding = false;
     loop {
-        let job = match deferred.pop_front() {
-            Some(job) => job,
-            None => match rx.recv() {
-                Ok(job) => job,
-                Err(_) => return,
-            },
+        let Some(job) = deferred
+            .pop_front()
+            .or_else(|| recv_idle(&rx, &state.storage))
+        else {
+            return;
         };
         let mut pending = match job {
             Job::Scan(origen) => Pending::Full(origen),
             Job::Rescan(paths) => Pending::Paths(paths),
-            Job::AplicarPrecios(overrides, reply) => {
-                if apply_prices(&state.storage.writer, &overrides, &reply) {
-                    state.changed(generation, &Touched::everything());
-                }
+            Job::SincronizarPrecios { candidate, reply } => {
+                state.sync_prices(candidate, reply, generation);
+                continue;
+            }
+            Job::Retencion(r) => {
+                state.retention = r;
                 continue;
             }
             Job::Reconstruir(mode, reply) => {
+                tracker.set(RebuildStatus::Running);
                 let result = rebuild(&mut state, mode, generation);
                 if let Err(e) = &result {
                     tracing::error!("agentboard: no se pudo reconstruir la caché: {e:#}");
+                    tracker.set(RebuildStatus::Failed {
+                        error: format!("{e:#}"),
+                    });
                 }
                 let ok = result.is_ok();
+                rebuilding |= ok;
                 if let Some(reply) = reply {
                     let _ = reply.send(result.map_err(|e| format!("{e:#}")));
                 }
@@ -363,10 +601,9 @@ fn run(
             match job {
                 Job::Scan(o) => pending = pending.absorb(Pending::Full(o)),
                 Job::Rescan(paths) => pending = pending.absorb(Pending::Paths(paths)),
-                Job::AplicarPrecios(overrides, reply) => {
-                    if apply_prices(&state.storage.writer, &overrides, &reply) {
-                        state.changed(generation, &Touched::everything());
-                    }
+                Job::Retencion(r) => state.retention = r,
+                Job::SincronizarPrecios { candidate, reply } => {
+                    state.sync_prices(candidate, reply, generation)
                 }
                 other => later.push_back(other),
             }
@@ -380,25 +617,27 @@ fn run(
         let origen = pending.origen();
         let mut hooks = Between {
             rx: &rx,
+            catalog: &mut state.catalog,
             generation,
             deferred: &mut deferred,
             on_change: &mut *state.on_change,
+            target: &state.storage.target,
+            readers: &state.readers,
         };
         let conn = &mut state.storage.writer;
         let result = match &pending {
-            Pending::Full(_) => ingest::scan_with_hooks(conn, providers, &mut hooks),
+            Pending::Full(_) => {
+                ingest::scan_with_hooks(conn, providers, &mut hooks, state.retention)
+            }
             Pending::Paths(paths) => {
-                ingest::scan_paths_with_hooks(conn, providers, paths, &mut hooks)
+                ingest::scan_paths_with_hooks(conn, providers, paths, &mut hooks, state.retention)
             }
         };
         match result {
             Ok(stats) => {
                 on_done(origen, &stats);
-                // Con la cola vacía el escritor queda libre: momento de reiniciar el WAL.
-                match rx.try_recv() {
-                    Ok(job) => deferred.push_back(job),
-                    Err(_) if deferred.is_empty() => checkpoint(&state.storage),
-                    Err(_) => {}
+                if std::mem::take(&mut rebuilding) {
+                    tracker.scan_finished(None);
                 }
             }
             Err(e) => {
@@ -408,6 +647,8 @@ fn run(
                         "agentboard: la caché está dañada; se reconstruye desde los logs"
                     );
                     deferred.push_front(Job::Reconstruir(None, None));
+                } else if std::mem::take(&mut rebuilding) {
+                    tracker.scan_finished(Some(&e));
                 }
             }
         }
@@ -512,7 +753,7 @@ mod tests {
         on_done: impl FnMut(Origen, &ScanStats) + Send + 'static,
     ) -> IngestHandle {
         let readers = readers_of(&storage);
-        IngestThread::spawn(storage, readers, Vec::new, providers, generation, on_done)
+        IngestThread::spawn(storage, readers, providers, generation, on_done)
     }
 
     fn fake(fx: &Fixture) -> Vec<Box<dyn Provider>> {
@@ -528,6 +769,30 @@ mod tests {
             .unwrap()
             .with(|c| Ok(c.query_row("SELECT COUNT(*) FROM calls", [], |r| r.get(0))?))
             .unwrap()
+    }
+
+    /// Precio de entrada de `claude-sonnet-4-5` (el modelo del proveedor de prueba) en el catálogo.
+    fn sonnet_catalog_input() -> f64 {
+        crate::pricing::source::current()
+            .catalog
+            .resolve("claude-sonnet-4-5")
+            .unwrap()
+            .rates[0]
+    }
+
+    /// Cambia por fuera del escritor el precio guardado de `claude-sonnet-4-5`, como una caché de
+    /// otra versión: la siguiente sincronización tiene que reescribirlo.
+    fn tamper_sonnet_price(fx: &Fixture) {
+        let db::Target::File(path) = &fx.target else {
+            unreachable!("la caché del fixture está en disco")
+        };
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .execute(
+                "UPDATE prices SET input = 99 WHERE model = 'claude-sonnet-4-5'",
+                [],
+            )
+            .unwrap();
     }
 
     #[test]
@@ -550,6 +815,47 @@ mod tests {
     }
 
     #[test]
+    fn el_escritor_conserva_el_historial_solo_si_se_le_pide() {
+        for (retention, full, given) in [(None, 1, 0), (Some(Retention::KeepHistory), 2, 2)] {
+            let (fx, writer) = fixture(&[("a.log", "m1\n"), ("b.log", "m2\n")]);
+            let (tx, rx) = mpsc::channel();
+            let handle = spawn(writer, fake(&fx), Default::default(), move |_, _| {
+                tx.send(()).unwrap();
+            });
+            if let Some(r) = retention {
+                handle.set_retention(r);
+            }
+            handle.request(Origen::EscaneoInicial);
+            rx.recv_timeout(WAIT).unwrap();
+            std::fs::remove_file(fx.root.join("b.log")).unwrap();
+            handle.request(Origen::Vigilante);
+            rx.recv_timeout(WAIT).unwrap();
+            assert_eq!(calls(&fx), full, "escaneo completo, {retention:?}");
+            std::fs::remove_file(fx.root.join("a.log")).unwrap();
+            handle.rescan([fx.root.join("a.log")].into());
+            rx.recv_timeout(WAIT).unwrap();
+            assert_eq!(calls(&fx), given, "relectura dirigida, {retention:?}");
+        }
+    }
+
+    #[test]
+    fn la_retencion_pedida_tras_un_escaneo_encolado_vale_para_el() {
+        let (fx, mut writer) = fixture(&[("a.log", "m1\n"), ("b.log", "m2\n")]);
+        crate::ingest::scan_all(&mut writer.writer, &fake(&fx)).unwrap();
+        std::fs::remove_file(fx.root.join("b.log")).unwrap();
+        let done = run_jobs(
+            &fx,
+            writer,
+            vec![
+                Job::Scan(Origen::Vigilante),
+                Job::Retencion(Retention::KeepHistory),
+            ],
+        );
+        assert_eq!(done.len(), 1);
+        assert_eq!(calls(&fx), 2);
+    }
+
+    #[test]
     fn las_peticiones_acumuladas_se_agrupan_en_un_escaneo() {
         let (fx, writer) = fixture(&[("a.log", "m1\n")]);
         let (tx, rx) = mpsc::channel();
@@ -562,14 +868,16 @@ mod tests {
         let writer = WriterState {
             storage: writer,
             readers,
-            prices: Box::new(Vec::new),
             on_change: Box::new(|_, _| {}),
+            catalog: CatalogSync::of_current(),
+            retention: Retention::default(),
         };
         run(
             rx,
             writer,
             &fake(&fx),
             &DataGeneration::default(),
+            &RebuildTracker::default(),
             |origen, _| done.push(origen),
         );
         assert_eq!(
@@ -590,14 +898,16 @@ mod tests {
         let writer = WriterState {
             storage: writer,
             readers,
-            prices: Box::new(Vec::new),
             on_change: Box::new(|_, _| {}),
+            catalog: CatalogSync::of_current(),
+            retention: Retention::default(),
         };
         run(
             rx,
             writer,
             &fake(fx),
             &DataGeneration::default(),
+            &RebuildTracker::default(),
             |origen, stats| done.push((origen, stats.clone())),
         );
         done
@@ -644,7 +954,6 @@ mod tests {
         let handle = IngestThread::spawn_with_changes(
             storage,
             readers,
-            Vec::new,
             fake(&fx),
             Default::default(),
             move |_, s| done_tx.send(s.clone()).unwrap(),
@@ -668,7 +977,8 @@ mod tests {
         let stats = done_rx.recv_timeout(WAIT).unwrap();
         assert_eq!(stats.records, 0);
         assert!(change_rx.try_recv().is_err(), "sin cambios no se avisa");
-        handle.apply_prices(Vec::new()).unwrap();
+        tamper_sonnet_price(&fx);
+        handle.sync_prices().unwrap();
         let (_, touched) = change_rx.recv_timeout(WAIT).unwrap();
         assert!(touched.all, "los precios pueden cambiar todo");
     }
@@ -760,29 +1070,19 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "a.log no se confirmó");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // El escaneo está parado a mitad (b.log): el cambio de precios no espera a que acabe.
+        // El escaneo está parado a mitad (b.log): la sincronización de precios no espera a que acabe.
+        tamper_sonnet_price(&fx);
         let (reply_tx, reply_rx) = mpsc::channel();
         let h = handle.clone();
-        std::thread::spawn(move || {
-            reply_tx
-                .send(h.apply_prices(vec![PriceOverride {
-                    model: "claude-sonnet-4-5".into(),
-                    input: 1.0,
-                    output: 0.0,
-                    cache_read: 0.0,
-                    cache_write: 0.0,
-                    cache_write_1h: 0.0,
-                }]))
-                .unwrap()
-        });
+        std::thread::spawn(move || reply_tx.send(h.sync_prices()).unwrap());
         assert_eq!(reply_rx.recv_timeout(WAIT).unwrap(), Ok(()));
         let cost: f64 = db::ReadPool::open(&fx.target, 1)
             .unwrap()
             .with(|c| Ok(c.query_row("SELECT SUM(cost_usd) FROM calls", [], |r| r.get(0))?))
             .unwrap();
         assert!(
-            (cost - 1.0).abs() < 1e-9,
-            "m1 ya con el precio nuevo: {cost}"
+            (cost - sonnet_catalog_input()).abs() < 1e-9,
+            "m1 ya con el precio del catálogo: {cost}"
         );
         proceed_tx.send(()).unwrap();
         let stats = done_rx.recv_timeout(WAIT).unwrap();
@@ -826,17 +1126,28 @@ mod tests {
                 self.inner.waiting(conn)
             }
         }
+        let mut catalog = CatalogSync::of_current();
+        let readers = readers_of(&writer);
         let mut check = Check {
             inner: Between {
                 rx: &rx,
+                catalog: &mut catalog,
                 generation: &generation,
                 deferred: &mut deferred,
                 on_change: &mut |_, _| {},
+                target: &fx.target,
+                readers: &readers,
             },
             fx: &fx,
             seen: Vec::new(),
         };
-        crate::ingest::scan_with_hooks(&mut writer.writer, &providers, &mut check).unwrap();
+        crate::ingest::scan_with_hooks(
+            &mut writer.writer,
+            &providers,
+            &mut check,
+            Retention::FollowLogs,
+        )
+        .unwrap();
         drop(dummy_tx);
         let seen = check.seen;
         assert!(!seen.is_empty());
@@ -869,7 +1180,6 @@ mod tests {
         let handle = IngestThread::spawn(
             storage,
             readers.clone(),
-            Vec::new,
             fake(&fx),
             Default::default(),
             move |origen, stats| tx.send((origen, stats.records)).unwrap(),
@@ -931,7 +1241,6 @@ mod tests {
         let handle = IngestThread::spawn(
             storage,
             readers.clone(),
-            Vec::new,
             fake(&fx),
             Default::default(),
             move |origen, stats| tx.send((origen, stats.records)).unwrap(),
@@ -960,6 +1269,44 @@ mod tests {
     }
 
     #[test]
+    fn pasar_a_memoria_con_una_consulta_en_curso_borra_la_cache_al_terminar_esta() {
+        let (fx, storage) = fixture(&[("a.log", "m1\n")]);
+        let path = match &storage.mode {
+            CacheMode::Disco(p) => p.clone(),
+            CacheMode::Memoria => unreachable!(),
+        };
+        let readers = readers_of(&storage);
+        let (tx, rx) = mpsc::channel();
+        let handle = IngestThread::spawn(
+            storage,
+            readers.clone(),
+            fake(&fx),
+            Default::default(),
+            move |origen, _| tx.send(origen).unwrap(),
+        );
+        handle.request(Origen::EscaneoInicial);
+        rx.recv_timeout(WAIT).unwrap();
+        // Una consulta que empezó antes del cambio conserva los lectores de la base en disco.
+        let in_flight = crate::commands::current(&readers).unwrap();
+        let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let query = {
+            let finished = finished.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                finished.store(true, std::sync::atomic::Ordering::SeqCst);
+                drop(in_flight);
+            })
+        };
+        handle.rebuild(Some(CacheMode::Memoria)).unwrap();
+        assert!(finished.load(std::sync::atomic::Ordering::SeqCst));
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let file = PathBuf::from(format!("{}{suffix}", path.display()));
+            assert!(!file.exists(), "{}", file.display());
+        }
+        query.join().unwrap();
+    }
+
+    #[test]
     fn las_consultas_responden_durante_la_reconstruccion() {
         let files: Vec<(String, String)> = (0..20)
             .map(|i| (format!("{i}.log"), format!("m{i}\n")))
@@ -979,7 +1326,6 @@ mod tests {
         let handle = IngestThread::spawn(
             storage,
             readers.clone(),
-            Vec::new,
             providers,
             Default::default(),
             move |origen, _| tx.send(origen).unwrap(),
@@ -1009,27 +1355,298 @@ mod tests {
         writer
             .writer
             .execute_batch(
-                "CREATE TRIGGER sin_precios BEFORE INSERT ON prices BEGIN SELECT RAISE(ABORT, 'no'); END;",
+                "INSERT INTO prices (model, valid_from, input, output) VALUES ('modelo-viejo', 0, 1, 1);
+                 CREATE TRIGGER sin_borrar BEFORE DELETE ON prices
+                   BEGIN SELECT RAISE(ABORT, 'no'); END;",
             )
             .unwrap();
+        let (tx, rx) = mpsc::channel();
+        let generation = Arc::new(DataGeneration::default());
+        let handle = spawn(writer, fake(&fx), generation.clone(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        let current = crate::pricing::source::current();
+        let candidate = CatalogState {
+            updated_at: current.updated_at + 1,
+            ..(*current).clone()
+        };
+        assert!(
+            handle.apply_catalog(candidate).is_err(),
+            "el precio sin uso no se puede borrar"
+        );
+        assert_eq!(crate::pricing::source::current().status(), current.status());
+        assert_eq!(generation.get(), 0);
+        handle.request(Origen::Vigilante);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
+        assert_eq!(calls(&fx), 1);
+    }
+
+    /// Catálogos que devuelve el escritor en cada sincronización, en orden.
+    fn catalogs(states: Vec<CatalogState>) -> Box<CatalogSource> {
+        let queue = Mutex::new(VecDeque::from(states));
+        Box::new(move || Arc::new(queue.lock().unwrap().pop_front().unwrap()))
+    }
+
+    #[test]
+    fn un_catalogo_nuevo_avisa_aunque_no_cambie_ningun_precio() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let vigente = crate::pricing::source::embedded_state();
+        let misma_fecha = vigente.clone();
+        let otra_fecha = CatalogState {
+            updated_at: vigente.updated_at + 1,
+            ..vigente.clone()
+        };
+        let otro_tipo = CatalogState {
+            kind: crate::pricing::source::CatalogKind::Cache,
+            ..otra_fecha.clone()
+        };
+        let (tx, rx) = mpsc::channel();
+        for _ in 0..4 {
+            tx.send(Job::SincronizarPrecios {
+                candidate: None,
+                reply: None,
+            })
+            .unwrap();
+        }
+        drop(tx);
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let seen = changes.clone();
+        let readers = readers_of(&writer);
+        let state = WriterState {
+            storage: writer,
+            readers,
+            on_change: Box::new(move |_, touched| seen.lock().unwrap().push(touched.all)),
+            catalog: CatalogSync {
+                current: catalogs(vec![misma_fecha, otra_fecha, otro_tipo.clone(), otro_tipo]),
+                synced: vigente.status(),
+            },
+            retention: Retention::default(),
+        };
+        run(
+            rx,
+            state,
+            &fake(&fx),
+            &DataGeneration::default(),
+            &RebuildTracker::default(),
+            |_, _| {},
+        );
+        assert_eq!(
+            *changes.lock().unwrap(),
+            vec![true, true],
+            "el mismo catálogo no avisa; otra fecha u otro tipo, sí y de todo; repetido, ya no"
+        );
+    }
+
+    #[test]
+    fn sincronizar_precios_con_el_catalogo_vigente_sube_la_generacion_solo_si_escribe() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let generation = Arc::new(DataGeneration::default());
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, fake(&fx), generation.clone(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::EscaneoInicial);
+        let price = || -> f64 {
+            db::ReadPool::open(&fx.target, 1)
+                .unwrap()
+                .with(|c| {
+                    Ok(c.query_row(
+                        "SELECT input FROM prices WHERE model = 'claude-sonnet-4-5'",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap()
+        };
+        let expected = sonnet_catalog_input();
+        assert_eq!(price(), expected, "la ingesta materializó el precio");
+        tamper_sonnet_price(&fx);
+        let before = generation.get();
+        handle.sync_prices().unwrap();
+        assert_eq!(price(), expected);
+        assert!(generation.get() > before, "escribió: generación nueva");
+        let before = generation.get();
+        handle.sync_prices().unwrap();
+        assert_eq!(
+            generation.get(),
+            before,
+            "sin cambios no sube la generación"
+        );
+    }
+
+    /// Estados que recibe el aviso de la reconstrucción, en orden.
+    fn recorder(tracker: &RebuildTracker) -> Arc<Mutex<Vec<RebuildStatus>>> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        tracker.on_change(move |s| sink.lock().unwrap().push(s.clone()));
+        seen
+    }
+
+    fn failed(error: &str) -> RebuildStatus {
+        RebuildStatus::Failed {
+            error: error.into(),
+        }
+    }
+
+    #[test]
+    fn la_reconstruccion_solo_empieza_si_no_hay_otra_en_curso() {
+        let tracker = RebuildTracker::default();
+        let seen = recorder(&tracker);
+        assert_eq!(tracker.status(), RebuildStatus::Idle);
+        assert!(tracker.try_start());
+        assert!(!tracker.try_start(), "ya hay una en curso");
+        assert_eq!(tracker.status(), RebuildStatus::Running);
+        tracker.scan_finished(None);
+        assert_eq!(tracker.status(), RebuildStatus::Done);
+        assert!(tracker.try_start(), "terminada, se puede volver a pedir");
+        tracker.scan_finished(Some(
+            &anyhow::anyhow!("sin disco").context("falló el escaneo"),
+        ));
+        assert_eq!(tracker.status(), failed("falló el escaneo: sin disco"));
+        assert!(tracker.try_start(), "tras un fallo se puede reintentar");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [
+                RebuildStatus::Running,
+                RebuildStatus::Done,
+                RebuildStatus::Running,
+                failed("falló el escaneo: sin disco"),
+                RebuildStatus::Running,
+            ]
+        );
+    }
+
+    #[test]
+    fn el_estado_de_la_reconstruccion_solo_avisa_si_cambia() {
+        let tracker = RebuildTracker::default();
+        let seen = recorder(&tracker);
+        tracker.set(RebuildStatus::Running);
+        tracker.set(RebuildStatus::Running);
+        tracker.set(failed("x"));
+        tracker.set(failed("x"));
+        tracker.set(failed("y"));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [RebuildStatus::Running, failed("x"), failed("y")]
+        );
+    }
+
+    #[test]
+    fn el_estado_de_la_reconstruccion_se_serializa_con_su_etiqueta() {
+        let json = |s: RebuildStatus| serde_json::to_value(s).unwrap();
+        assert_eq!(
+            json(RebuildStatus::Idle),
+            serde_json::json!({ "state": "idle" })
+        );
+        assert_eq!(
+            json(RebuildStatus::Running),
+            serde_json::json!({ "state": "running" })
+        );
+        assert_eq!(
+            json(RebuildStatus::Done),
+            serde_json::json!({ "state": "done" })
+        );
+        assert_eq!(
+            json(failed("sin disco")),
+            serde_json::json!({ "state": "failed", "error": "sin disco" })
+        );
+    }
+
+    #[test]
+    fn reconstruir_la_cache_pasa_por_en_curso_y_termina_tras_releer() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
         let (tx, rx) = mpsc::channel();
         let handle = spawn(writer, fake(&fx), Default::default(), move |origen, _| {
             tx.send(origen).unwrap();
         });
-        let nuevo = PriceOverride {
-            model: "modelo-nuevo".into(),
-            input: 1.0,
-            output: 0.0,
-            cache_read: 0.0,
-            cache_write: 0.0,
-            cache_write_1h: 0.0,
-        };
-        assert!(
-            handle.apply_prices(vec![nuevo]).is_err(),
-            "el precio nuevo no se puede escribir"
+        handle.request(Origen::EscaneoInicial);
+        rx.recv_timeout(WAIT).unwrap();
+        assert_eq!(
+            handle.rebuild_status(),
+            RebuildStatus::Idle,
+            "el escaneo inicial no es una reconstrucción"
         );
+        let (status_tx, status_rx) = mpsc::channel();
+        handle.on_rebuild_status(move |s| status_tx.send(s.clone()).unwrap());
+        handle.rebuild_cache().unwrap();
+        assert_eq!(
+            status_rx.recv_timeout(WAIT).unwrap(),
+            RebuildStatus::Running
+        );
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::EscaneoInicial);
+        assert_eq!(status_rx.recv_timeout(WAIT).unwrap(), RebuildStatus::Done);
+        assert_eq!(handle.rebuild_status(), RebuildStatus::Done);
         handle.request(Origen::Vigilante);
         assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::Vigilante);
-        assert_eq!(calls(&fx), 1);
+        assert!(
+            status_rx.try_recv().is_err(),
+            "un escaneo normal no toca el estado"
+        );
+    }
+
+    #[test]
+    fn pedir_otra_reconstruccion_en_curso_no_relee_otra_vez() {
+        let (fx, writer) = fixture(&[("a.log", "espera\n")]);
+        let (started_tx, started_rx) = mpsc::channel();
+        let (proceed_tx, proceed_rx) = mpsc::channel();
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(Fake {
+            root: fx.root.clone(),
+            gate: Some((Mutex::new(started_tx), Mutex::new(proceed_rx))),
+            delay: Duration::ZERO,
+        })];
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, providers, Default::default(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        started_rx.recv_timeout(WAIT).unwrap();
+        proceed_tx.send(()).unwrap();
+        rx.recv_timeout(WAIT).unwrap();
+
+        handle.rebuild_cache().unwrap();
+        started_rx.recv_timeout(WAIT).unwrap();
+        handle.rebuild_cache().unwrap();
+        assert_eq!(handle.rebuild_status(), RebuildStatus::Running);
+        proceed_tx.send(()).unwrap();
+        assert_eq!(rx.recv_timeout(WAIT).unwrap(), Origen::EscaneoInicial);
+        assert!(
+            started_rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            "una sola relectura"
+        );
+        assert_eq!(handle.rebuild_status(), RebuildStatus::Done);
+    }
+
+    #[test]
+    fn la_reconstruccion_por_base_danada_tambien_se_ve_en_curso_y_terminada() {
+        let (fx, writer) = fixture(&[("a.log", "m1\n")]);
+        let (tx, rx) = mpsc::channel();
+        let handle = spawn(writer, fake(&fx), Default::default(), move |origen, _| {
+            tx.send(origen).unwrap();
+        });
+        handle.request(Origen::EscaneoInicial);
+        rx.recv_timeout(WAIT).unwrap();
+        let (status_tx, status_rx) = mpsc::channel();
+        handle.on_rebuild_status(move |s| status_tx.send(s.clone()).unwrap());
+        handle.report(&corrupt());
+        assert_eq!(
+            status_rx.recv_timeout(WAIT).unwrap(),
+            RebuildStatus::Running
+        );
+        assert_eq!(status_rx.recv_timeout(WAIT).unwrap(), RebuildStatus::Done);
+    }
+
+    #[test]
+    fn si_el_hilo_no_esta_en_marcha_la_reconstruccion_queda_fallida() {
+        let (tx, rx) = mpsc::channel();
+        drop(rx);
+        let handle = IngestHandle {
+            jobs: tx,
+            tracker: Arc::default(),
+        };
+        let err = handle.rebuild_cache().unwrap_err();
+        assert_eq!(err, "el hilo de ingesta no está en marcha");
+        assert_eq!(handle.rebuild_status(), failed(&err));
+        assert!(handle.rebuild_cache().is_err(), "se puede reintentar");
     }
 }

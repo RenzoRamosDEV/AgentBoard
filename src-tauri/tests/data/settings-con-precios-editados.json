@@ -1,0 +1,27 @@
+{
+  "language": "es",
+  "monthlyBudget": 40.0,
+  "dailyBudget": null,
+  "budgets": [
+    {
+      "kind": "agent",
+      "key": "codex",
+      "label": "Codex CLI",
+      "monthly": 60.0
+    }
+  ],
+  "priceOverrides": [
+    {
+      "model": "kimi-k2",
+      "input": 1.0,
+      "output": 4.0,
+      "cacheRead": 0.1,
+      "cacheWrite": 0.0,
+      "cacheWrite1h": 0.0
+    }
+  ],
+  "alertAt80": true,
+  "alertAt100": false,
+  "trayShowsToday": true,
+  "memoryOnly": false
+}

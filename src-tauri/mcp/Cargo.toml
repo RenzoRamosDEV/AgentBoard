@@ -13,6 +13,9 @@ path = "src/main.rs"
 agentboard = { path = ".." }
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["backup", "bundled"] }
 serde_json = "1"
 tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"

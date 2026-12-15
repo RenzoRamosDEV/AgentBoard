@@ -1,11 +1,11 @@
 /**
- * Filtro global (periodo, agentes y proyectos ocultos, comparación) fuera de React: cada
+ * Filtro global (periodo, agentes y proyectos ocultos) fuera de React: cada
  * componente se suscribe solo a la parte que usa, así un cambio de filtro no vuelve a pintar
  * la app entera.
  */
 import { useMemo, useSyncExternalStore } from "react";
 import { api, type AgentRow, type Filter, type ProjectRow } from "./api";
-import { periodRange, previousRange, type Period } from "./period";
+import { isPeriod, periodRange, previousRange, type Period } from "./period";
 import { filterKey, useGeneration, useQuery } from "./query";
 
 export interface FilterState {
@@ -13,21 +13,20 @@ export interface FilterState {
   /** Se guardan los *ocultos*: un agente o proyecto nuevo aparece incluido por defecto. */
   hiddenAgents: ReadonlySet<string>;
   hiddenProjects: ReadonlySet<number>;
-  compare: boolean;
 }
 
 export interface Derived {
   filter: Filter;
   key: string;
-  /** Mismo filtro de agentes y proyectos sobre el periodo anterior (no hay con «Todo» ni sin comparar). */
+  /** Mismo filtro de agentes y proyectos sobre el periodo anterior (no hay con «Todo» ni con un rango personalizado). */
   prevFilter: Filter | null;
-  /** Nombre del proyecto si solo hay uno visible. */
-  singleProject: string | null;
 }
 
 type Storage = { getItem(k: string): string | null; setItem(k: string, v: string): void };
 
-const COMPARE_KEY = "agentboard.compare";
+const PERIOD_KEY = "agentboard.period";
+/** Agentes y proyectos ocultos de la sesión: solo se recuperan si el backend recrea la ventana. */
+const HIDDEN_KEY = "agentboard.hidden";
 
 const toggled = <T,>(set: ReadonlySet<T>, v: T) => {
   const next = new Set(set);
@@ -41,19 +40,54 @@ export function visibleAgents(hidden: ReadonlySet<string>, agents: AgentRow[]): 
   return hidden.size ? agents.filter((a) => !hidden.has(a.id)).map((a) => a.id) : undefined;
 }
 
-export function createFilterStore(storage: Storage | null) {
-  let compare = true;
+function storedPeriod(storage: Storage | null): Period {
   try {
-    compare = storage?.getItem(COMPARE_KEY) !== "0";
+    const saved: unknown = JSON.parse(storage?.getItem(PERIOD_KEY) ?? "null");
+    if (isPeriod(saved)) return saved;
   } catch {
-    // sin almacenamiento: comparación activa
+    // sin almacenamiento o valor ilegible
   }
-  let state: FilterState = { period: { kind: "30d" }, hiddenAgents: new Set(), hiddenProjects: new Set(), compare };
+  return { kind: "30d" };
+}
+
+function storedHidden(storage: Storage | null): Pick<FilterState, "hiddenAgents" | "hiddenProjects"> {
+  try {
+    const saved = JSON.parse(storage?.getItem(HIDDEN_KEY) ?? "null") as { agents?: unknown; projects?: unknown } | null;
+    const agents = saved?.agents;
+    const projects = saved?.projects;
+    if (Array.isArray(agents) && Array.isArray(projects) && agents.every((a) => typeof a === "string") && projects.every((p) => typeof p === "number"))
+      return { hiddenAgents: new Set(agents), hiddenProjects: new Set(projects) };
+  } catch {
+    // sin almacenamiento o valor ilegible
+  }
+  return { hiddenAgents: new Set(), hiddenProjects: new Set() };
+}
+
+function saveHidden(storage: Storage | null, s: FilterState) {
+  try {
+    storage?.setItem(HIDDEN_KEY, JSON.stringify({ agents: [...s.hiddenAgents], projects: [...s.hiddenProjects] }));
+  } catch {
+    // sin almacenamiento: vale para esta sesión
+  }
+}
+
+/** La ventana principal la recrea el backend con `?restore=1` tras liberarla en la bandeja. */
+export const restoreRequested = (search: string) => new URLSearchParams(search).get("restore") === "1";
+
+/**
+ * `restoreHidden`: la ventana se recrea tras liberarla en la bandeja y vuelve con los agentes y
+ * proyectos ocultos de antes; en un arranque normal empieza sin ocultos, como siempre.
+ */
+export function createFilterStore(storage: Storage | null, { restoreHidden = false }: { restoreHidden?: boolean } = {}) {
+  const empty = { hiddenAgents: new Set<string>(), hiddenProjects: new Set<number>() };
+  let state: FilterState = { period: storedPeriod(storage), ...(restoreHidden ? storedHidden(storage) : empty) };
+  if (!restoreHidden) saveHidden(storage, state);
   const listeners = new Set<() => void>();
   let last: Derived | null = null;
 
   const set = (patch: Partial<FilterState>) => {
     state = { ...state, ...patch };
+    if ("hiddenAgents" in patch || "hiddenProjects" in patch) saveHidden(storage, state);
     listeners.forEach((l) => l());
   };
 
@@ -75,18 +109,18 @@ export function createFilterStore(storage: Storage | null) {
         l();
       });
     },
-    setPeriod: (period: Period) => set({ period }),
-    toggleAgent: (id: string) => set({ hiddenAgents: toggled(state.hiddenAgents, id) }),
-    toggleProject: (id: number) => set({ hiddenProjects: toggled(state.hiddenProjects, id) }),
-    onlyProject: (id: number | null, all: number[]) => set({ hiddenProjects: new Set(id === null ? [] : all.filter((p) => p !== id)) }),
-    setCompare(v: boolean) {
-      set({ compare: v });
+    setPeriod(period: Period) {
+      set({ period });
       try {
-        storage?.setItem(COMPARE_KEY, v ? "1" : "0");
+        storage?.setItem(PERIOD_KEY, JSON.stringify(period));
       } catch {
         // sin almacenamiento: vale para esta sesión
       }
     },
+    toggleAgent: (id: string) => set({ hiddenAgents: toggled(state.hiddenAgents, id) }),
+    showAllAgents: () => set({ hiddenAgents: new Set() }),
+    toggleProject: (id: number) => set({ hiddenProjects: toggled(state.hiddenProjects, id) }),
+    onlyProject: (id: number | null, all: number[]) => set({ hiddenProjects: new Set(id === null ? [] : all.filter((p) => p !== id)) }),
     /** El filtro de las consultas; el mismo objeto mientras no cambie su clave. */
     derive(range: { from?: number; to?: number }, agents: AgentRow[], projects: ProjectRow[], now = new Date()): Derived {
       const { hiddenAgents, hiddenProjects } = state;
@@ -95,14 +129,12 @@ export function createFilterStore(storage: Storage | null) {
         agents: visibleAgents(hiddenAgents, agents),
         projects: hiddenProjects.size ? projects.filter((p) => !hiddenProjects.has(p.id)).map((p) => p.id) : undefined,
       };
-      const visible = projects.filter((p) => !hiddenProjects.has(p.id));
-      const singleProject = hiddenProjects.size && visible.length === 1 ? visible[0].name : null;
-      const prev = state.compare ? previousRange(state.period, now) : null;
+      const prev = previousRange(state.period, now);
       const prevFilter = prev ? { ...filter, ...prev } : null;
       const key = filterKey(filter);
-      if (last && last.key === key && last.singleProject === singleProject && (last.prevFilter ? filterKey(last.prevFilter) : null) === (prevFilter ? filterKey(prevFilter) : null))
+      if (last && last.key === key && (last.prevFilter ? filterKey(last.prevFilter) : null) === (prevFilter ? filterKey(prevFilter) : null))
         return last;
-      last = { filter, key, prevFilter, singleProject };
+      last = { filter, key, prevFilter };
       return last;
     },
     /** El último filtro derivado (para exportar sin suscribirse). */
@@ -120,7 +152,9 @@ const browserStorage = (): Storage | null => {
   }
 };
 
-export const filterStore = createFilterStore(typeof localStorage === "undefined" ? null : browserStorage());
+export const filterStore = createFilterStore(typeof localStorage === "undefined" ? null : browserStorage(), {
+  restoreHidden: typeof location !== "undefined" && restoreRequested(location.search),
+});
 
 /** Una parte del estado del filtro; el componente solo se vuelve a pintar si cambia. */
 export function useFilterState<T>(sel: (s: FilterState) => T): T {
@@ -154,7 +188,6 @@ export function useFilter(): Derived & { agents: AgentRow[]; projects: ProjectRo
   const { range, agents, projects } = useLists();
   const period = useFilterState((s) => s.period);
   useFilterState((s) => s.hiddenProjects);
-  useFilterState((s) => s.compare);
   const derived = filterStore.derive(range, agents, projects);
   return useMemo(() => ({ ...derived, agents, projects, period }), [derived, agents, projects, period]);
 }

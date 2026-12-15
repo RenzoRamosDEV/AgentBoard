@@ -1,0 +1,508 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { AreaLine, ContributionCalendar, DualAxis, Heatmap, HBars, Meter, ProgressBar, ShareBar, Sparkline, StackedArea, type StackedBar } from "../index";
+import { AXIS_BOTTOM, AXIS_LEFT } from "../frame";
+import { setLang } from "../../../lib/i18n";
+
+setLang("es");
+
+const bars: StackedBar[] = [
+  {
+    key: "d1",
+    label: "4 dic",
+    segments: [
+      { key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 6 },
+      { key: "codex", label: "Codex", color: "var(--cat-2)", value: 2 },
+    ],
+  },
+  { key: "d2", label: "5 dic", segments: [{ key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 3 }] },
+];
+
+const imgs = () => screen.getAllByRole("img");
+
+describe("AreaLine", () => {
+  it("con marcas en los índices pedidos", () => {
+    const { container } = render(<AreaLine values={[1, 3, 4, 8]} labels={["a", "b", "c", "d"]} ariaLabel="Coste acumulado" markers={[1, 3]} />);
+    expect(screen.getByRole("img", { name: "Coste acumulado" })).toBeTruthy();
+    expect(container.querySelectorAll(".marker")).toHaveLength(2);
+  });
+});
+
+describe("DualAxis", () => {
+  it("barras neutras y línea de acento con sus dos ejes", () => {
+    const { container } = render(<DualAxis labels={["1", "2"]} bars={[3, 5]} line={[1.5, 4]} ariaLabel="Commits y gasto" barLabel="Commits" lineLabel="Gasto en IA" />);
+    expect(screen.getByRole("img", { name: "Commits y gasto" })).toBeTruthy();
+    expect(container.querySelectorAll(".bar")).toHaveLength(2);
+    expect(container.querySelector("path.line")!.getAttribute("stroke")).toBe("var(--accent)");
+    expect(container.querySelector(".axis-left")!.textContent).toContain("Commits");
+    expect(container.querySelector(".axis-right")!.textContent).toContain("Gasto en IA");
+  });
+});
+
+describe("DualAxis con pocos días", () => {
+  /** Inicio y ancho de cada barra a partir de su trazado `M{x},…H{x+w-r}…`. */
+  const barBoxes = (container: HTMLElement) =>
+    [...container.querySelectorAll(".bar")].map((b) => {
+      const nums = (b.getAttribute("d") ?? "").match(/-?\d+(\.\d+)?/g)!.map(Number);
+      const x = nums[0];
+      const right = nums[nums.length - 3];
+      return { x, width: right - x };
+    });
+
+  it("un solo día: barra estrecha centrada y el gasto como punto visible", () => {
+    const { container } = render(<DualAxis labels={["hoy"]} bars={[1]} line={[2.5]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    const [box] = barBoxes(container);
+    expect(box.width).toBe(28);
+    // Ancho de prueba 800: hueco de 712 px desde el eje izquierdo; centro en 44 + 356.
+    expect(box.x + box.width / 2).toBe(AXIS_LEFT + 356);
+    const point = container.querySelector("circle.line-point")!;
+    expect(point.getAttribute("cx")).toBe(String(AXIS_LEFT + 356));
+    expect(point.getAttribute("fill")).toBe("var(--accent)");
+  });
+
+  it("tres días: barras limitadas y centradas en sus huecos, línea sin puntos sueltos", () => {
+    const { container } = render(<DualAxis labels={["a", "b", "c"]} bars={[1, 2, 3]} line={[1, 2, 3]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    const slot = 712 / 3;
+    barBoxes(container).forEach((box, i) => {
+      expect(box.width).toBe(28);
+      expect(box.x + box.width / 2).toBeCloseTo(AXIS_LEFT + i * slot + slot / 2);
+    });
+    expect(container.querySelectorAll("circle.line-point")).toHaveLength(0);
+  });
+
+  it("muchos días: las barras siguen ocupando su hueco", () => {
+    const n = 30;
+    const labels = Array.from({ length: n }, (_, i) => String(i));
+    const { container } = render(<DualAxis labels={labels} bars={labels.map(() => 1)} line={labels.map(() => 1)} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    expect(barBoxes(container)[0].width).toBeCloseTo(712 / n - 3);
+  });
+});
+
+describe("ShareBar", () => {
+  const items = [
+    { key: "a", label: "alfa", value: 3, color: "var(--cat-1)" },
+    { key: "b", label: "beta", value: 1, color: "var(--cat-2)" },
+  ];
+  const share = (extra: Partial<Parameters<typeof ShareBar>[0]> = {}) =>
+    render(<ShareBar ariaLabel="Reparto por modelo" items={items} format={(v) => `$${v}`} {...extra} />);
+
+  it("una barra apilada con un segmento por elemento, en su orden y del ancho de su parte", () => {
+    const { container } = share();
+    const bar = screen.getByRole("img", { name: "Reparto por modelo" });
+    const segs = [...bar.querySelectorAll<HTMLElement>(".share-seg")];
+    expect(segs.map((s) => [s.style.width, s.style.background])).toEqual([
+      ["75%", "var(--cat-1)"],
+      ["25%", "var(--cat-2)"],
+    ]);
+    expect(segs.map((s) => s.getAttribute("title"))).toEqual(["alfa · $3 · 75%", "beta · $1 · 25%"]);
+    expect(container.querySelector("svg")).toBeNull();
+  });
+
+  it("lista legible con color, nombre, importe y porcentaje en el mismo orden", () => {
+    const { container } = share();
+    const rows = [...container.querySelectorAll(".share-row")];
+    expect(rows.map((r) => [...r.children].map((c) => c.textContent))).toEqual([
+      ["", "alfa", "$3", "75%"],
+      ["", "beta", "$1", "25%"],
+    ]);
+    expect(rows.map((r) => (r.querySelector(".legend-swatch") as HTMLElement).style.background)).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+  });
+
+  it("pie opcional bajo la lista", () => {
+    const { container, rerender } = share({ footer: "$4 con precio" });
+    expect(container.querySelector(".share-foot")!.textContent).toBe("$4 con precio");
+    rerender(<ShareBar ariaLabel="x" items={items} format={String} />);
+    expect(container.querySelector(".share-foot")).toBeNull();
+  });
+
+  it("sin total no pinta segmentos y los porcentajes son 0 %", () => {
+    const { container } = render(<ShareBar ariaLabel="x" items={[{ key: "a", label: "a", value: 0, color: "red" }]} format={String} />);
+    expect(container.querySelectorAll(".share-seg")).toHaveLength(0);
+    expect(container.querySelector(".share-row")!.lastElementChild!.textContent).toBe("0%");
+  });
+});
+
+describe("HBars y ProgressBar", () => {
+  it("barras proporcionales al máximo", () => {
+    const { container } = render(
+      <HBars
+        ariaLabel="Reparto por agente"
+        items={[
+          { key: "a", label: "Claude Code", value: 10, text: "$10" },
+          { key: "b", label: "Codex", value: 5, text: "$5" },
+        ]}
+      />,
+    );
+    const fills = [...container.querySelectorAll<HTMLElement>(".hbar-fill")].map((x) => x.style.width);
+    expect(fills).toEqual(["100%", "50%"]);
+  });
+
+  it("progreso acotado al 100 %", () => {
+    render(<ProgressBar value={262.4} max={250} label="Presupuesto" tone="error" />);
+    const bar = screen.getByRole("progressbar", { name: "Presupuesto" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("100");
+    expect(bar.className).toContain("progress-error");
+  });
+});
+
+describe("Sparkline", () => {
+  it("decorativo sin etiqueta: área translúcida del mismo color", () => {
+    const { container } = render(<Sparkline className="s" values={[0, 1]} color="red" width={100} height={20} />);
+    const svg = container.querySelector("svg")!;
+    expect(svg.getAttribute("aria-hidden")).toBe("true");
+    expect(svg.getAttribute("role")).toBeNull();
+    expect(svg.getAttribute("viewBox")).toBe("0 0 100 20");
+    const [area, line] = [...svg.querySelectorAll("path")];
+    expect(area.getAttribute("fill")).toBe("red");
+    expect(area.getAttribute("fill-opacity")).toBe("0.15");
+    expect(line.getAttribute("d")).toBe("M0.0,18.0L100.0,4.0");
+  });
+
+  it("con etiqueta es una imagen y el área puede tener su propio relleno", () => {
+    render(<Sparkline className="s" values={[1]} color="red" areaFill="blue" width={100} height={20} label="Gasto" />);
+    const svg = screen.getByRole("img", { name: "Gasto" });
+    expect(svg.getAttribute("aria-hidden")).toBeNull();
+    const area = svg.querySelector("path")!;
+    expect(area.getAttribute("fill")).toBe("blue");
+    expect(area.getAttribute("fill-opacity")).toBeNull();
+  });
+});
+
+describe("Meter", () => {
+  it("relleno proporcional, decorativo y del acento por defecto", () => {
+    const { container } = render(<Meter value={1} max={4} />);
+    const meter = container.firstElementChild as HTMLElement;
+    expect(meter.getAttribute("aria-hidden")).toBe("true");
+    expect(meter.className).toBe("meter meter-accent");
+    expect((meter.firstElementChild as HTMLElement).style.width).toBe("25%");
+  });
+
+  it("tono neutro y alto a medida", () => {
+    const { container } = render(<Meter value={2} max={2} tone="neutral" height={3} />);
+    const meter = container.firstElementChild as HTMLElement;
+    expect(meter.className).toBe("meter meter-neutral");
+    expect(meter.style.height).toBe("3px");
+  });
+});
+
+describe("Heatmap", () => {
+  it("celdas con su nivel", () => {
+    const { container } = render(
+      <Heatmap
+        ariaLabel="Actividad por día"
+        rows={[{ key: "coding", label: "Coding" }]}
+        cols={[
+          { key: "1", label: "1 dic" },
+          { key: "2", label: "2 dic" },
+        ]}
+        value={(_, c) => (c === "1" ? 5 : 10)}
+        format={(v) => String(v)}
+      />,
+    );
+    expect([...container.querySelectorAll("[data-level]")].map((c) => c.getAttribute("data-level"))).toEqual(["3", "4"]);
+  });
+
+  const cols = [
+    { key: "1", label: "1 dic", tick: "dic" },
+    { key: "2", label: "2 dic" },
+    { key: "3", label: "3 dic" },
+    { key: "7", label: "7 dic", tick: "7" },
+  ];
+  const map = () =>
+    render(<Heatmap ariaLabel="Mapa" rows={[{ key: "coding", label: "Coding" }]} cols={cols} value={() => 1} format={(v) => String(v)} />);
+
+  it("celdas cuadradas de tamaño fijo, sin estirarse", () => {
+    const { container } = map();
+    expect((container.querySelector(".heat-row") as HTMLElement).style.gridTemplateColumns).toBe("140px repeat(4, 12px)");
+  });
+
+  it("cabecera con las marcas alineadas a su columna", () => {
+    const { container } = map();
+    const head = container.querySelector(".heat-ticks") as HTMLElement;
+    expect(head.style.gridTemplateColumns).toBe("140px repeat(4, 12px)");
+    expect([...head.querySelectorAll("span")].map((s) => [s.textContent, s.style.gridColumn])).toEqual([
+      ["dic", "2"],
+      ["7", "5"],
+    ]);
+  });
+
+  it("leyenda Menos, 5 niveles, Más", () => {
+    const { container } = map();
+    const legend = container.querySelector(".cal-legend") as HTMLElement;
+    expect(legend.textContent).toBe("MenosMás");
+    expect([...legend.querySelectorAll(".cal-cell")].map((c) => (c as HTMLElement).style.background)).toEqual([0, 1, 2, 3, 4].map((l) => `var(--heat-${l})`));
+  });
+
+  it("muestra al abrir los días más recientes (desplazado al final)", () => {
+    const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(900);
+    const { container } = map();
+    expect((container.querySelector(".heatmap-scroll") as HTMLElement).scrollLeft).toBe(900);
+    width.mockRestore();
+  });
+});
+
+describe("ContributionCalendar", () => {
+  const today = new Date(2026, 11, 12);
+  const days = [
+    { date: "2026-12-03", count: 12 },
+    { date: "2026-12-04", count: 7 },
+  ];
+
+  it("26 semanas, nivel por día y anuncio del día con foco", () => {
+    render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    const grid = screen.getByRole("grid", { name: /Contribuciones/ });
+    expect(grid.querySelectorAll("[role='gridcell']")).toHaveLength(26 * 7);
+    const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
+    expect(cell.getAttribute("data-level")).toBe("4");
+    fireEvent.focus(cell);
+    expect(screen.getByText("12 contribuciones el 3 dic 2026", { selector: "[aria-live]" })).toBeTruthy();
+  });
+
+  it("con las flechas se mueve al día siguiente", () => {
+    render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
+    cell.focus();
+    fireEvent.keyDown(cell, { key: "ArrowDown" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("7 contribuciones el 4 dic 2026");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("0 contribuciones el 27 nov 2026");
+  });
+});
+
+it("todos los gráficos tienen role img o grid con nombre", () => {
+  render(<StackedArea bars={bars} ariaLabel="uno" />);
+  expect(imgs().every((x) => x.getAttribute("aria-label"))).toBe(true);
+});
+
+describe("StackedArea", () => {
+  it("un área translúcida y una línea por agente, sin barras", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="Gasto por día" />);
+    expect(screen.getByRole("img", { name: "Gasto por día" })).toBeTruthy();
+    const areas = [...container.querySelectorAll("path.area")];
+    const lines = [...container.querySelectorAll("path.line")];
+    expect(areas.map((a) => a.getAttribute("fill"))).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+    expect(areas.every((a) => Number(a.getAttribute("fill-opacity")) >= 0.18 && Number(a.getAttribute("fill-opacity")) <= 0.25)).toBe(true);
+    expect(lines.map((l) => l.getAttribute("stroke"))).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+    expect(lines.every((l) => l.getAttribute("stroke-width") === "1.5" && l.getAttribute("vector-effect") === "non-scaling-stroke" && l.getAttribute("fill") === "none")).toBe(true);
+    expect(lines.every((l) => !/[CQS]/.test(l.getAttribute("d")!))).toBe(true);
+    expect(container.querySelector(".seg, .seg-top, .bar")).toBeNull();
+  });
+
+  it("eje Y con importes y eje X con las fechas", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" format={(v) => `${v} USD`} axisFormat={(v) => `$${v}`} />);
+    const texts = [...container.querySelectorAll(".axis-text")].map((t) => t.textContent);
+    expect(texts).toEqual(expect.arrayContaining(["$0", "$8", "4 dic", "5 dic"]));
+    expect(container.querySelectorAll(".grid line").length).toBe(5);
+  });
+
+  it("al pasar el ratón: guía vertical, puntos en cada banda y tooltip con cada agente y el total", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" format={(v) => `${v} USD`} />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[0]);
+    expect(container.querySelector("line.guide")).toBeTruthy();
+    expect([...container.querySelectorAll("circle.dot")].map((c) => c.getAttribute("fill"))).toEqual(["var(--cat-1)", "var(--cat-2)"]);
+    const tip = screen.getByRole("tooltip");
+    expect(tip.querySelector(".tip-title")!.textContent).toBe("4 dic");
+    expect([...tip.querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex2 USD", "Claude Code6 USD", "Total8 USD"]);
+    expect(container.querySelectorAll("circle.dot")[1].getAttribute("cy")).toBe("0");
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[1]);
+    expect(screen.getByRole("tooltip").querySelector(".tip-title")!.textContent).toBe("5 dic");
+    expect([...screen.getByRole("tooltip").querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex0 USD", "Claude Code3 USD", "Total3 USD"]);
+    fireEvent.mouseLeave(container.querySelector("svg")!);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("un agente sin gasto ese día sigue en el tooltip a 0 y sin punto", () => {
+    const zero = { ...bars[1], segments: [...bars[1].segments, { key: "codex", label: "Codex", color: "var(--cat-2)", value: 0 }] };
+    const { container } = render(<StackedArea bars={[bars[0], zero]} ariaLabel="x" format={(v) => `${v} USD`} />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[1]);
+    expect(container.querySelectorAll("circle.dot").length).toBe(1);
+    expect([...screen.getByRole("tooltip").querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex0 USD", "Claude Code3 USD", "Total3 USD"]);
+  });
+
+  it("línea superpuesta con un punto por día, alineada con las bandas", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" lines={[{ key: "avg", label: "Media móvil 7 días", values: [8, 4] }]} />);
+    const d = container.querySelector("path.overlay-line[data-line='avg']")!.getAttribute("d")!;
+    const plotH = 260 - AXIS_BOTTOM;
+    expect(d).toBe(`M${AXIS_LEFT},0L800,${plotH / 2}`);
+    expect(container.querySelector("path.overlay-line")!.getAttribute("fill")).toBe("none");
+  });
+
+  it("las líneas y el umbral amplían el eje Y para que se vean", () => {
+    const top = (el: HTMLElement) => Math.max(...[...el.querySelectorAll(".grid .axis-text")].map((t) => Number(t.textContent)));
+    const withLine = render(<StackedArea bars={bars} ariaLabel="x" axisFormat={String} lines={[{ key: "avg", label: "m", values: [20, 1] }]} />);
+    expect(top(withLine.container)).toBeGreaterThanOrEqual(20);
+    withLine.unmount();
+    const withThreshold = render(<StackedArea bars={bars} ariaLabel="x" axisFormat={String} threshold={{ value: 30, label: "Presupuesto diario" }} />);
+    expect(top(withThreshold.container)).toBeGreaterThanOrEqual(30);
+  });
+
+  it("umbral: línea horizontal a su valor con su etiqueta; sin umbral o a 0 no se pinta", () => {
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" threshold={{ value: 5, label: "Presupuesto diario" }} />);
+    const plotH = 260 - AXIS_BOTTOM;
+    const line = container.querySelector(".threshold line")!;
+    expect(Number(line.getAttribute("y1"))).toBeCloseTo(plotH * (3 / 8));
+    expect(line.getAttribute("y2")).toBe(line.getAttribute("y1"));
+    expect(Number(line.getAttribute("x1"))).toBe(AXIS_LEFT);
+    expect(container.querySelector(".threshold")!.textContent).toContain("Presupuesto diario");
+    rerender(<StackedArea bars={bars} ariaLabel="x" threshold={{ value: 0, label: "Presupuesto diario" }} />);
+    expect(container.querySelector(".threshold")).toBeNull();
+    rerender(<StackedArea bars={bars} ariaLabel="x" />);
+    expect(container.querySelector(".threshold")).toBeNull();
+  });
+
+  it("clic en la columna de un día y cursor de enlace solo si hay manejador", () => {
+    const onBar = vi.fn();
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" onBarClick={onBar} />);
+    const hit = container.querySelector("[data-bar='d2'] .hit")!;
+    expect(hit.getAttribute("style")).toContain("cursor: pointer");
+    fireEvent.click(hit);
+    expect(onBar).toHaveBeenCalledWith(1);
+    rerender(<StackedArea bars={bars} ariaLabel="x" />);
+    expect(container.querySelector("[data-bar='d2'] .hit")!.getAttribute("style") ?? "").not.toContain("pointer");
+  });
+
+  it("línea extra en el tooltip solo cuando la hay", () => {
+    const extra = (i: number) => (i === 0 ? "Media 7 días: 8 USD" : null);
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" tooltipExtra={extra} />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d1'] .hit")!);
+    expect(screen.getByRole("tooltip").querySelector(".tip-extra")!.textContent).toBe("Media 7 días: 8 USD");
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d2'] .hit")!);
+    expect(screen.getByRole("tooltip").querySelector(".tip-extra")).toBeNull();
+  });
+
+  it("sin transiciones de geometría", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" lines={[{ key: "avg", label: "m", values: [1, 2] }]} threshold={{ value: 5, label: "p" }} />);
+    expect(container.innerHTML).not.toContain("transition");
+  });
+
+  it("sin datos no pinta bandas", () => {
+    const { container } = render(<StackedArea bars={[]} ariaLabel="x" />);
+    expect(container.querySelectorAll("path.area, path.line").length).toBe(0);
+  });
+});
+
+describe("el hover sobrevive a datos nuevos", () => {
+  const tipTitle = () => screen.queryByRole("tooltip")?.querySelector(".tip-title")?.textContent ?? null;
+
+  it("StackedArea: si desaparece el día señalado se quita el tooltip sin romper", () => {
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" tooltipExtra={() => "extra"} />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d2'] .hit")!);
+    expect(tipTitle()).toBe("5 dic");
+    rerender(<StackedArea bars={[bars[0]]} ariaLabel="x" tooltipExtra={() => "extra"} />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(container.querySelector("line.guide")).toBeNull();
+  });
+
+  it("StackedArea: el tooltip sigue al mismo día aunque cambie su posición", () => {
+    const d0 = { ...bars[1], key: "d0", label: "3 dic" };
+    const { container, rerender } = render(<StackedArea bars={bars} ariaLabel="x" />);
+    fireEvent.mouseEnter(container.querySelector("[data-bar='d2'] .hit")!);
+    rerender(<StackedArea bars={[d0, ...bars]} ariaLabel="x" />);
+    expect(tipTitle()).toBe("5 dic");
+  });
+
+  it("AreaLine: serie más corta con el ratón sobre el último punto", () => {
+    const { container, rerender } = render(<AreaLine values={[1, 2, 3]} labels={["a", "b", "c"]} ariaLabel="x" />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect")[2]);
+    expect(tipTitle()).toBe("c");
+    rerender(<AreaLine values={[1, 2]} labels={["a", "b"]} ariaLabel="x" />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(container.querySelector("circle")).toBeNull();
+  });
+
+  it("DualAxis: serie más corta con el ratón sobre el último día", () => {
+    const { container, rerender } = render(<DualAxis labels={["a", "b", "c"]} bars={[1, 2, 3]} line={[1, 2, 3]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect")[2]);
+    expect(tipTitle()).toBe("c");
+    rerender(<DualAxis labels={["a", "b"]} bars={[1, 2]} line={[1, 2]} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+});
+
+describe("StackedArea con el teclado", () => {
+  const three: StackedBar[] = [...bars, { key: "d3", label: "6 dic", segments: [{ key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 1 }] }];
+  const chart = () => screen.getByRole("group", { name: "Gasto" });
+  const tipTitle = () => screen.queryByRole("tooltip")?.querySelector(".tip-title")?.textContent ?? null;
+  const live = () => document.querySelector(".chart [aria-live='polite']")!.textContent;
+
+  it("un único punto de tabulación; los días no son tabulables", () => {
+    const { container } = render(<StackedArea bars={three} ariaLabel="Gasto" onBarClick={vi.fn()} />);
+    expect(chart().getAttribute("tabindex")).toBe("0");
+    expect(container.querySelectorAll("[tabindex]")).toHaveLength(1);
+  });
+
+  it("sin datos no es tabulable", () => {
+    const { container } = render(<StackedArea bars={[]} ariaLabel="Gasto" />);
+    expect(container.querySelector("[tabindex]")).toBeNull();
+  });
+
+  it("al enfocar muestra y anuncia el último día; al salir lo quita", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" format={(v) => `${v} USD`} />);
+    fireEvent.focus(chart());
+    expect(tipTitle()).toBe("6 dic");
+    expect(live()).toBe("6 dic: 1 USD");
+    fireEvent.blur(chart());
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(live()).toBe("");
+  });
+
+  it("flechas, Inicio y Fin recorren los días sin salirse", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" format={(v) => `${v} USD`} />);
+    const c = chart();
+    fireEvent.focus(c);
+    expect(fireEvent.keyDown(c, { key: "ArrowRight" })).toBe(false);
+    expect(tipTitle()).toBe("6 dic");
+    fireEvent.keyDown(c, { key: "ArrowLeft" });
+    expect(tipTitle()).toBe("5 dic");
+    expect(live()).toBe("5 dic: 3 USD");
+    fireEvent.keyDown(c, { key: "Home" });
+    expect(tipTitle()).toBe("4 dic");
+    expect(fireEvent.keyDown(c, { key: "ArrowLeft" })).toBe(false);
+    expect(tipTitle()).toBe("4 dic");
+    fireEvent.keyDown(c, { key: "ArrowRight" });
+    expect(tipTitle()).toBe("5 dic");
+    fireEvent.keyDown(c, { key: "End" });
+    expect(tipTitle()).toBe("6 dic");
+    expect(fireEvent.keyDown(c, { key: "a" })).toBe(true);
+    expect(fireEvent.keyDown(c, { key: "Tab" })).toBe(true);
+  });
+
+  it("Intro y Espacio eligen el día enfocado", () => {
+    const onBar = vi.fn();
+    render(<StackedArea bars={three} ariaLabel="Gasto" onBarClick={onBar} />);
+    const c = chart();
+    fireEvent.focus(c);
+    fireEvent.keyDown(c, { key: "ArrowLeft" });
+    expect(fireEvent.keyDown(c, { key: "Enter" })).toBe(false);
+    expect(onBar).toHaveBeenLastCalledWith(1);
+    fireEvent.keyDown(c, { key: "Home" });
+    expect(fireEvent.keyDown(c, { key: " " })).toBe(false);
+    expect(onBar).toHaveBeenLastCalledWith(0);
+    expect(onBar).toHaveBeenCalledTimes(2);
+  });
+
+  it("sin manejador Intro no hace nada", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" />);
+    fireEvent.focus(chart());
+    expect(fireEvent.keyDown(chart(), { key: "Enter" })).toBe(true);
+  });
+
+  it("con un día elegido empieza en él y lo anuncia como seleccionado", () => {
+    render(<StackedArea bars={three} ariaLabel="Gasto" format={(v) => `${v} USD`} onBarClick={vi.fn()} selected={0} />);
+    fireEvent.focus(chart());
+    expect(tipTitle()).toBe("4 dic");
+    expect(live()).toBe("4 dic: 8 USD, seleccionado");
+    fireEvent.keyDown(chart(), { key: "ArrowRight" });
+    expect(live()).toBe("5 dic: 3 USD");
+  });
+
+  it("describe el uso del teclado: por defecto o el texto dado", () => {
+    const { rerender } = render(<StackedArea bars={three} ariaLabel="Gasto" />);
+    const hint = () => document.getElementById(chart().getAttribute("aria-describedby")!)!.textContent;
+    expect(hint()).toBe("Usa las flechas para recorrer el gráfico");
+    rerender(<StackedArea bars={three} ariaLabel="Gasto" keyHint="Flechas para cambiar de día" />);
+    expect(hint()).toBe("Flechas para cambiar de día");
+  });
+});

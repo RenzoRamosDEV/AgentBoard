@@ -1,0 +1,121 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { Chip, Dialog, Kpi, Monogram, Segmented, Switch } from "../controls";
+import { setLang } from "../../lib/i18n";
+
+setLang("es");
+
+describe("Kpi", () => {
+  it("etiqueta, valor, subtítulo y variación desfavorable", () => {
+    const { container } = render(<Kpi label="Gasto total" value="$118.00" sub="vs $100.00" delta={{ text: "▲ 18%", tone: "bad" }} highlight large />);
+    expect(screen.getByText("Gasto total")).toBeTruthy();
+    const value = screen.getByText("$118.00");
+    expect(value.className).toContain("kpi-value-accent");
+    expect(value.className).toContain("kpi-value-lg");
+    expect(screen.getByText("▲ 18%").className).toContain("delta-bad");
+    expect(container.querySelector(".kpi-sub")?.textContent).toContain("vs $100.00");
+  });
+
+  it("valor normal, variación favorable y sin variación", () => {
+    render(<Kpi label="Acierto de caché" value="97.6%" delta={{ text: "▲ 1.2 pp", tone: "good" }} />);
+    expect(screen.getByText("97.6%").className).not.toContain("kpi-value-accent");
+    expect(screen.getByText("▲ 1.2 pp").className).toContain("delta-good");
+    render(<Kpi label="Sesiones" value="12" delta={null} />);
+    expect(screen.queryByText(/▲|▼/, { selector: ".delta-neutral" })).toBeNull();
+  });
+
+  it("asterisco con su explicación", () => {
+    render(<Kpi label="Gasto total" value="$5.00" asterisk="No incluye modelos sin precio" />);
+    const mark = screen.getByText("*");
+    expect(mark.getAttribute("title")).toBe("No incluye modelos sin precio");
+  });
+});
+
+describe("Monogram", () => {
+  it("letras y color del agente, nombre en su tooltip", () => {
+    render(<Monogram agentId="codex" name="Codex CLI" />);
+    const m = screen.getByText("CX");
+    expect(m.getAttribute("title")).toBe("Codex CLI");
+    expect(m.getAttribute("style")).toContain("var(--agent-codex)");
+  });
+});
+
+describe("Chip", () => {
+  it("tono como clase", () => expect(render(<Chip tone="success">Fusionada</Chip>).container.querySelector(".chip-success")?.textContent).toBe("Fusionada"));
+});
+
+describe("Segmented", () => {
+  it("marca el seleccionado y avisa del cambio", () => {
+    const onChange = vi.fn();
+    render(
+      <Segmented
+        label="Apilar por"
+        value="agent"
+        onChange={onChange}
+        options={[
+          { value: "agent", label: "Agente" },
+          { value: "model", label: "Modelo", title: "Por modelo" },
+        ]}
+      />,
+    );
+    expect(screen.getByRole("radiogroup", { name: "Apilar por" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Agente" }).getAttribute("aria-checked")).toBe("true");
+    const model = screen.getByRole("radio", { name: "Por modelo" });
+    expect(model.getAttribute("title")).toBe("Por modelo");
+    fireEvent.click(model);
+    expect(onChange).toHaveBeenCalledWith("model");
+  });
+});
+
+describe("Switch", () => {
+  it("refleja el estado y lo invierte al pulsarlo", () => {
+    const onChange = vi.fn();
+    render(<Switch label="Solo memoria" checked={false} onChange={onChange} />);
+    const s = screen.getByRole("switch", { name: "Solo memoria" });
+    expect(s.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(s);
+    expect(onChange).toHaveBeenCalledWith(true);
+  });
+});
+
+describe("Dialog", () => {
+  const setup = (onClose = vi.fn()) => {
+    render(
+      <Dialog open title="Reconstruir la caché" onClose={onClose}>
+        <p>Se volverán a leer 212 archivos.</p>
+        <button type="button">Cancelar</button>
+        <button type="button">Reconstruir</button>
+      </Dialog>,
+    );
+    return onClose;
+  };
+
+  it("modal con título y el foco dentro", () => {
+    setup();
+    const d = screen.getByRole("dialog", { name: "Reconstruir la caché" });
+    expect(d.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cancelar" }));
+  });
+
+  it("Escape cierra", () => {
+    const onClose = setup();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("el tabulador da la vuelta dentro del diálogo", () => {
+    setup();
+    const [cancel, rebuild] = [screen.getByRole("button", { name: "Cancelar" }), screen.getByRole("button", { name: "Reconstruir" })];
+    rebuild.focus();
+    fireEvent.keyDown(rebuild, { key: "Tab" });
+    expect(document.activeElement).toBe(cancel);
+    fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(rebuild);
+  });
+
+  it("cerrado no pinta nada", () => {
+    render(<Dialog open={false} title="x" onClose={() => {}}>hola</Dialog>);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

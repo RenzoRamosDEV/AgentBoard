@@ -1,18 +1,20 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "@fontsource/sora/600.css";
-import "@fontsource/sora/700.css";
-import "@fontsource/ibm-plex-sans/400.css";
-import "@fontsource/ibm-plex-sans/500.css";
-import "@fontsource/ibm-plex-sans/600.css";
-import "@fontsource/ibm-plex-mono/500.css";
-import App from "./App";
-import { reflectVisibility } from "./lib/live";
-import { TrayPanel } from "./views/TrayPanel";
-import "./styles.css";
+import "./styles/base";
+import App, { browserStorage } from "./app/Root";
+import { bootLanguage, paintInitialTheme } from "./lib/boot";
+import { pauseWhileHidden, reflectVisibility } from "./lib/live";
+import { queryStore } from "./lib/query";
+import { afterFirstPaint } from "./lib/ready";
+import { invoke } from "@tauri-apps/api/core";
+import { RootBoundary } from "./components/ErrorBoundary";
 
 async function start() {
   reflectVisibility(document);
+  const storage = browserStorage();
+  paintInitialTheme(storage, document.documentElement);
+  // Oculta o minimizada, la ventana no vuelve a pedir datos con cada aviso (sí al volver a verse).
+  pauseWhileHidden(document, queryStore);
   const params = new URLSearchParams(window.location.search);
   const probe = import.meta.env.DEV && params.get("probe") === "1";
   // En `npm run dev` (o en la build `perf` de medición) desde un navegador, fuera de Tauri, se usan datos de ejemplo.
@@ -23,14 +25,19 @@ async function start() {
     // `?probe=1` pinta una chapa que delata cualquier desborde (para capturas responsive).
     if (probe) mock.installOverflowProbe();
   }
-  // La ventana `panel` de la bandeja carga la misma app con `?panel=1`.
-  const isPanel = params.get("panel") === "1";
   // `?perf=1` en la build `perf`: el arnés mide la app y deja los resultados en el documento.
   const harness = import.meta.env.VITE_MOCK === "1" && params.get("perf") === "1" ? await import("./dev/perfHarness") : null;
-  const app = isPanel ? <TrayPanel /> : <App />;
+  const { settings, lang } = await bootLanguage(storage);
+  const app = (
+    <RootBoundary>
+      <App initialSettings={settings} initialLang={lang} storage={storage} />
+    </RootBoundary>
+  );
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>{harness ? harness.profiled(app) : app}</React.StrictMode>,
   );
+  // El backend enseña la ventana recreada (tras liberarla en la bandeja) cuando ya está pintada.
+  if ("__TAURI_INTERNALS__" in window) afterFirstPaint(requestAnimationFrame, () => void invoke("main_ready").catch(() => undefined));
   if (harness) await harness.runHarness();
   // Con la sonda, el evento `load` espera al primer pintado: las capturas headless salen ya con datos.
   if (probe) await new Promise((r) => setTimeout(r, 1500));

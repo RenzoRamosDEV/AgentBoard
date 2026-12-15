@@ -1,23 +1,13 @@
 //! El servidor MCP solo escribe JSON-RPC en stdout; las trazas y avisos van a stderr.
 
+use serde_json::Value;
 use std::io::Write;
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-/// HOME vacío: el servidor no ve ningún log real del usuario.
-fn empty_home(name: &str) -> PathBuf {
-    let home = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir_all(&home).expect("HOME temporal");
-    home
-}
-
-fn run_mcp(log: &str, home: &PathBuf) -> (String, String) {
+fn run_mcp(log: &str, requests: &[&str]) -> (String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_agentboard-mcp"))
+        .arg("--isolated")
         .env("AGENTBOARD_LOG", log)
-        .env("HOME", home)
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("XDG_DATA_HOME", home.join(".local/share"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -26,36 +16,82 @@ fn run_mcp(log: &str, home: &PathBuf) -> (String, String) {
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#;
     let mut stdin = child.stdin.take().expect("stdin");
     writeln!(stdin, "{init}").expect("escribe initialize");
+    for request in requests {
+        writeln!(stdin, "{request}").expect("escribe la petición");
+    }
     drop(stdin);
     let out = child.wait_with_output().expect("salida del MCP");
+    assert!(out.status.success(), "estado de salida: {}", out.status);
     (
         String::from_utf8_lossy(&out.stdout).into_owned(),
         String::from_utf8_lossy(&out.stderr).into_owned(),
     )
 }
 
-fn assert_only_jsonrpc(stdout: &str) {
+fn replies(stdout: &str, expected: usize) -> Vec<Value> {
     let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
-    assert_eq!(lines.len(), 1, "una respuesta a initialize: {stdout}");
-    for l in lines {
-        let v: serde_json::Value = serde_json::from_str(l).expect("cada línea de stdout es JSON");
-        assert_eq!(v["jsonrpc"], "2.0", "{l}");
-    }
+    assert_eq!(lines.len(), expected, "respuestas JSON-RPC: {stdout}");
+    let replies: Vec<Value> = lines
+        .into_iter()
+        .map(|line| {
+            let reply: Value = serde_json::from_str(line).expect("cada línea de stdout es JSON");
+            assert_eq!(reply["jsonrpc"], "2.0", "{line}");
+            reply
+        })
+        .collect();
+    assert!(replies[0]["result"]["instructions"]
+        .as_str()
+        .is_some_and(|instructions| instructions.starts_with("Modo aislado.")));
+    replies
 }
 
 #[test]
 fn aviso_de_variable_invalida_sale_por_stderr_y_no_por_stdout() {
-    let home = empty_home("mcp-invalida");
-    let (stdout, stderr) = run_mcp("agentboard_lib=nivel_raro", &home);
-    assert_only_jsonrpc(&stdout);
+    let (stdout, stderr) = run_mcp("agentboard_lib=nivel_raro", &[]);
+    replies(&stdout, 1);
     assert!(stderr.contains("AGENTBOARD_LOG"), "stderr: {stderr}");
 }
 
 #[test]
-fn con_debug_los_spans_van_a_stderr_y_stdout_sigue_limpio() {
-    let home = empty_home("mcp-debug");
-    let (stdout, stderr) = run_mcp("debug", &home);
-    assert_only_jsonrpc(&stdout);
+fn con_debug_initialize_responde_sin_escanear_el_historial() {
+    let (stdout, stderr) = run_mcp("debug", &[]);
+    replies(&stdout, 1);
+    assert!(!stderr.contains("scan_all"), "stderr: {stderr}");
+}
+
+#[test]
+fn el_modo_aislado_consulta_sin_abrir_datos_del_perfil() {
+    // Comprueba el modo en el binario antes de enviar peticiones que inicien un escaneo.
+    let (stdout, _) = run_mcp("debug", &[]);
+    replies(&stdout, 1);
+
+    let (stdout, stderr) = run_mcp(
+        "debug",
+        &[
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_data_info"}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_prices"}}"#,
+            r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_git_overview"}}"#,
+        ],
+    );
+    let responses = replies(&stdout, 4);
+    let content = |index: usize| {
+        serde_json::from_str::<Value>(
+            responses[index]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .expect("la herramienta devuelve datos JSON")
+    };
+    let info = content(1);
+    assert_eq!(info["calls"], 0);
+    assert_eq!(info["watchedFiles"], 0);
+    assert!(info["lastScanCompletedAt"].is_i64());
+    assert_eq!(content(2)["catalog"], "snapshot");
+    assert_eq!(responses[3]["result"]["isError"], true);
+    assert!(responses[3]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Conecta tu cuenta de GitHub"));
     assert!(stderr.contains("scan_all"), "stderr: {stderr}");
     assert!(stderr.contains("time.busy"), "stderr: {stderr}");
 }

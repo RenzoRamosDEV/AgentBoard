@@ -4,6 +4,7 @@
  */
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
+import { REBUILD_STATUS, type AgentRow, type BreakdownRow, type Filter, type Point, type RebuildStatus } from "../lib/api";
 
 const DAY = 864e5;
 const now = Date.now();
@@ -94,9 +95,9 @@ function sessionDetail(id: string) {
 
 function mockSettings() {
   return {
-    language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false,
+    language: "system", monthlyBudget: 60, dailyBudget: 5, alertAt80: true, alertAt100: true, trayShowsToday: false, memoryOnly: false, keepHistory: false,
+    accent: "#f2a33a", theme: "piedra", githubUser: "octocat", githubEmails: [MOCK_NOREPLY],
     budgets: [{ kind: "agent", key: "codex", label: "Codex CLI", monthly: 5 }, { kind: "project", key: "AgentBoard", label: "AgentBoard", monthly: 40 }],
-    priceOverrides: [{ model: "claude-haiku-4-5", input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1, cacheWrite1h: 1.6 }],
     ...JSON.parse(localStorage.getItem("mockSettings") ?? "{}"),
   };
 }
@@ -107,34 +108,131 @@ function mockLatency(): number {
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
-export function installMocks() {
-  const latency = mockLatency();
+/** Resumen de Git de ejemplo: ramas en los tres estados y un commit sin sesiones. */
+function mockGitOverview() {
+  const daily = Array.from({ length: 30 }, (_, i) => ({ ts: now - (29 - i) * DAY, commits: (i * 7) % 6, costUsd: 0.5 + ((i * 13) % 9) * 0.6 }));
+  const branch = (project: string, b: string, commits: number, costUsd: number, sessions: number, daysAgo: number, status: "active" | "merged" | "abandoned") => ({
+    projectKey: `/${project}`, project, branch: b, commits, costUsd, sessions, firstTs: now - (daysAgo + 6) * DAY, lastTs: now - daysAgo * DAY, status,
+  });
+  const commit = (i: number, subject: string, b: string | null, project: string, hoursAgo: number, costUsd: number | null) => ({
+    hash: `${(0x9f3a2c1 + i * 7919).toString(16)}e5b7d0a1c4f2`, shortHash: (0x9f3a2c1 + i * 7919).toString(16).slice(0, 7), subject, branch: b,
+    projectKey: `/${project}`, project, ts: now - hoursAgo * HOUR, costUsd,
+  });
+  return {
+    gitAvailable: true, repos: 4, commits: daily.reduce((a, d) => a + d.commits, 0), commitsPerDay: 2.4,
+    activeBranches: 3, mergedBranches: 5, abandonedBranches: 1, costPerCommitUsd: 1.42, costPerMergedBranchUsd: 18.6,
+    daily,
+    branches: [
+      branch("AgentBoard", "feat/v2-sesiones", 14, 38.6, 6, 0, "active"),
+      branch("tuio-web", "fix/pagos", 6, 27.4, 4, 3, "merged"),
+      branch("infra", "chore/modulos", 9, 24.9, 3, 5, "merged"),
+      branch("scripts", "spike/cache", 2, 3.1, 1, 21, "abandoned"),
+    ],
+    commitsLatest: [
+      commit(1, "feat(ui): barra lateral", "feat/v2-sesiones", "AgentBoard", 2, 4.12),
+      commit(2, "fix(pagos): reintento del cobro", "fix/pagos", "tuio-web", 27, 2.3),
+      commit(3, "docs: README", "main", "infra", 60, null),
+    ],
+    skipped: [{ project: "legacy", reason: "no se pudo leer el repositorio" }],
+  };
+}
+
+const MOCK_NOREPLY = "583231+octocat@users.noreply.github.com";
+const mockAccount = () => ({ login: "octocat", emails: [MOCK_NOREPLY] });
+
+/** Perfil de GitHub de ejemplo: 371 días hasta hoy. */
+function mockGithubProfile() {
+  const days = Array.from({ length: 371 }, (_, i) => {
+    const d = new Date(now - (370 - i) * DAY);
+    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    return { date, count: (i * 37) % 11 === 0 ? 0 : (i * 7) % 14 };
+  });
+  return {
+    login: "octocat", name: "Lucía Ferrer", bio: "Backend en Acme. Rust, Go y demasiados agentes en paralelo.", publicRepos: 38, followers: 214,
+    days, totalLastYear: days.reduce((a, d) => a + d.count, 0), currentStreak: 9, longestStreak: 34, approximate: false, fetchedAt: now - 12 * 60_000, stale: false,
+    // GIF de 1×1 en el color de acento: el avatar real llega del backend como data URL.
+    avatarDataUrl: "data:image/gif;base64,R0lGODlhAQABAIAAAPKjOv///ywAAAAAAQABAAACAkQBADs=",
+  };
+}
+
+function mockSeriesBy(by: "agent" | "model", days: number) {
+  const keys: Record<string, [string, string][]> = {
+    // Gemini con coste 0 (instalado, sin precio): como en una máquina real.
+    agent: [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"]],
+    model: [["claude-fable-5-1", "claude-fable-5-1"], ["claude-opus-5-5", "claude-opus-5-5"], ["claude-sonnet-5", "claude-sonnet-5"], ["gpt-5-codex", "gpt-5-codex"]],
+  };
+  const out: { ts: number; key: string; label: string; costUsd: number; calls: number; outputTokens: number }[] = [];
+  for (let d = days - 1; d >= 0; d--) {
+    const ts = Math.floor((now - d * DAY) / DAY) * DAY;
+    (keys[by] ?? []).forEach(([key, label], i) => {
+      if ((d + i) % 4 === 3) return;
+      const w = 1 / (i + 1);
+      out.push({ ts, key, label, costUsd: key === "gemini" ? 0 : (1 + ((d * 37) % 11) * 0.5) * w, calls: Math.round(80 * w) + (d % 3) * 5, outputTokens: Math.round(30000 * w) });
+    });
+  }
+  return out;
+}
+
+function mockActivity() {
+  return {
+    activities: [
+      { key: "coding", costUsd: 24.3, turns: 268, editTurns: 250, oneShot: 0.96 },
+      { key: "exploration", costUsd: 14.2, turns: 31, editTurns: 0, oneShot: null },
+      { key: "testing", costUsd: 9.9, turns: 30, editTurns: 0, oneShot: null },
+      { key: "delegation", costUsd: 2.6, turns: 9, editTurns: 0, oneShot: null },
+      { key: "conversation", costUsd: 1.2, turns: 90, editTurns: 0, oneShot: null },
+      { key: "build", costUsd: 1.1, turns: 7, editTurns: 0, oneShot: null },
+      { key: "feature", costUsd: 0.9, turns: 4, editTurns: 4, oneShot: 1 },
+      { key: "debugging", costUsd: 0.8, turns: 6, editTurns: 6, oneShot: 0.83 },
+      { key: "brainstorming", costUsd: 0.6, turns: 6, editTurns: 0, oneShot: null },
+      { key: "other", costUsd: 0.4, turns: 9, editTurns: 0, oneShot: null },
+    ],
+    models: [{ model: "claude-opus-5-5", editTurns: 200, oneShot: 0.92 }, { model: "claude-fable-5-1", editTurns: 60, oneShot: 1 }],
+  };
+}
+
+function mockActivityDaily(days: number) {
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const ts = Math.floor((now - i * DAY) / DAY) * DAY;
+    out.push({ ts, activity: "coding", costUsd: 1 + ((i * 7) % 5) * 0.5, turns: 10 });
+    out.push({ ts, activity: "exploration", costUsd: 0.4 + ((i * 3) % 4) * 0.3, turns: 3 });
+    out.push({ ts, activity: "testing", costUsd: 0.3 + (i % 3) * 0.3, turns: 2 });
+    out.push({ ts, activity: "conversation", costUsd: 0.1, turns: 4 });
+  }
+  return out;
+}
+
+/** Respuestas de ejemplo de cada comando (también para los tests de pantallas). */
+export function createMockHandler() {
   // `?history=<días>`: con «Todo» (sin `from`), series de ese número de días (medición con historial largo).
   const history = Math.max(0, Math.floor(Number(new URLSearchParams(location.search).get("history")) || 0));
   const longHistory = (f: { from?: number }) => history > 0 && f.from == null;
+  let rebuild: RebuildStatus = { state: "idle" };
+  const setRebuild = (s: RebuildStatus) => {
+    rebuild = s;
+    void emit(REBUILD_STATUS, s);
+  };
   const handle = (cmd: string, args: unknown): unknown => {
     const a = args as Record<string, unknown>;
-    // El Resumen en una petición: los mismos apartados que los comandos sueltos.
+    // El Resumen en una petición: los apartados pedidos, como los comandos sueltos.
     if (cmd === "get_dashboard_snapshot") {
-      const r = a.request as { filter: object; tz: string; monthFrom: number; branchView: boolean; previous: object | null };
+      const r = a.request as { filter: { from?: number }; tz: string; monthFrom: number; previous: object | null; sections: string[] };
       const q = (c: string, extra: Record<string, unknown> = {}, filter: object = r.filter) => handle(c, { filter, tz: r.tz, ...extra });
       const by = (k: string) => q("get_breakdown", { by: k });
-      const project = r.branchView ? "branch" : "project";
-      return {
+      const days = longHistory(r.filter ?? {}) ? history : 14;
+      const all: Record<string, unknown> = {
         summary: q("get_summary"),
         agents: by("agent"),
         daily: q("get_timeseries", { bucket: "day" }),
         hourly: q("get_timeseries", { bucket: "hour" }),
-        dailyByAgent: q("get_timeseries_by", { by: "agent" }),
-        dailyByModel: q("get_timeseries_by", { by: "model" }),
-        dailyByProject: q("get_timeseries_by", { by: project }),
-        dailyByTool: q("get_timeseries_by", { by: "tool" }),
+        dailyByAgent: mockSeriesBy("agent", days),
+        dailyByModel: mockSeriesBy("model", days),
         month: q("get_timeseries", { bucket: "day" }, { ...r.filter, from: r.monthFrom, to: undefined }),
         projects: by("project"),
-        branches: r.branchView ? by("branch") : null,
         models: by("model"),
-        activity: q("get_activity"),
-        activityDaily: q("get_activity_daily"),
+        activity: mockActivity(),
+        activityDaily: mockActivityDaily(days),
         tools: by("tool"),
         commands: by("command"),
         skills: by("skill"),
@@ -144,13 +242,18 @@ export function installMocks() {
           ? {
               summary: q("get_summary", {}, r.previous),
               daily: q("get_timeseries", { bucket: "day" }, r.previous),
-              projects: q("get_breakdown", { by: project }, r.previous),
+              projects: q("get_breakdown", { by: "project" }, r.previous),
             }
           : null,
       };
+      for (const section of r.sections) {
+        if (!Object.hasOwn(all, section)) throw new Error(`unknown variant \`${section}\``);
+      }
+      // Como el backend: omite lo que no se pide y el periodo anterior sin comparación.
+      return Object.fromEntries(r.sections.filter((k) => all[k] != null).map((k) => [k, all[k]]));
     }
     // Un filtro con `to` es el periodo anterior (comparación): cifras algo distintas.
-    const f = (a.filter ?? {}) as { from?: number; to?: number };
+    const f = (a.filter ?? {}) as Filter;
     if (f.to != null) {
       if (cmd === "get_summary")
         return {
@@ -195,25 +298,34 @@ export function installMocks() {
         const days = Math.floor((now - monthStart) / DAY) + 1;
         return Array.from({ length: days }, (_, i) => pt(monthStart + i * DAY, 1 + ((i * 37) % 11) * 0.6, 100 + (i % 5) * 20)).filter((_, i) => i % 3 !== 1);
       }
-      case "get_timeseries_by": {
-        const keys: Record<string, [string, string][]> = {
-          // Gemini con coste 0 (instalado, sin precio): como en una máquina real.
-          agent: [["claude-code", "Claude Code"], ["codex", "Codex CLI"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"]],
-          model: [["claude-fable-5-1", "claude-fable-5-1"], ["claude-opus-5-5", "claude-opus-5-5"], ["claude-sonnet-5", "claude-sonnet-5"], ["gpt-5-codex", "gpt-5-codex"]],
-          project: [["/w", "AgentBoard"], ["/t", "tuio-web"], ["/i", "infra"], ["/s", "scripts"]],
-          branch: [["main", "main"], ["feat/dashboard", "feat/dashboard"]],
-          tool: [["Bash", "Bash"], ["Read", "Read"], ["Edit", "Edit"], ["Grep", "Grep"], ["Write", "Write"]],
-        };
-        const out: { ts: number; key: string; label: string; costUsd: number; calls: number; outputTokens: number }[] = [];
-        for (let d = longHistory(f) ? history - 1 : 13; d >= 0; d--) {
-          const ts = Math.floor((now - d * DAY) / DAY) * DAY;
-          (keys[String(a.by)] ?? []).forEach(([key, label], i) => {
-            if ((d + i) % 4 === 3) return;
-            const w = 1 / (i + 1);
-            out.push({ ts, key, label, costUsd: a.by === "tool" || key === "gemini" ? 0 : (1 + ((d * 37) % 11) * 0.5) * w, calls: Math.round(80 * w) + (d % 3) * 5, outputTokens: Math.round(30000 * w) });
-          });
+      case "get_agent_groups": {
+        const agents = (handle("list_agents", {}) as AgentRow[])
+          .filter((agent) => !f.agents || f.agents.includes(agent.id));
+        if (a.group === "hour") {
+          const points = handle("get_timeseries", { ...a, bucket: "hour" }) as Point[];
+          return agents.flatMap(({ id, name }) => points
+            .filter((p) => p.ts >= (f.from ?? -Infinity) && p.ts < (f.to ?? Infinity))
+            .map(({ ts, costUsd, calls, outputTokens }) => ({ ts, costUsd, calls, outputTokens, key: id, label: name })));
         }
-        return out;
+        return Object.fromEntries(agents.map(({ id }) => {
+          const rows = handle("get_breakdown", { filter: { ...f, agents: [id] }, by: a.group }) as BreakdownRow[];
+          return [id, rows.map((r) => r.key)];
+        }));
+      }
+      case "get_today_live": {
+        const at = Number(a.at);
+        const today = new Date(at).setHours(0, 0, 0, 0);
+        const points = handle("get_timeseries", { filter: f, bucket: "hour" }) as Point[];
+        const hourly = points.filter((p) => p.ts >= today && p.ts <= at).map(({ ts, costUsd }) => ({ ts, costUsd }));
+        const session = sessions.find((s) => s.endedAt >= today && s.endedAt <= at && at - s.endedAt < 15 * 60_000
+          && (!f.agents || f.agents.includes(s.agentId)) && (!f.projects || f.projects.includes(s.projectId)));
+        return {
+          today: hourly.reduce((sum, p) => sum + p.costUsd, 0),
+          lastMinute: hourly.filter((p) => p.ts >= at - 60_000).reduce((sum, p) => sum + p.costUsd, 0),
+          lastHour: points.filter((p) => p.ts >= at - 3_600_000 && p.ts <= at).reduce((sum, p) => sum + p.costUsd, 0),
+          hourly,
+          session: session ?? null,
+        };
       }
       case "get_breakdown":
         switch (a.by) {
@@ -236,33 +348,6 @@ export function installMocks() {
           case "command": return [row("git", 0, 402, 3), row("cargo", 0, 310, 44), row("npm", 0, 280, 20), row("ls", 0, 150, 0), row("rg", 0, 62, 1)].map((r) => ({ ...r, costUsd: 0 }));
         }
         return [];
-      case "get_activity":
-        return {
-          activities: [
-            { key: "coding", costUsd: 24.3, turns: 268, editTurns: 250, oneShot: 0.96 },
-            { key: "exploration", costUsd: 14.2, turns: 31, editTurns: 0, oneShot: null },
-            { key: "testing", costUsd: 9.9, turns: 30, editTurns: 0, oneShot: null },
-            { key: "delegation", costUsd: 2.6, turns: 9, editTurns: 0, oneShot: null },
-            { key: "conversation", costUsd: 1.2, turns: 90, editTurns: 0, oneShot: null },
-            { key: "build", costUsd: 1.1, turns: 7, editTurns: 0, oneShot: null },
-            { key: "feature", costUsd: 0.9, turns: 4, editTurns: 4, oneShot: 1 },
-            { key: "debugging", costUsd: 0.8, turns: 6, editTurns: 6, oneShot: 0.83 },
-            { key: "brainstorming", costUsd: 0.6, turns: 6, editTurns: 0, oneShot: null },
-            { key: "other", costUsd: 0.4, turns: 9, editTurns: 0, oneShot: null },
-          ],
-          models: [{ model: "claude-opus-5-5", editTurns: 200, oneShot: 0.92 }, { model: "claude-fable-5-1", editTurns: 60, oneShot: 1 }],
-        };
-      case "get_activity_daily": {
-        const out = [];
-        for (let i = longHistory(f) ? history - 1 : 13; i >= 0; i--) {
-          const ts = Math.floor((now - i * DAY) / DAY) * DAY;
-          out.push({ ts, activity: "coding", costUsd: 1 + ((i * 7) % 5) * 0.5, turns: 10 });
-          out.push({ ts, activity: "exploration", costUsd: 0.4 + ((i * 3) % 4) * 0.3, turns: 3 });
-          out.push({ ts, activity: "testing", costUsd: 0.3 + (i % 3) * 0.3, turns: 2 });
-          out.push({ ts, activity: "conversation", costUsd: 0.1, turns: 4 });
-        }
-        return out;
-      }
       case "list_agents":
         return [
           { id: "claude-code", name: "Claude Code", logRoot: "~/.claude/projects", costUsd: 51.9, calls: 3460 },
@@ -276,22 +361,27 @@ export function installMocks() {
           { id: 4, name: "scripts", cwd: "/home/u/scripts", costUsd: 6.3, calls: 890 },
         ];
       case "list_prices": {
-        const overrides = new Map((mockSettings().priceOverrides as { model: string; input: number; output: number; cacheRead: number; cacheWrite: number; cacheWrite1h: number }[]).map((p) => [p.model, p]));
         const base: [string, number[] | null, number][] = [
           ["modelo-local", null, 12], ["kimi-k2", null, 148], ["claude-fable-5-1", [10, 50, 0.25, 12.5, 20], 742], ["claude-opus-5-5", [4, 20, 0.2, 5, 8], 1840],
           ["claude-sonnet-5", [2, 10, 0.2, 2.5, 4], 1210], ["claude-haiku-4-5", [1, 5, 0.1, 1.25, 2], 410], ["gpt-5-codex", [1.25, 10, 0.125, 0, 0], 320],
-          ["big-pickle", null, 40], ["gemini-3-pro", [2, 12, 0.2, 0, 0], 0], ["o3", [2, 8, 0.5, 0, 0], 0],
+          ["big-pickle", [0, 0, 0, 0, 0], 40], ["gemini-3-pro", [2, 12, 0.2, 0, 0], 0], ["o3", [2, 8, 0.5, 0, 0], 0],
           ["gpt-6.2-sol", [2, 10, 0.1, 2.5, 0], 96], ["gemini-3.8-flash", [0.75, 4.5, 0.075, 0, 0], 55], ["qwen3-coder", [0.3, 1.2, 0.03, 0, 0], 18],
+          ["llama3.1:8b", [0, 0, 0, 0, 0], 64],
         ];
-        // Modelos usados alguna vez desde OpenCode; `big-pickle` además trae su coste.
+        // Modelos usados alguna vez desde OpenCode; `big-pickle` es gratuito (OpenCode Zen).
         const fromOpencode = new Set(["big-pickle", "qwen3-coder", "claude-sonnet-5"]);
-        return base.map(([model, prices, calls]) => {
-          const o = overrides.get(model);
-          const p = o ? [o.input, o.output, o.cacheRead, o.cacheWrite, o.cacheWrite1h] : prices;
-          const source = o ? "edited" : prices ? "default" : model === "big-pickle" ? "reported" : "missing";
-          return { model, prices: p, source, calls, costUsd: p || source === "reported" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
+        // Origen de algunos modelos (en el catálogo, local o gratuito); el resto viene de LiteLLM.
+        const origins: Record<string, string> = { "gpt-6.2-sol": "snapshot", "gemini-3.8-flash": "manual", "qwen3-coder": "modelsdev", "llama3.1:8b": "local", "big-pickle": "free" };
+        // Solo los modelos usados, como el backend.
+        return base.filter(([, , calls]) => calls > 0).map(([model, prices, calls]) => {
+          const source = prices ? (origins[model] ?? "litellm") : "missing";
+          return { model, prices, source, calls, costUsd: prices && source !== "local" && source !== "free" ? calls * 0.01 : 0, opencode: fromOpencode.has(model) };
         }).sort((a, b) => Number(b.source === "missing") - Number(a.source === "missing") || b.calls - a.calls);
       }
+      case "pricing_status":
+        return { catalog: "cache", updatedAt: Date.now() - 3 * 3_600_000 };
+      case "refresh_prices":
+        return { catalog: "live", updatedAt: Date.now() };
       case "list_project_summaries":
         return mockProjects();
       case "get_project_detail": {
@@ -350,23 +440,64 @@ export function installMocks() {
       }
       case "get_data_info":
         return { firstTs: now - 42 * DAY, calls: 3792, watchedFiles: 212, lastScan: now - 60_000 };
-      case "export_data":
-        return a.format === "json" ? "[]" : "ts,iso,agent,project,branch,model,input_tokens,output_tokens,cost_usd\n";
+      case "get_git_overview":
+        return mockGitOverview();
+      case "get_github_profile":
+        return mockGithubProfile();
+      case "github_account":
+        return mockAccount();
+      case "github_login_start":
+        return { userCode: "WDJB-MJHT", verificationUri: "https://github.com/login/device", expiresAt: Date.now() + 900_000 };
+      case "github_login_wait":
+        return mockAccount();
+      case "github_login_cancel":
+      case "github_open":
+        return null;
+      case "github_logout":
+        return { revokeUrl: "https://github.com/settings/connections/applications/Ov23libfMjeskbWAXMVm" };
       case "get_settings":
         return mockSettings();
-      case "set_settings":
-        localStorage.setItem("mockSettings", JSON.stringify(a.settings));
-        return a.settings;
+      case "set_settings": {
+        const patch = { ...(a.settings as Record<string, unknown>) };
+        delete patch.githubUser;
+        delete patch.githubEmails;
+        delete patch.githubToken;
+        const saved = { ...mockSettings(), ...patch };
+        localStorage.setItem("mockSettings", JSON.stringify(saved));
+        return saved;
+      }
+      case "rebuild_status":
+        return rebuild;
+      case "sources_status":
+        return mockSourcesStatus();
+      case "rescan_sources":
+        // Como el backend: el estado nuevo llega al terminar el escaneo completo.
+        setTimeout(() => {
+          sourcesScan = Date.now();
+          void emit("sources://status", mockSourcesStatus());
+        }, 800);
+        return null;
       case "rebuild_cache":
-        // Como el backend: avisa de que pudo cambiar todo y la relectura termina un poco
-        // después con `ingest://done`.
+        // Como el backend: una sola a la vez; avisa de que pudo cambiar todo y la relectura
+        // termina un poco después con `ingest://done` y el estado «terminada».
+        if (rebuild.state === "running") return null;
+        setRebuild({ state: "running" });
         setTimeout(() => void emit("data:changed", { generation: ++generation, agents: [], days: [] }), 400);
-        setTimeout(() => void emit("ingest://done", { files: 212, lines: 0, records: 0, errors: 0, full: true }), 800);
+        setTimeout(() => {
+          void emit("ingest://done", { files: 212, lines: 0, records: 0, errors: 0, full: true });
+          setRebuild({ state: "done" });
+        }, 800);
         return null;
     }
     console.warn("mock sin implementar:", cmd, args);
     return null;
   };
+  return handle;
+}
+
+export function installMocks() {
+  const latency = mockLatency();
+  const handle = createMockHandler();
   const delayed = latency
     ? async (cmd: string, args: unknown) => {
         const out = handle(cmd, args);
@@ -383,6 +514,25 @@ export function installMocks() {
     const day = d.getFullYear() * 10_000 + (d.getMonth() + 1) * 100 + d.getDate();
     void emit("data:changed", { generation: ++generation, agents: ["claude-code"], days: [day] });
   }, 20_000);
+}
+
+/** Fin del último escaneo completo simulado. */
+let sourcesScan = now - 60_000;
+
+function mockSourcesStatus() {
+  const source = (id: string, name: string, health: string, files: number, errors = 0, unreadable = 0, lastError: string | null = null) => ({
+    id, name, health, lastScan: sourcesScan, files, errors, unreadable, lastError,
+  });
+  return {
+    sources: [
+      source("claude-code", "Claude Code", "ok", 184),
+      source("codex", "Codex CLI", "ok", 21),
+      source("opencode", "OpenCode", "warning", 1, 1, 0, "database"),
+      source("gemini", "Gemini CLI", "empty", 0),
+      source("cursor", "Cursor", "warning", 6, 0, 1),
+    ],
+    watcher: { state: "active" },
+  };
 }
 
 /** Generación de datos simulada de `data:changed`. */

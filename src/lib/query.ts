@@ -3,7 +3,9 @@
  * válida mientras no cambie la generación de los datos (avisos `data:changed`/`ingest://done`
  * y ajustes guardados). Al cambiar la generación solo se vuelven a pedir las consultas con
  * suscriptores (vistas montadas); las demás se piden al volver a suscribirse, mostrando antes
- * el dato anterior. Sin escucha del foco: recuperar la ventana no vuelve a pedir nada.
+ * el dato anterior. Sin escucha del foco: recuperar la ventana no vuelve a pedir nada. Con la
+ * ventana oculta (`setHidden(true)`) los avisos solo dejan obsoleto lo cargado: al volver a ser
+ * visible se piden una vez las consultas montadas que quedaron obsoletas.
  */
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { Filter } from "./api";
@@ -36,7 +38,16 @@ export interface QueryStore {
   setGeneration(g: number): void;
   /** Ajustes guardados: todo lo cargado queda obsoleto. */
   invalidateAll(): void;
+  /** «Reintentar»: solo `id` queda obsoleto y se vuelve a pedir si está montado. */
+  invalidate(id: string): void;
+  /** Olvida todo lo cargado (aislamiento entre tests). */
+  clear(): void;
   onGeneration(listener: () => void): () => void;
+  /** Ventana oculta: no pide nada ni avisa de la generación hasta volver a ser visible. */
+  setHidden(hidden: boolean): void;
+  /** Peticiones aún sin respuesta (indicador de actividad de la barra superior). */
+  pending(): number;
+  onPending(listener: () => void): () => void;
 }
 
 const EMPTY: QuerySnapshot = { data: undefined, error: null };
@@ -44,8 +55,17 @@ const EMPTY: QuerySnapshot = { data: undefined, error: null };
 export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 600_000 }: { now?: () => number; maxEntries?: number; staleMs?: number } = {}): QueryStore {
   const entries = new Map<string, Entry>();
   const generationListeners = new Set<() => void>();
+  const pendingListeners = new Set<() => void>();
+  let inFlight = 0;
+  const setInFlight = (n: number) => {
+    inFlight = n;
+    pendingListeners.forEach((l) => l());
+  };
   let gen = 0;
   let tick = 0;
+  let hidden = false;
+  /** Cambió la generación con la ventana oculta: falta avisar a sus oyentes. */
+  let missed = false;
 
   const fresh = (e: Entry) => e.dataGeneration === gen && now() - e.fetchedAt < staleMs;
 
@@ -55,10 +75,13 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
   };
 
   const load = (e: Entry) => {
-    if (fresh(e) || e.inflightGeneration === gen) return;
+    if (hidden || fresh(e) || e.inflightGeneration === gen) return;
     const g = gen;
     e.inflightGeneration = g;
-    e.fetcher().then(
+    setInFlight(inFlight + 1);
+    e.fetcher()
+      .finally(() => setInFlight(inFlight - 1))
+      .then(
       (data) => {
         if (e.inflightGeneration === g) e.inflightGeneration = -1;
         if (g < e.dataGeneration) return;
@@ -83,8 +106,16 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
     }
   };
 
-  const bump = () => {
+  const loadMounted = () => {
     for (const e of entries.values()) if (e.listeners.size) load(e);
+  };
+
+  const bump = () => {
+    if (hidden) {
+      missed = true;
+      return;
+    }
+    loadMounted();
     generationListeners.forEach((l) => l());
   };
 
@@ -117,6 +148,27 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
       gen += 1;
       bump();
     },
+    invalidate(id) {
+      const e = entries.get(id);
+      if (!e) return;
+      e.dataGeneration = -1;
+      e.inflightGeneration = -1;
+      if (e.listeners.size) load(e);
+    },
+    setHidden(h) {
+      const shown = hidden && !h;
+      hidden = h;
+      if (!shown) return;
+      loadMounted();
+      if (missed) generationListeners.forEach((l) => l());
+      missed = false;
+    },
+    clear: () => entries.clear(),
+    pending: () => inFlight,
+    onPending(listener) {
+      pendingListeners.add(listener);
+      return () => pendingListeners.delete(listener);
+    },
     onGeneration(listener) {
       generationListeners.add(listener);
       return () => generationListeners.delete(listener);
@@ -126,8 +178,8 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
 
 /** Clave de un filtro: campos en orden fijo; sin filtro de agentes (`*`) no es lo mismo que ninguno (`[]`). */
 export function filterKey(f: Filter): string {
-  const list = (xs?: (string | number)[]) => (xs ? `[${xs.join(",")}]` : "*");
-  return `${f.from ?? ""}|${f.to ?? ""}|${list(f.agents)}|${list(f.projects)}`;
+  const list = (xs?: (string | number)[]) => xs ?? "*";
+  return JSON.stringify([f.from ?? null, f.to ?? null, list(f.agents), list(f.projects)]);
 }
 
 /** La caché de la ventana principal. */
@@ -142,6 +194,9 @@ export function useQuery<T>(cmd: string, key: string, fetcher: () => Promise<T>,
   const read = () => store.snapshot(id) as QuerySnapshot<T>;
   return useSyncExternalStore(subscribe, read, read);
 }
+
+/** Vuelve a pedir la consulta `cmd` con clave `key` (el botón «Reintentar» de una tarjeta). */
+export const retryQuery = (cmd: string, key: string, store: QueryStore = queryStore) => store.invalidate(`${cmd}|${key}`);
 
 /** Generación de datos actual; cambia con cada aviso de datos y al guardar los ajustes. */
 export function useGeneration(store: QueryStore = queryStore): number {

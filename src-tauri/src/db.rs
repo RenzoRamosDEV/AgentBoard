@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::Duration;
 
 /// Migraciones en orden; la versión aplicada se guarda en `PRAGMA user_version`.
@@ -28,6 +28,12 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (
         11,
         include_str!("../migrations/0011_sin_llamadas_vacias.sql"),
+    ),
+    (12, include_str!("../migrations/0012_tramos_de_precio.sql")),
+    (13, include_str!("../migrations/0013_rutas_de_windows.sql")),
+    (
+        14,
+        include_str!("../migrations/0014_huella_de_archivos.sql"),
     ),
 ];
 
@@ -134,15 +140,61 @@ impl Storage {
     }
 }
 
-/// Borra la caché y sus archivos auxiliares (si no existen, nada).
-pub fn delete_cache_files(path: &Path) {
-    for suffix in ["", "-wal", "-shm"] {
-        let file = PathBuf::from(format!("{}{suffix}", path.display()));
-        if let Err(e) = std::fs::remove_file(&file) {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                tracing::warn!("agentboard: no se pudo borrar {}: {e}", file.display());
+/// Borra la caché y sus auxiliares (WAL, memoria compartida y diario) y devuelve los que siguen
+/// en disco (si no existían, nada).
+pub fn delete_cache_files(path: &Path) -> Vec<PathBuf> {
+    let left = remove_cache_files(path);
+    for file in &left {
+        tracing::warn!("agentboard: no se pudo borrar {}", file.display());
+    }
+    left
+}
+
+fn remove_cache_files(path: &Path) -> Vec<PathBuf> {
+    ["", "-wal", "-shm", "-journal"]
+        .into_iter()
+        .map(|suffix| PathBuf::from(format!("{}{suffix}", path.display())))
+        .filter(|file| {
+            let _ = std::fs::remove_file(file);
+            // Se comprueba después: en Windows un borrado aceptado puede dejar el archivo
+            // pendiente mientras otro lo tenga abierto.
+            file.try_exists().unwrap_or(true)
+        })
+        .collect()
+}
+
+/// Cada cuánto se reintenta el borrado mientras quedan lectores antiguos.
+const RETRY_DELETE: Duration = Duration::from_millis(20);
+
+/// Borra la caché cuando se suelten los lectores antiguos (`old`): Windows no deja borrar una
+/// base abierta y las consultas en curso la mantienen abierta hasta terminar. Espera como mucho
+/// `timeout`; si al vencer quedan archivos, lo registra y devuelve `false` (el siguiente arranque
+/// con «Solo memoria» los borra).
+pub fn delete_cache_files_when_released<T>(
+    path: &Path,
+    old: &std::sync::Weak<T>,
+    timeout: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let expired = std::time::Instant::now() >= deadline;
+        if old.strong_count() == 0 || expired {
+            let left = if expired {
+                delete_cache_files(path)
+            } else {
+                remove_cache_files(path)
+            };
+            if left.is_empty() {
+                return true;
+            }
+            if expired {
+                tracing::warn!(
+                    "agentboard: quedan restos de la caché en disco; se borrarán al arrancar"
+                );
+                return false;
             }
         }
+        std::thread::sleep(RETRY_DELETE);
     }
 }
 
@@ -266,7 +318,8 @@ impl Target {
     }
 }
 
-/// Abre la conexión de escritura y deja la base lista (migraciones, precios, zona, derivados).
+/// Abre la conexión de escritura y deja la base lista (migraciones, zona y derivados); los
+/// precios los materializa después `pricing::sync_prices`.
 pub fn open_writer(target: &Target) -> Result<Connection> {
     let conn = target.connect()?;
     configure_writer(&conn, matches!(target, Target::File(_)))?;
@@ -294,11 +347,15 @@ pub fn is_corruption(e: &anyhow::Error) -> bool {
     })
 }
 
-/// Conexiones de solo lectura para la interfaz, la bandeja y los avisos: no esperan al escritor
-/// (archivo en WAL: ven el último lote confirmado) o esperan como mucho a un lote (memoria
-/// compartida: `unlock_notify`), y nunca ven un lote a medias.
+/// Conexiones de solo lectura para la interfaz, la bandeja y los avisos. En WAL ven el último
+/// lote confirmado mientras el escritor trabaja, con una pausa de admisión al truncar bajo
+/// presión. En memoria compartida esperan a que se confirme el lote (`unlock_notify`).
 pub struct ReadPool {
     conns: Vec<Mutex<Connection>>,
+    // El escritor cierra la entrada antes de esperar a las consultas en curso. Así una cadena de
+    // lecturas solapadas no mantiene vivo el WAL indefinidamente.
+    admission: Mutex<()>,
+    active: RwLock<()>,
 }
 
 impl ReadPool {
@@ -314,31 +371,46 @@ impl ReadPool {
                 Ok(Mutex::new(conn))
             })
             .collect::<Result<_>>()?;
-        Ok(Self { conns })
+        Ok(Self {
+            conns,
+            admission: Mutex::new(()),
+            active: RwLock::new(()),
+        })
     }
 
     /// Ejecuta `f` con el primer lector libre o, si están todos ocupados, esperando al primero.
     pub fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        for conn in &self.conns {
-            if let Ok(guard) = conn.try_lock() {
-                return f(&guard);
-            }
-        }
-        let first = self
-            .conns
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("sin lectores"))?;
-        let guard = first
-            .lock()
-            .map_err(|e| anyhow::anyhow!("lector envenenado: {e}"))?;
+        let guard = match self.conns.iter().find_map(|conn| conn.try_lock().ok()) {
+            Some(guard) => guard,
+            None => self.conns[0]
+                .lock()
+                .map_err(|e| anyhow::anyhow!("lector envenenado: {e}"))?,
+        };
+        let admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _active = self.active.read().unwrap_or_else(|e| e.into_inner());
+        drop(admission);
         f(&guard)
+    }
+
+    /// Si el WAL alcanza el umbral entre lotes, deja terminar las consultas activas y lo trunca
+    /// antes del siguiente lote. Las consultas nuevas esperan en sus propios hilos.
+    pub fn checkpoint_under_pressure(
+        &self,
+        conn: &Connection,
+        target: &Target,
+    ) -> Result<Checkpoint> {
+        if wal_size(target) < WAL_PRESSURE_BYTES {
+            return Ok(Checkpoint::NotNeeded);
+        }
+        let _admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
+        let _quiet = self.active.write().unwrap_or_else(|e| e.into_inner());
+        truncate_wal(conn)
     }
 }
 
-/// Migraciones, precios por defecto, zona de la caché (la del sistema) y derivados pendientes.
+/// Migraciones, zona de la caché (la del sistema) y derivados pendientes.
 fn prepare(conn: &Connection) -> Result<()> {
     migrate(conn)?;
-    crate::pricing::seed_if_empty(conn)?;
     set_cache_tz(conn, &crate::tz::system_name())?;
     crate::derived::refresh(conn)?;
     Ok(())
@@ -360,8 +432,9 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
         let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "cache_size", -65_536)?;
-        // El WAL no crece sin límite (tras cada checkpoint se recorta) y el arranque siguiente no
-        // tiene que recorrer uno de decenas de MiB para recuperarlo.
+        // PASSIVE periódico en COMMIT. El límite se aplica al reutilizar el WAL, y el pool
+        // fuerza un hueco entre lecturas si los checkpoints pasivos no permiten reiniciarlo.
+        conn.pragma_update(None, "wal_autocheckpoint", 1_000)?;
         conn.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         let _: i64 = conn.query_row(&format!("PRAGMA mmap_size={MMAP_SIZE}"), [], |r| r.get(0))?;
     } else {
@@ -372,7 +445,7 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
     // que el escritor inserta sin disparadores. El escritor además rechaza él los registros de una
     // sesión inexistente (`ingest::Writer`), así que el resultado no depende de este PRAGMA.
     conn.pragma_update(None, "foreign_keys", "ON")?;
-    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.busy_timeout(WRITE_WAIT)?;
     // La ingesta reutiliza ~16 sentencias y las consultas otras tantas (rusqlite trae 16).
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
     Ok(())
@@ -380,36 +453,42 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
 
 /// Bytes del WAL que se conservan tras un checkpoint.
 const JOURNAL_SIZE_LIMIT: i64 = 8 * 1024 * 1024;
-/// Espera máxima del checkpoint `TRUNCATE` por los lectores: el escritor no se bloquea más.
-const CHECKPOINT_WAIT: Duration = Duration::from_millis(100);
+/// Umbral entre transacciones: una transacción en curso puede añadir sus propias páginas al WAL.
+const WAL_PRESSURE_BYTES: u64 = 32 * 1024 * 1024;
+const WRITE_WAIT: Duration = Duration::from_secs(5);
 
-/// Resultado de `checkpoint_if_large`.
+/// Resultado de un intento de checkpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checkpoint {
     /// En memoria o con el WAL por debajo de su límite.
     NotNeeded,
     /// WAL copiado a la base y truncado.
     Done,
-    /// Un lector lo impidió; se reintenta tras el siguiente trabajo.
+    /// Un lector lo impidió; se reintenta en el siguiente hueco.
     Busy,
 }
 
-/// Con la caché en disco y el `-wal` por encima de `JOURNAL_SIZE_LIMIT`, `wal_checkpoint(TRUNCATE)`
-/// esperando como mucho `CHECKPOINT_WAIT` a los lectores. Con un lector siempre activo el
-/// autocheckpoint (PASSIVE) no reinicia el WAL, que crece y frena las lecturas.
+/// Aprovecha el reposo del escritor para truncar el WAL grande si no hay lectores activos.
 pub fn checkpoint_if_large(conn: &Connection, target: &Target) -> Result<Checkpoint> {
-    let Target::File(path) = target else {
-        return Ok(Checkpoint::NotNeeded);
-    };
-    let wal = std::fs::metadata(format!("{}-wal", path.display())).map_or(0, |m| m.len());
-    if wal <= JOURNAL_SIZE_LIMIT as u64 {
+    if wal_size(target) <= JOURNAL_SIZE_LIMIT as u64 {
         return Ok(Checkpoint::NotNeeded);
     }
-    conn.busy_timeout(CHECKPOINT_WAIT)?;
+    truncate_wal(conn)
+}
+
+fn wal_size(target: &Target) -> u64 {
+    let Target::File(path) = target else { return 0 };
+    let mut name = path.as_os_str().to_owned();
+    name.push("-wal");
+    std::fs::metadata(name).map_or(0, |m| m.len())
+}
+
+fn truncate_wal(conn: &Connection) -> Result<Checkpoint> {
+    conn.busy_timeout(Duration::ZERO)?;
     let result = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
         r.get::<_, i64>(0)
     });
-    conn.busy_timeout(Duration::from_secs(5))?;
+    conn.busy_timeout(WRITE_WAIT)?;
     Ok(match result? {
         0 => Checkpoint::Done,
         _ => Checkpoint::Busy,
@@ -605,6 +684,7 @@ pub mod trace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn la_traza_distingue_compilar_de_reutilizar() {
@@ -629,6 +709,29 @@ mod tests {
         assert_eq!(runs.len(), 3);
         assert_eq!(runs.iter().filter(|e| e.compiled).count(), 1);
         assert!(runs[0].sql.starts_with("UPDATE settings"));
+    }
+
+    #[test]
+    fn los_precios_tienen_columnas_de_tramo_nulables() {
+        let conn = open_in_memory().unwrap();
+        let mut stmt = conn
+            .prepare("SELECT name, type, \"notnull\" FROM pragma_table_info('prices') WHERE name LIKE 'tier_%' ORDER BY cid")
+            .unwrap();
+        let columns: Vec<(String, String, bool)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let expected = [
+            ("tier_threshold", "INTEGER"),
+            ("tier_input", "REAL"),
+            ("tier_output", "REAL"),
+            ("tier_cache_read", "REAL"),
+            ("tier_cache_write", "REAL"),
+            ("tier_cache_write_1h", "REAL"),
+        ]
+        .map(|(n, t)| (n.to_string(), t.to_string(), false));
+        assert_eq!(columns, expected);
     }
 
     #[test]
@@ -981,6 +1084,102 @@ mod tests {
         assert_eq!(startup_mode(false, None), CacheMode::Memoria);
     }
 
+    fn sidecars(path: &Path) -> Vec<PathBuf> {
+        ["", "-wal", "-shm", "-journal"]
+            .iter()
+            .map(|s| PathBuf::from(format!("{}{s}", path.display())))
+            .collect()
+    }
+
+    #[test]
+    fn borrar_la_cache_quita_tambien_el_diario_y_no_deja_restos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        for file in sidecars(&path) {
+            std::fs::write(&file, b"x").unwrap();
+        }
+        assert_eq!(delete_cache_files(&path), Vec::<PathBuf>::new());
+        for file in sidecars(&path) {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        // Sin archivos no hay nada que borrar ni restos.
+        assert!(delete_cache_files(&path).is_empty());
+    }
+
+    #[test]
+    fn lo_que_no_se_puede_borrar_queda_como_resto() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        // Una carpeta con el nombre del -wal no se borra con remove_file en ningún sistema.
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        std::fs::create_dir_all(&wal).unwrap();
+        std::fs::write(&path, b"x").unwrap();
+        assert_eq!(delete_cache_files(&path), vec![wal]);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn el_borrado_espera_a_que_se_suelten_los_lectores_antiguos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let storage = Storage::open(CacheMode::Disco(path.clone())).unwrap();
+        let old = Arc::new(storage.readers(1).unwrap());
+        drop(storage);
+        let weak = Arc::downgrade(&old);
+        let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let released = released.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(150));
+                released.store(true, Ordering::SeqCst);
+                drop(old);
+            })
+        };
+        assert!(delete_cache_files_when_released(
+            &path,
+            &weak,
+            Duration::from_secs(10)
+        ));
+        assert!(released.load(Ordering::SeqCst), "esperó al lector");
+        for file in sidecars(&path) {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        reader.join().unwrap();
+    }
+
+    #[test]
+    fn el_borrado_no_espera_mas_que_su_plazo() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        let wal = PathBuf::from(format!("{}-wal", path.display()));
+        std::fs::create_dir_all(&wal).unwrap();
+        let alive = Arc::new(());
+        let start = std::time::Instant::now();
+        assert!(!delete_cache_files_when_released(
+            &path,
+            &Arc::downgrade(&alive),
+            Duration::from_millis(100)
+        ));
+        let waited = start.elapsed();
+        assert!(waited >= Duration::from_millis(100), "{waited:?}");
+        assert!(waited < Duration::from_secs(5), "{waited:?}");
+    }
+
+    #[test]
+    fn sin_lectores_vivos_se_borra_sin_esperar() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cache.sqlite");
+        std::fs::write(&path, b"x").unwrap();
+        let start = std::time::Instant::now();
+        assert!(delete_cache_files_when_released(
+            &path,
+            &std::sync::Weak::<()>::new(),
+            Duration::from_secs(10)
+        ));
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert!(!path.exists());
+    }
+
     #[test]
     fn modo_wal_en_archivo() {
         let dir = tempfile::tempdir().unwrap();
@@ -1095,6 +1294,72 @@ mod tests {
         assert_eq!(
             checkpoint_if_large(&storage.writer, &storage.target).unwrap(),
             Checkpoint::NotNeeded
+        );
+    }
+
+    #[test]
+    fn el_wal_no_se_acumula_con_trabajo_y_lectores_continuos() {
+        let (_dir, storage, path) = disk_with_junk();
+        storage.writer.execute_batch(BIG_TX).unwrap();
+        let pool = std::sync::Arc::new(storage.readers(2).unwrap());
+        let (ready, active) = std::sync::mpsc::sync_channel(0);
+        let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let reader = {
+            let pool = pool.clone();
+            let finished = finished.clone();
+            std::thread::spawn(move || {
+                pool.with(|conn| {
+                    conn.execute_batch("BEGIN")?;
+                    let _: i64 = conn.query_row("SELECT COUNT(*) FROM junk", [], |r| r.get(0))?;
+                    ready.send(())?;
+                    // La consulta solapa los lotes hasta que el escritor pide un hueco. Si no
+                    // hay coordinación, mantiene fijado el WAL durante toda la tanda.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                    while !finished.load(Ordering::Acquire) && pool.admission.try_lock().is_ok() {
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "el escritor no avanzó"
+                        );
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    conn.execute_batch("COMMIT")?;
+                    Ok(())
+                })
+                .unwrap();
+            })
+        };
+        active.recv_timeout(Duration::from_secs(5)).unwrap();
+        let mut peak = 0;
+        let mut truncated = 0;
+        for _ in 0..12 {
+            storage
+                .writer
+                .execute("UPDATE junk SET b = randomblob(65536)", [])
+                .unwrap();
+            peak = peak.max(wal_len(&path));
+            match pool
+                .checkpoint_under_pressure(&storage.writer, &storage.target)
+                .unwrap()
+            {
+                Checkpoint::Done => {
+                    assert_eq!(wal_len(&path), 0);
+                    truncated += 1;
+                }
+                Checkpoint::NotNeeded => {}
+                Checkpoint::Busy => panic!("el pool debía liberar todas sus lecturas"),
+            }
+        }
+        finished.store(true, Ordering::Release);
+        reader.join().unwrap();
+        eprintln!("WAL máximo bajo contención: {peak} bytes");
+        assert!(peak <= 48 * 1024 * 1024);
+        assert!((1..12).contains(&truncated), "{truncated} truncados");
+        assert_eq!(
+            pool.with(
+                |c| Ok(c.query_row("SELECT COUNT(*) FROM junk", [], |r| r.get::<_, i64>(0))?)
+            )
+            .unwrap(),
+            160
         );
     }
 }

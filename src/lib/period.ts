@@ -1,11 +1,11 @@
 /** Periodos del filtro, calculados en hora local. */
-export type PeriodKind = "today" | "7d" | "30d" | "60d" | "90d" | "all";
+export type PresetKind = "today" | "7d" | "30d" | "60d" | "90d" | "all";
+export type PeriodKind = PresetKind | "custom";
 
-export interface Period {
-  kind: PeriodKind;
-}
+/** Un periodo predefinido o un rango personalizado `[from, to)` en epoch ms. */
+export type Period = { kind: PresetKind } | { kind: "custom"; from: number; to: number };
 
-export const PERIODS: { kind: PeriodKind; label: string; days?: number }[] = [
+export const PERIODS: { kind: PresetKind; label: string; days?: number }[] = [
   { kind: "today", label: "Hoy", days: 1 },
   { kind: "7d", label: "7 días", days: 7 },
   { kind: "30d", label: "30 días", days: 30 },
@@ -18,6 +18,7 @@ const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDat
 const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 /** Rango `[from, to)` en epoch ms: los últimos N días incluido hoy; `undefined` = sin límite. */
 export function periodRange(p: Period, now = new Date()): { from?: number; to?: number } {
+  if (p.kind === "custom") return { from: p.from, to: p.to };
   const days = PERIODS.find((x) => x.kind === p.kind)?.days;
   if (!days) return {};
   return { from: addDays(startOfDay(now), -(days - 1)).getTime() };
@@ -41,4 +42,27 @@ export function previousRange(p: Period, now = new Date()): { from: number; to: 
   if (!days) return null;
   const start = addDays(startOfDay(now), -(days - 1));
   return { from: addDays(start, -days).getTime(), to: start.getTime() };
+}
+
+const parseDay = (s: string): Date | null => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]) ? d : null;
+};
+
+/** Rango personalizado de los días `AAAA-MM-DD` Desde y Hasta, ambos incluidos; `null` si falta uno o Desde > Hasta. */
+export function customRange(from: string, to: string): Extract<Period, { kind: "custom" }> | null {
+  const a = parseDay(from);
+  const b = parseDay(to);
+  if (!a || !b || a > b) return null;
+  return { kind: "custom", from: a.getTime(), to: addDays(b, 1).getTime() };
+}
+
+/** El periodo es válido (al leerlo de un almacenamiento). */
+export function isPeriod(x: unknown): x is Period {
+  if (!x || typeof x !== "object") return false;
+  const p = x as { kind?: unknown; from?: unknown; to?: unknown };
+  if (p.kind === "custom") return typeof p.from === "number" && typeof p.to === "number" && p.from < p.to;
+  return PERIODS.some((d) => d.kind === p.kind);
 }

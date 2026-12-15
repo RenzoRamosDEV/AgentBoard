@@ -1,7 +1,8 @@
-import { getLang, LOCALES } from "./i18n";
+import { getLang, LOCALES, t } from "./i18n";
 // Cifras al estilo $1,234.56 · 21.3K · 97.6%; los textos van en español.
 const usd2 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd4 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const usd3 = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 3, maximumFractionDigits: 3 });
 const int = new Intl.NumberFormat("en-US");
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const pct = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
@@ -9,6 +10,8 @@ const locale = () => LOCALES[getLang()];
 
 export const fmt = {
   usd: (n: number) => (n !== 0 && Math.abs(n) < 0.01 ? usd4 : usd2).format(n),
+  /** Importe pequeño con tres decimales: «$0.016». */
+  usd3: (n: number) => usd3.format(n),
   int: (n: number) => int.format(n),
   compact: (n: number) => compact.format(n),
   /** Importe corto para las marcas de un eje: «$250», «$2.50», «$1.5K», «$15K». */
@@ -17,6 +20,10 @@ export const fmt = {
   pct: (n: number) => pct.format(n),
   date: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }),
   monthYear: (ts: number) => new Date(ts).toLocaleDateString(locale(), { month: "short", year: "numeric" }),
+  monthYearLong: (ts: number) => {
+    const d = new Date(ts);
+    return `${d.toLocaleDateString(locale(), { month: "long" })} ${d.getFullYear()}`;
+  },
   dateTime: (ts: number) =>
     new Date(ts).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
   time: (ts: number) => new Date(ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }),
@@ -35,7 +42,31 @@ export const fmt = {
     const s = Math.round(ms / 1000);
     return `${Math.floor(s / 60)} m ${String(s % 60).padStart(2, "0")} s`;
   },
+  /** Tokens con unidad separada: «950», «141 k», «9.2 M», «1.5 B». */
+  tokens: (n: number) => {
+    const units: [number, string][] = [
+      [1e9, "B"],
+      [1e6, "M"],
+      [1e3, "k"],
+    ];
+    const hit = units.find(([v]) => Math.abs(n) >= v);
+    if (!hit) return int.format(n);
+    const x = n / hit[0];
+    return `${x >= 10 ? Math.round(x) : Math.round(x * 10) / 10} ${hit[1]}`;
+  },
+  /** Fecha de un commit: «hoy 20:41», «ayer 17:20» o «11 dic 12:30». */
+  commitDate: (ts: number, now = Date.now()) => {
+    const d = new Date(ts);
+    const n = new Date(now);
+    const dayStart = (x: Date, back = 0) => new Date(x.getFullYear(), x.getMonth(), x.getDate() - back).getTime();
+    const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    if (ts >= dayStart(n)) return t("hoy {hora}", { hora: hm });
+    if (ts >= dayStart(n, 1)) return t("ayer {hora}", { hora: hm });
+    return `${d.toLocaleDateString(locale(), { day: "numeric", month: "short" }).replace(".", "")} ${hm}`;
+  },
   day: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short" }),
+  /** Día de la semana corto en el idioma de la interfaz, sin el punto de pt y fr: «dom», «Sun», «dim». */
+  weekday: (ts: number) => new Date(ts).toLocaleDateString(locale(), { weekday: "short" }).replace(".", ""),
   bytes: (n: number) => {
     const units = ["B", "KB", "MB", "GB"];
     let i = 0;

@@ -2,6 +2,7 @@
 //! sus parámetros (para que la interfaz lo componga en su idioma) y un texto en español (MCP).
 
 use crate::insights::{classify_turn, shell_commands, turn_stats};
+use crate::pricing::catalog::Catalog;
 use crate::queries::{self, Filter};
 use crate::sessions;
 use anyhow::Result;
@@ -44,22 +45,28 @@ fn rank(severity: &str) -> u8 {
     }
 }
 
-/// Precio de entrada vigente (USD/M) de un modelo, si tiene.
-fn input_price(conn: &Connection, model: &str) -> Result<Option<f64>> {
-    Ok(conn
+/// Precio de entrada (USD/M) de un modelo: el materializado en `prices` o, si no se ha usado
+/// (`prices` solo guarda los modelos usados), el del catálogo.
+fn input_price(conn: &Connection, model: &str, catalog: &Catalog) -> Result<Option<f64>> {
+    let stored = conn
         .query_row(
-            "SELECT input FROM prices WHERE model = ?1 ORDER BY valid_from DESC LIMIT 1",
+            "SELECT input FROM prices WHERE model = ?1 AND valid_from = 0",
             params![model],
             |r| r.get(0),
         )
-        .optional()?)
+        .optional()?;
+    Ok(stored.or_else(|| catalog.resolve(model).map(|entry| entry.rates[0])))
 }
 
 /// Todos los avisos del filtro, del más grave al menos. `now` en epoch ms y `tz` como en `queries`.
 pub fn compute(conn: &Connection, f: &Filter, now: i64, tz: &str) -> Result<Vec<Finding>> {
     let mut out = Vec::new();
     out.extend(compactions(conn, f)?);
-    out.extend(expensive_model(conn, f)?);
+    out.extend(expensive_model(
+        conn,
+        f,
+        &crate::pricing::source::current().catalog,
+    )?);
     out.extend(tool_errors(conn, f)?);
     out.extend(spend_spike(conn, f, tz)?);
     out.extend(cache_drop(conn, f, now)?);
@@ -123,8 +130,8 @@ fn compactions(conn: &Connection, f: &Filter) -> Result<Option<Finding>> {
     )))
 }
 
-fn expensive_model(conn: &Connection, f: &Filter) -> Result<Option<Finding>> {
-    let Some(cheap) = input_price(conn, CHEAPER_MODEL)? else {
+fn expensive_model(conn: &Connection, f: &Filter, catalog: &Catalog) -> Result<Option<Finding>> {
+    let Some(cheap) = input_price(conn, CHEAPER_MODEL, catalog)? else {
         return Ok(None);
     };
     let mut by_model: HashMap<String, f64> = HashMap::new();
@@ -144,7 +151,7 @@ fn expensive_model(conn: &Connection, f: &Filter) -> Result<Option<Finding>> {
     let mut saving = 0.0;
     let mut top: Option<(String, f64)> = None;
     for (model, c) in &by_model {
-        let Some(p) = input_price(conn, model)? else {
+        let Some(p) = input_price(conn, model, catalog)? else {
             continue;
         };
         if p <= cheap {
@@ -694,7 +701,7 @@ mod tests {
     const DAY: i64 = 86_400_000;
 
     fn conn() -> Connection {
-        let c = db::open_in_memory().unwrap();
+        let c = crate::db::open_in_memory().unwrap();
         c.execute_batch(
             "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
              INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'web','/w','/w');",
@@ -727,13 +734,13 @@ mod tests {
             params![id, s, ts, model, input, cache_read, turn],
         )
         .unwrap();
-        crate::derived::refresh(c).unwrap();
+        crate::pricing::tests::sync_used_prices(c);
     }
 
     #[test]
     fn sin_avisos() {
         // Sin actividad no hay nada que contar.
-        let c = db::open_in_memory().unwrap();
+        let c = crate::db::open_in_memory().unwrap();
         assert!(compute(&c, &Filter::default(), 10_000, "UTC")
             .unwrap()
             .is_empty());
@@ -787,11 +794,72 @@ mod tests {
             0,
             Some("t1"),
         );
-        let f = expensive_model(&c, &Filter::default()).unwrap().unwrap();
+        let f = expensive_model(&c, &Filter::default(), &crate::pricing::tests::old_table())
+            .unwrap()
+            .unwrap();
         let saving = f.params["saving"].as_f64().unwrap();
         // claude-sonnet-5 = 2 USD/M → ahorro 10 × (1 − 2/5) = 6
         assert!((saving - 6.0).abs() < 1e-9, "{saving}");
         assert_eq!(f.params["model"], "claude-opus-4-5");
+    }
+
+    #[test]
+    fn modelo_caro_sin_haber_usado_el_modelo_de_referencia() {
+        // Base real: `prices` solo tiene los modelos usados, y aquí no se ha usado claude-sonnet-5.
+        let c = db::open_in_memory().unwrap();
+        c.execute_batch(
+            "INSERT INTO agents VALUES ('claude-code','Claude Code','/c',0);
+             INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'web','/w','/w');
+             INSERT INTO sessions (id,agent_id,project_id,git_branch,started_at,ended_at) VALUES ('a','claude-code',1,'main',0,0);
+             INSERT INTO turns (id, session_id, ts) VALUES ('t1','a',1000);
+             INSERT INTO tool_calls (call_id,session_id,ts,tool,turn_id) VALUES ('u1','a',1000,'Read','t1');
+             INSERT INTO calls (message_id,session_id,ts,model,input_tokens,turn_id) VALUES ('m1','a',1000,'claude-opus-4-5',2000000,'t1');",
+        )
+        .unwrap();
+        crate::pricing::sync_prices(&c, &crate::pricing::tests::old_table()).unwrap();
+        let in_prices: i64 = c
+            .query_row(
+                "SELECT COUNT(*) FROM prices WHERE model = ?1",
+                [CHEAPER_MODEL],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            in_prices, 0,
+            "el modelo de referencia no está materializado"
+        );
+        let found = compute(&c, &Filter::default(), 10_000, "UTC").unwrap();
+        let f = found
+            .iter()
+            .find(|f| f.kind == "expensive_model")
+            .expect("aviso de modelo caro");
+        let saving = f.params["saving"].as_f64().unwrap();
+        // claude-sonnet-5 = 2 USD/M en el catálogo → ahorro 10 × (1 − 2/5) = 6
+        assert!((saving - 6.0).abs() < 1e-9, "{saving}");
+    }
+
+    #[test]
+    fn precio_de_entrada_guardado_luego_catalogo_y_si_no_ninguno() {
+        let c = db::open_in_memory().unwrap();
+        c.execute_batch(
+            "INSERT INTO prices (model, valid_from, input, output) VALUES ('claude-sonnet-5', 0, 9.0, 1.0),
+                                                                         ('solo-antiguo', 5, 7.0, 1.0);",
+        )
+        .unwrap();
+        let catalog = crate::pricing::tests::old_table();
+        let price = |m: &str| input_price(&c, m, &catalog).unwrap();
+        assert_eq!(
+            price("claude-sonnet-5"),
+            Some(9.0),
+            "manda el materializado"
+        );
+        assert_eq!(
+            price("claude-opus-4-5"),
+            Some(5.0),
+            "sin fila, el del catálogo"
+        );
+        assert_eq!(price("modelo-inventado"), None);
+        assert_eq!(price("solo-antiguo"), None, "solo cuenta valid_from = 0");
     }
 
     #[test]
@@ -812,7 +880,7 @@ mod tests {
             )
             .unwrap();
         }
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         let v = tool_errors(&c, &Filter::default()).unwrap();
         assert_eq!(v.len(), 1);
         assert!((v[0].params["rate"].as_f64().unwrap() - 0.14).abs() < 1e-9);
@@ -855,7 +923,7 @@ mod tests {
         // Sin el pico, no hay aviso.
         c.execute("DELETE FROM calls WHERE message_id = 'pico'", [])
             .unwrap();
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         assert!(spend_spike(&c, &Filter::default(), "UTC")
             .unwrap()
             .is_none());
@@ -902,7 +970,7 @@ mod tests {
 
     #[test]
     fn avisos_informativos_con_datos_normales() {
-        let c = db::open_in_memory().unwrap();
+        let c = crate::db::open_in_memory().unwrap();
         testdata::seed(&c);
         // s1: web (4.5 USD) · s2: api (1 USD) · s3: web, modelo sin precio.
         let k = kinds(&c, &Filter::default());
@@ -926,7 +994,7 @@ mod tests {
 
     #[test]
     fn gravedades_ordenadas_con_good_al_final() {
-        let c = db::open_in_memory().unwrap();
+        let c = crate::db::open_in_memory().unwrap();
         testdata::seed(&c);
         // Mucha lectura de caché: el ahorro supera al coste.
         c.execute(
@@ -934,7 +1002,7 @@ mod tests {
             [],
         )
         .unwrap();
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         let all = compute(&c, &Filter::default(), 100 * DAY, "UTC").unwrap();
         assert_eq!(all.last().unwrap().severity, "good");
         assert!(all.iter().any(|x| x.kind == "cache_savings"));
@@ -961,7 +1029,7 @@ mod tests {
             )
             .unwrap();
         }
-        crate::derived::refresh(&c).unwrap();
+        crate::pricing::tests::sync_used_prices(&c);
         let cmd = shell_command_errors(&c, &Filter::default())
             .unwrap()
             .unwrap();

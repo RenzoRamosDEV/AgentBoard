@@ -1,11 +1,12 @@
 //! El Resumen en una sola petición (`snapshot::dashboard`) devuelve en cada apartado lo mismo que
-//! su consulta suelta, con el comparador del golden de consultas.
+//! su consulta suelta, con el comparador del golden de consultas; y cada apartado pedido solo,
+//! lo mismo que en el snapshot completo.
 
 #[path = "../benches/common/mod.rs"]
 mod common;
 
 use agentboard_lib::queries::{self, Filter};
-use agentboard_lib::snapshot::{self, DashboardRequest};
+use agentboard_lib::snapshot::{self, DashboardRequest, Section};
 use agentboard_lib::{db, ingest, insights};
 use rusqlite::Connection;
 use serde_json::{json, Value};
@@ -16,7 +17,7 @@ fn v<T: serde::Serialize>(x: T) -> Value {
     serde_json::to_value(x).unwrap()
 }
 
-/// Lo que devolvían los comandos sueltos que pedía `useDashboardData`.
+/// Lo que devuelven los comandos sueltos, omitiendo el periodo anterior sin comparación.
 fn separately(conn: &Connection, req: &DashboardRequest, now: i64) -> Value {
     let (f, tz) = (&req.filter, req.tz.as_str());
     let by = |k: &str| v(queries::breakdown(conn, f, k).unwrap());
@@ -26,26 +27,22 @@ fn separately(conn: &Connection, req: &DashboardRequest, now: i64) -> Value {
         to: None,
         ..f.clone()
     };
-    let project_key = if req.branch_view { "branch" } else { "project" };
     let prev = req.previous.as_ref().map(|p| {
         json!({
             "summary": v(queries::summary(conn, p, now).unwrap()),
             "daily": v(queries::timeseries(conn, p, "day", tz).unwrap()),
-            "projects": v(queries::breakdown(conn, p, project_key).unwrap()),
+            "projects": v(queries::breakdown(conn, p, "project").unwrap()),
         })
     });
-    json!({
+    let mut all = json!({
         "summary": v(queries::summary(conn, f, now).unwrap()),
         "agents": by("agent"),
         "daily": v(queries::timeseries(conn, f, "day", tz).unwrap()),
         "hourly": v(queries::timeseries(conn, f, "hour", tz).unwrap()),
         "dailyByAgent": series_by("agent"),
         "dailyByModel": series_by("model"),
-        "dailyByProject": series_by(project_key),
-        "dailyByTool": series_by("tool"),
         "month": v(queries::timeseries(conn, &month, "day", tz).unwrap()),
         "projects": by("project"),
-        "branches": if req.branch_view { by("branch") } else { Value::Null },
         "models": by("model"),
         "activity": v(insights::activity(conn, f).unwrap()),
         "activityDaily": v(insights::activity_daily(conn, f, tz).unwrap()),
@@ -55,7 +52,11 @@ fn separately(conn: &Connection, req: &DashboardRequest, now: i64) -> Value {
         "mcp": by("mcp"),
         "agentTypes": by("agent_type"),
         "prev": prev,
-    })
+    });
+    all.as_object_mut()
+        .unwrap()
+        .retain(|_, value| !value.is_null());
+    all
 }
 
 fn check_all(conn: &Connection, what: &str) {
@@ -67,25 +68,53 @@ fn check_all(conn: &Connection, what: &str) {
             to: Some(from),
             ..f.clone()
         });
-        for branch_view in [false, true] {
-            for previous in [None, previous.clone()] {
-                let req = DashboardRequest {
-                    filter: f.clone(),
-                    tz: common::TZ.to_string(),
-                    month_from: common::MONTH_START_MS,
-                    branch_view,
-                    previous,
-                };
-                let got = v(snapshot::dashboard(conn, &req, now).unwrap());
-                let expected = separately(conn, &req, now);
-                if let Err(diff) = common::compare_json(&expected, &got) {
-                    panic!("{what}, filtro {name}, ramas {branch_view}: {diff}");
-                }
-                checked += 1;
+        for previous in std::iter::once(None).chain(previous.map(Some)) {
+            let req = DashboardRequest {
+                filter: f.clone(),
+                tz: common::TZ.to_string(),
+                month_from: common::MONTH_START_MS,
+                previous,
+                sections: Section::ALL.into_iter().collect(),
+            };
+            let got = v(snapshot::dashboard(conn, &req, now).unwrap());
+            let expected = separately(conn, &req, now);
+            if let Err(diff) = common::compare_json(&expected, &got) {
+                panic!("{what}, filtro {name}: {diff}");
             }
+            check_each_section(conn, &req, now, &got, what);
+            checked += 1;
         }
     }
     assert!(checked >= 8, "{checked}");
+}
+
+/// Cada apartado pedido solo: el resultado trae solo ese apartado, igual que en el completo
+/// (o nada para el periodo anterior si el completo no trae comparación).
+fn check_each_section(
+    conn: &Connection,
+    req: &DashboardRequest,
+    now: i64,
+    full: &Value,
+    what: &str,
+) {
+    for section in Section::ALL {
+        let one = DashboardRequest {
+            sections: [section].into_iter().collect(),
+            ..req.clone()
+        };
+        let got = v(snapshot::dashboard(conn, &one, now).unwrap());
+        let key = v(section);
+        let key = key.as_str().unwrap();
+        let expected = match &full[key] {
+            Value::Null => json!({}),
+            value => json!({ key: value }),
+        };
+        // Mismas claves; los decimales, con la tolerancia del golden (las sumas de la actividad
+        // dependen del orden de un `HashMap`).
+        if let Err(diff) = common::compare_json(&expected, &got) {
+            panic!("{what}: {section:?}: {diff}");
+        }
+    }
 }
 
 fn scanned(providers: &[Box<dyn agentboard_lib::providers::Provider>]) -> Connection {

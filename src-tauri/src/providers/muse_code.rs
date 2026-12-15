@@ -1,0 +1,397 @@
+//! Muse Code (Meta, modelos Muse Spark): un `session.jsonl` por sesión en
+//! `${XDG_DATA_HOME:-~/.local/share}/muse/sessions/AAAA/MM/DD/<id>/session.jsonl`, con los
+//! subagentes en `<id>/subagent/<uuid>/session.jsonl`.
+//!
+//! **Sin verificar con un log real.** Ninguna sesión auténtica se ha leído todavía; todo lo
+//! que sigue sale de documentación y de lectores ajenos, y el lector es tolerante a propósito:
+//! un registro desconocido se ignora, un campo ausente cuenta como ausente y una línea que no
+//! es JSON cuenta como error sin cortar el archivo.
+//!
+//! Documentación oficial de Meta (<https://dev.meta.ai/docs/cookbook/deterministic-replay>):
+//! - Ruta de las sesiones en Linux y macOS (la de Windows no está documentada: se supone la
+//!   misma relativa al home, como OpenCode, y también se respeta `XDG_DATA_HOME`).
+//! - Cada línea es `{sequence, recorded_at, record_type, durability, payload_type, payload}`;
+//!   los eventos de ejecución llevan `payload.kind == "run"` y `payload.event`.
+//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens`. Se
+//!   supone, como en OpenAI, que `input_tokens` incluye lo servido desde caché.
+//! - `/quit` escribe `session.end`; `session_retention_days` borra sesiones y
+//!   `--no-session-log` no escribe nada. El formato cambió dentro de la serie 1.4.x.
+//!
+//! Lectores de terceros (agent-session-kit PR #21, deja-vu issue #4679, agent-lookout
+//! issue #71):
+//! - Otra envoltura posible: `{schema_version, id, stream: {kind, id}, sequence, recorded_at,
+//!   record_type, payload_type, payload}`. Se aceptan las dos.
+//! - `recorded_at` va en microsegundos desde la época.
+//! - Eventos: `started` (`prompt`; el único que cuenta como turno), `assistant_message_committed`,
+//!   `assistant_tool_calls_committed` (`tool_calls[].name`/`args`), `tool_result_batch_committed`
+//!   (`results[]`), `session.name.changed`, `terminal` (completed, failed o cancelled; cancelled
+//!   se guarda como interrupción), `model_completed`, `session.end` y `session.resumed`.
+//! - Proyecto: `runtime.session.metadata.workspace_root` o, si falta,
+//!   `runtime.session.route_facts.cwd`.
+//! - `retained_frame` envuelve registros en `children[].record_json`, cadenas con JSON dentro.
+//! - Una sesión viva tiene cerrojos y sockets en su carpeta y existe `session-index.db`: aquí
+//!   solo se leen los `session.jsonl`.
+//!
+//! El campo del modelo no está documentado en ningún sitio: se lee de `model`, `model_id` o
+//! `usage.model` si aparecen y, si no, la llamada queda como `muse-code-unknown`, sin precio
+//! (igual que Cursor, que tampoco apunta el modelo).
+
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
+use super::{prompt_intent, CallRec, EventRec, Provider, Record, SessionRec, ToolUseRec, TurnRec};
+use anyhow::Result;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub const UNKNOWN_MODEL: &str = "muse-code-unknown";
+
+const TARGET_KEYS: [&str; 7] = [
+    "command",
+    "cmd",
+    "file_path",
+    "path",
+    "pattern",
+    "query",
+    "url",
+];
+const WORKSPACE_ROOT: [&str; 3] = [
+    "/workspace_root",
+    "/metadata/workspace_root",
+    "/runtime/session/metadata/workspace_root",
+];
+const CWD: [&str; 3] = [
+    "/route_facts/cwd",
+    "/runtime/session/route_facts/cwd",
+    "/cwd",
+];
+
+#[derive(Default)]
+pub struct MuseCode {
+    roots: Option<Vec<PathBuf>>,
+    state: Mutex<HashMap<PathBuf, FileState>>,
+}
+
+#[derive(Default)]
+struct FileState {
+    session_id: String,
+    is_subagent: bool,
+    workspace_root: Option<String>,
+    cwd: Option<String>,
+    lines: u64,
+    turns: u32,
+    last_ts: Option<i64>,
+    model: Option<String>,
+    last_call: Option<String>,
+}
+
+impl MuseCode {
+    pub fn with_roots(roots: Vec<PathBuf>) -> Self {
+        Self {
+            roots: Some(roots),
+            state: Mutex::default(),
+        }
+    }
+}
+
+pub(crate) fn default_roots(xdg_data_home: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
+    super::unique_roots([
+        xdg_data_home.map(|d| d.join("muse").join("sessions")),
+        home.map(|h| h.join(".local").join("share").join("muse").join("sessions")),
+    ])
+}
+
+pub(crate) fn installed_with(roots: &[PathBuf], on_path: impl Fn(&str) -> bool) -> bool {
+    roots.iter().any(|r| r.is_dir()) || on_path("muse")
+}
+
+fn non_empty(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+fn first_str(v: &Value, pointers: &[&str]) -> Option<String> {
+    pointers
+        .iter()
+        .find_map(|p| v.pointer(p).and_then(non_empty))
+}
+
+fn recorded_at_ms(rec: &Value) -> Option<i64> {
+    match &rec["recorded_at"] {
+        Value::Number(n) => n.as_i64().map(|us| us / 1_000),
+        Value::String(s) => super::parse_ts(s),
+        _ => None,
+    }
+}
+
+fn tokens(usage: &Value, key: &str) -> i64 {
+    usage[key].as_i64().unwrap_or(0)
+}
+
+fn is_error(result: &Value) -> bool {
+    result["is_error"].as_bool().unwrap_or(false) || !result["error"].is_null()
+}
+
+fn call_id_of(v: &Value) -> Option<String> {
+    ["id", "call_id", "tool_call_id"]
+        .iter()
+        .find_map(|k| non_empty(&v[*k]))
+}
+
+fn target_of(args: &Value) -> Option<String> {
+    let parsed;
+    let args = match args {
+        Value::String(s) => {
+            parsed = serde_json::from_str::<Value>(s).unwrap_or(Value::Null);
+            &parsed
+        }
+        other => other,
+    };
+    TARGET_KEYS
+        .iter()
+        .find_map(|k| args[*k].as_str())
+        .map(|s| s.chars().take(500).collect())
+}
+
+impl FileState {
+    fn start(path: &Path) -> Self {
+        let dir = path.parent();
+        let session_id = dir
+            .and_then(|d| d.file_name())
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string();
+        let is_subagent = dir
+            .and_then(|d| d.parent())
+            .and_then(|d| d.file_name())
+            .is_some_and(|n| n == "subagent");
+        Self {
+            session_id,
+            is_subagent,
+            ..Self::default()
+        }
+    }
+
+    fn message_id(&self, rec: &Value) -> String {
+        match rec["sequence"].as_i64() {
+            Some(seq) => format!("{}:{seq}", self.session_id),
+            None => format!("{}:l{}", self.session_id, self.lines),
+        }
+    }
+
+    fn record(
+        &mut self,
+        rec: &Value,
+        inherited_ts: Option<i64>,
+        out: &mut Vec<Record>,
+    ) -> Result<()> {
+        let ts = recorded_at_ms(rec).or(inherited_ts).or(self.last_ts);
+        if ts.is_some() {
+            self.last_ts = ts;
+        }
+        let payload = &rec["payload"];
+        if let Some(children) = payload["children"].as_array() {
+            for child in children {
+                if let Some(child) = frame_child(child)? {
+                    self.record(&child, ts, out)?;
+                }
+            }
+            return Ok(());
+        }
+        self.note_project(payload);
+        let Some((name, data)) = run_event(payload) else {
+            return Ok(());
+        };
+        if let Some(model) = first_str(data, &["/model", "/model_id", "/usage/model"]) {
+            self.model = Some(crate::pricing::normalize_model(&model));
+        }
+        if let Some(ts) = ts {
+            self.on_event(name, data, rec, ts, out);
+        }
+        Ok(())
+    }
+
+    fn note_project(&mut self, payload: &Value) {
+        if let Some(root) = first_str(payload, &WORKSPACE_ROOT) {
+            self.workspace_root = Some(root);
+        }
+        if let Some(cwd) = first_str(payload, &CWD) {
+            self.cwd = Some(cwd);
+        }
+    }
+
+    fn on_event(&mut self, name: &str, data: &Value, rec: &Value, ts: i64, out: &mut Vec<Record>) {
+        match name {
+            "started" if !self.is_subagent => {
+                self.turns += 1;
+                out.push(Record::Turn(TurnRec {
+                    id: format!("{}:{}", self.session_id, self.turns),
+                    session_id: self.session_id.clone(),
+                    ts,
+                    intent: prompt_intent(data["prompt"].as_str().unwrap_or("")),
+                }));
+            }
+            "model_completed" => out.push(self.model_call(&data["usage"], rec, ts)),
+            "assistant_tool_calls_committed" => {
+                let message_id = self
+                    .last_call
+                    .clone()
+                    .unwrap_or_else(|| self.message_id(rec));
+                let calls = data["tool_calls"].as_array().into_iter().flatten();
+                for (i, call) in calls.enumerate().filter(|(_, c)| c.is_object()) {
+                    out.push(Record::ToolUse(ToolUseRec {
+                        call_id: call_id_of(call).unwrap_or_else(|| format!("{message_id}:{i}")),
+                        message_id: message_id.clone(),
+                        session_id: self.session_id.clone(),
+                        ts,
+                        tool: call["name"].as_str().unwrap_or("?").to_string(),
+                        target: target_of(&call["args"]),
+                        detail: None,
+                    }));
+                }
+            }
+            "tool_result_batch_committed" => {
+                let results = data["results"].as_array().into_iter().flatten();
+                out.extend(results.filter_map(|result| {
+                    Some(Record::ToolResult {
+                        call_id: call_id_of(result)?,
+                        ts,
+                        is_error: is_error(result),
+                        agent_id: None,
+                    })
+                }));
+            }
+            "terminal" if data["status"].as_str() == Some("cancelled") => {
+                out.push(Record::Event(EventRec {
+                    session_id: self.session_id.clone(),
+                    ts,
+                    kind: "interruption".into(),
+                    payload_json: None,
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    fn model_call(&mut self, usage: &Value, rec: &Value, ts: i64) -> Record {
+        let cached = tokens(usage, "cached_tokens");
+        let message_id = self.message_id(rec);
+        self.last_call = Some(message_id.clone());
+        Record::Call(CallRec {
+            message_id,
+            session_id: self.session_id.clone(),
+            ts,
+            model: self.model.clone().unwrap_or_else(|| UNKNOWN_MODEL.into()),
+            input_tokens: (tokens(usage, "input_tokens") - cached).max(0),
+            output_tokens: tokens(usage, "output_tokens"),
+            cache_read: cached,
+            is_sidechain: self.is_subagent,
+            agent_id: self.is_subagent.then(|| self.session_id.clone()),
+            ..CallRec::default()
+        })
+    }
+}
+
+/// `retained_frame`: `record_json` suele ser una cadena con JSON dentro; un objeto también vale.
+fn frame_child(child: &Value) -> Result<Option<Value>> {
+    Ok(match &child["record_json"] {
+        Value::String(s) => Some(serde_json::from_str(s)?),
+        v @ Value::Object(_) => Some(v.clone()),
+        _ => None,
+    })
+}
+
+/// Nombre y datos de un evento de ejecución: `event` puede ser el nombre (datos en el propio
+/// `payload`) o un objeto con `kind` o `type`.
+fn run_event(payload: &Value) -> Option<(&str, &Value)> {
+    if payload["kind"].as_str() != Some("run") {
+        return None;
+    }
+    match &payload["event"] {
+        Value::String(name) => Some((name, payload)),
+        event @ Value::Object(_) => event["kind"]
+            .as_str()
+            .or(event["type"].as_str())
+            .map(|name| (name, event)),
+        _ => None,
+    }
+}
+
+impl Provider for MuseCode {
+    fn id(&self) -> &'static str {
+        "muse-code"
+    }
+
+    fn name(&self) -> &'static str {
+        "Muse Code"
+    }
+
+    fn log_roots(&self) -> Vec<PathBuf> {
+        if let Some(r) = &self.roots {
+            return r.clone();
+        }
+        default_roots(super::env_path("XDG_DATA_HOME"), dirs::home_dir())
+    }
+
+    fn installed(&self) -> bool {
+        installed_with(&self.log_roots(), super::on_path)
+    }
+
+    fn matches(&self, path: &Path) -> bool {
+        path.file_name().is_some_and(|f| f == "session.jsonl")
+            && self.log_roots().iter().any(|r| path.starts_with(r))
+    }
+
+    fn knows(&self, path: &Path) -> bool {
+        self.state.lock().is_ok_and(|s| s.contains_key(path))
+    }
+
+    fn reset(&self, path: &Path) {
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(path);
+    }
+
+    fn parse_line(&self, path: &Path, line: &str) -> Result<Vec<Record>> {
+        let rec: Value = serde_json::from_str(line)?;
+        let mut states = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = states
+            .entry(path.to_path_buf())
+            .or_insert_with(|| FileState::start(path));
+        st.lines += 1;
+        if !rec.is_object() {
+            return Ok(vec![]);
+        }
+        let mut out = Vec::new();
+        st.record(&rec, None, &mut out)?;
+        let Some(ts) = out.first().map(record_ts) else {
+            return Ok(out);
+        };
+        out.insert(
+            0,
+            Record::Session(SessionRec {
+                id: st.session_id.clone(),
+                cwd: st.workspace_root.clone().or_else(|| st.cwd.clone()),
+                git_branch: None,
+                ts,
+                is_subagent: st.is_subagent,
+            }),
+        );
+        Ok(out)
+    }
+}
+
+fn record_ts(r: &Record) -> i64 {
+    match r {
+        Record::Session(s) => s.ts,
+        Record::Call(c) => c.ts,
+        Record::ToolUse(t) => t.ts,
+        Record::ToolResult { ts, .. } => *ts,
+        Record::Event(e) => e.ts,
+        Record::Turn(t) => t.ts,
+    }
+}
+
+#[cfg(test)]
+mod tests;

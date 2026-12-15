@@ -7,6 +7,7 @@ const KNOWN: Record<string, { mono: string; color: string }> = {
   gemini: { mono: "GM", color: "var(--agent-gemini)" },
   opencode: { mono: "OC", color: "var(--agent-opencode)" },
   cursor: { mono: "CR", color: "var(--agent-cursor)" },
+  "muse-code": { mono: "MC", color: "var(--agent-muse-code)" },
 };
 
 export const agentStyle = (id: string) => KNOWN[id] ?? { mono: id.slice(0, 2).toUpperCase(), color: "var(--agent-unknown)" };

@@ -2,7 +2,7 @@
 
 AgentBoard es una aplicación de escritorio de **código abierto** que muestra qué hacen los
 agentes de código de una persona —Claude Code, Codex CLI, GitHub Copilot CLI, Cursor CLI,
-Gemini CLI y OpenCode— y cuánto cuestan, leyendo los registros que esos agentes ya dejan en
+Gemini CLI, Muse Code y OpenCode— y cuánto cuestan, leyendo los registros que esos agentes ya dejan en
 el ordenador.
 
 El proyecto nace de una idea sencilla: los agentes de código generan mucha actividad (llamadas,

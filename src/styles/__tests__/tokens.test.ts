@@ -20,7 +20,7 @@ const D1 = `
   --heat-3:color-mix(in srgb, var(--accent) 82%, var(--surface-2));
   --heat-4:var(--accent);
   --cat-1:#c9a3e6; --cat-2:#7cc4b4; --cat-3:#8fb0e8; --cat-4:#e6c27a; --cat-5:#e89a9a; --cat-6:#a8c97f; --cat-7:#9aa3ad; --cat-8:#d4a5c4;
-  --agent-claude-code:#d97757; --agent-codex:#4c8df6; --agent-copilot:#d96bc0; --agent-gemini:#8e7cff; --agent-opencode:#c9c9cf; --agent-cursor:#9fb1c7; --agent-unknown:var(--cat-7);
+  --agent-claude-code:#d97757; --agent-codex:#4c8df6; --agent-copilot:#d96bc0; --agent-gemini:#8e7cff; --agent-opencode:#c9c9cf; --agent-cursor:#9fb1c7; --agent-muse-code:#23b5d3; --agent-unknown:var(--cat-7);
   --success:#4cc38a; --warning:#e5b546; --error:#f07272; --info:#8fb0e8;
   --font-sans:"Geist Sans", "Geist", system-ui, sans-serif; --font-mono:"Geist Mono", ui-monospace, monospace;
   --fs-axis:11px; --fs-label:12px; --fs-small:12.5px; --fs-body:13px; --fs-nav:13.5px; --fs-card-title:14px;

@@ -6,7 +6,7 @@
 
 **El panel de coste y actividad de tus agentes de código, en local.**
 
-Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini y OpenCode
+Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini, Muse Code y OpenCode
 —y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Tus datos no salen de la
 máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo si conectas tu cuenta de GitHub, las del inicio de sesión y las de tu perfil (ver [Peticiones de red](#peticiones-de-red)).
 
@@ -28,7 +28,7 @@ máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuar
 
 ## Qué es
 
-Los agentes de código —Claude Code, Codex, Copilot, Cursor, Gemini, OpenCode— generan mucha
+Los agentes de código —Claude Code, Codex, Copilot, Cursor, Gemini, Muse Code, OpenCode— generan mucha
 actividad: llamadas al modelo, tokens, sesiones, herramientas y comandos, y con ello un gasto
 que normalmente queda **repartido, opaco y encerrado en cada herramienta**. No hay un sitio que
 responda de un vistazo *cuánto llevo gastado este mes*, *qué modelo me sale más caro* o *en qué
@@ -200,6 +200,7 @@ Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRI
 | GitHub Copilot CLI | `~/.copilot/session-state/*/events.jsonl` (o `$COPILOT_HOME`) |
 | Cursor CLI | `~/.cursor/projects/*/agent-transcripts/*/*.jsonl` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.jsonl` (o `$GEMINI_CLI_HOME`) |
+| Muse Code (Meta) | `~/.local/share/muse/sessions/AAAA/MM/DD/<id>/session.jsonl` y sus `subagent/*/session.jsonl` (o `$XDG_DATA_HOME/muse/sessions`); en Windows se busca en `%USERPROFILE%\.local\share\muse\sessions` (ruta no documentada por Meta). Si el log no trae el modelo, las llamadas quedan como `muse-code-unknown`, sin precio |
 | OpenCode | `opencode.db` en la carpeta de datos de OpenCode: `~/.local/share/opencode/` (Linux), `~/Library/Application Support/opencode/` (macOS), `%APPDATA%\opencode\` (Windows) |
 
 Un agente aparece en la lista si está instalado, aunque aún no tenga sesiones; sus datos salen

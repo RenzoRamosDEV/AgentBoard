@@ -22,7 +22,7 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Shell Commands** | Comandos de shell más ejecutados. |
 | **Skills & Agents** | Skills y subagentes invocados. |
 | **MCP Servers** | Servidores MCP usados y su actividad. |
-| **Agent Types** | Subagentes de todos los agentes (Claude Code, Codex, Gemini, OpenCode, Cursor…), por agente y tipo, con su coste. |
+| **Agent Types** | Subagentes de todos los agentes (Claude Code, Codex, Gemini, OpenCode, Cursor, Muse Code…), por agente y tipo, con su coste. |
 | **Precios y presupuestos** | Precios por modelo de solo lectura, sacados del catálogo de LiteLLM (origen: LiteLLM, snapshot, manual, models.dev, local gratis, coste del agente o falta precio), agrupados en secciones plegables (Claude, GPT, OpenCode y Otros) y ordenados por familia y versión, con los que no tienen precio arriba; estado del catálogo (en vivo, en caché o integrado, con su fecha) y botón «Actualizar precios». Presupuestos mensual, diario y por proyecto o agente con su progreso. |
 
 ## Hoy en directo

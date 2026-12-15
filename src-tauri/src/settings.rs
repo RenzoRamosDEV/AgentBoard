@@ -1145,7 +1145,34 @@ mod tests {
     #[test]
     fn si_no_se_puede_escribir_la_semilla_la_sesion_sigue_en_gris_piedra() {
         let i = install();
-        create(i.settings.parent().unwrap(), "no es una carpeta");
+        let dir = i.settings.parent().unwrap();
+        // En Windows un archivo en lugar de la carpeta hace que `try_exists` dé `Ok(false)` y la
+        // escritura falle. En Unix daría `ENOTDIR`, así que se usa una carpeta sin escritura.
+        #[cfg(windows)]
+        create(dir, "no es una carpeta");
+        #[cfg(unix)]
+        let _restore = {
+            use std::os::unix::fs::PermissionsExt;
+
+            struct Restore<'a>(&'a Path);
+            impl Drop for Restore<'_> {
+                fn drop(&mut self) {
+                    let _ =
+                        std::fs::set_permissions(self.0, std::fs::Permissions::from_mode(0o755));
+                }
+            }
+
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let restore = Restore(dir);
+            // Como root los permisos no impiden escribir y la prueba no demostraría nada.
+            let probe = dir.join("sonda");
+            if std::fs::write(&probe, "").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                return;
+            }
+            restore
+        };
         assert_eq!(
             look(&load_at_startup(&i.settings, Some(&i.data))),
             ("piedra", "#ffffff")

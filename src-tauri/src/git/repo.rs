@@ -54,7 +54,7 @@ pub(super) struct Commit {
     pub branch: Option<String>,
 }
 
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct Repo {
     pub default_branch: Option<String>,
     pub branches: Vec<LocalBranch>,

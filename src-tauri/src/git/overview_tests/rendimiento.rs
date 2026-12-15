@@ -38,22 +38,22 @@ fn golden_world() -> (World, FakeGit) {
     w.session_call("s6", "claude-code", 4, None, NOW - DAY, 9.0);
     w.session_call("s7", "claude-code", 5, None, NOW - DAY, 1.0);
     w.session_call("s8", "claude-code", 6, None, NOW - DAY, 1.0);
-    let git = RepoGit::new(&atlas)
-        .branch("feat/a", NOW - 3 * DAY)
-        .branch("feat/b", NOW - HOUR)
-        .branch("spike/old", NOW - 40 * DAY)
-        .merged("feat/a")
-        .commit("a1", NOW - 10 * DAY, Some("feat/a"))
-        .commit_after("a2", NOW - 3 * DAY, "a1", Some("feat/a"))
-        .commit_after("b1", NOW - HOUR, "p0", Some("feat/b"))
-        .commit("o1", NOW - 41 * DAY, Some("spike/old"))
-        .commit("m1", NOW - 2 * DAY, Some("main"))
-        .fake(FakeGit::default());
-    let git = with_parents(git, &atlas, &[("p0", NOW - 5 * DAY)]).with(
-        &sub,
-        IS_REPO,
-        Ok(format!("true\n{atlas}\n")),
-    );
+    // Como con git real, leer el repo desde su subcarpeta da lo mismo que desde su raíz.
+    let git = [&atlas, &sub].iter().fold(FakeGit::default(), |git, root| {
+        let git = RepoGit::new(root)
+            .branch("feat/a", NOW - 3 * DAY)
+            .branch("feat/b", NOW - HOUR)
+            .branch("spike/old", NOW - 40 * DAY)
+            .merged("feat/a")
+            .commit("a1", NOW - 10 * DAY, Some("feat/a"))
+            .commit_after("a2", NOW - 3 * DAY, "a1", Some("feat/a"))
+            .commit_after("b1", NOW - HOUR, "p0", Some("feat/b"))
+            .commit("o1", NOW - 41 * DAY, Some("spike/old"))
+            .commit("m1", NOW - 2 * DAY, Some("main"))
+            .fake(git);
+        with_parents(git, root, &[("p0", NOW - 5 * DAY)])
+    });
+    let git = git.with(&sub, IS_REPO, Ok(format!("true\n{atlas}\n")));
     let git = RepoGit::new(&beta)
         .branch("fix/x", NOW - DAY)
         .commit("x1", NOW - DAY, Some("fix/x"))
@@ -140,4 +140,385 @@ fn las_llamadas_a_git_por_repo_no_dependen_del_numero_de_ramas() {
     let calls: Vec<usize> = [1, 2, 60].map(calls_with_branches).to_vec();
     assert_eq!(calls, vec![calls[0]; 3]);
     assert!(calls[0] <= 7, "{calls:?}");
+}
+
+fn unlimited() -> Budget {
+    Budget::new(Box::new(|| Duration::ZERO), Duration::MAX)
+}
+
+/// Informe con `workers` hilos y, si se da, la caché de repos.
+fn fast(
+    w: &World,
+    git: &dyn GitCli,
+    filter: &Filter,
+    workers: usize,
+    cache: Option<&RepoCache>,
+) -> GitOverview {
+    fast_with(w, git, filter, &[OWN], workers, cache, &unlimited())
+}
+
+fn fast_with(
+    w: &World,
+    git: &dyn GitCli,
+    filter: &Filter,
+    emails: &[&str],
+    workers: usize,
+    cache: Option<&RepoCache>,
+    budget: &Budget,
+) -> GitOverview {
+    let emails: Vec<String> = emails.iter().map(|e| e.to_string()).collect();
+    let options = Options {
+        budget,
+        workers,
+        cache,
+    };
+    overview_with(&w.conn, git, filter, &emails, "UTC", NOW, &options).unwrap()
+}
+
+/// Carpeta `.git` mínima en `root`: `HEAD` y la rama `main`.
+fn fake_git_dir(root: &str) -> std::path::PathBuf {
+    let git_dir = Path::new(root).join(".git");
+    std::fs::create_dir_all(git_dir.join("refs/heads")).unwrap();
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+    std::fs::write(git_dir.join("refs/heads/main"), "aaa\n").unwrap();
+    git_dir
+}
+
+#[test]
+fn en_paralelo_el_informe_coincide_con_la_referencia() {
+    for workers in [1, 2, 4] {
+        assert_golden(&golden_report(|w, git, f| fast(w, git, f, workers, None)));
+    }
+}
+
+#[test]
+fn con_cache_fria_y_caliente_el_informe_coincide_con_la_referencia() {
+    let report = |w: &World, git: &FakeGit, f: &Filter| {
+        for name in ["atlas", "beta", "roto"] {
+            fake_git_dir(&w.root(name));
+        }
+        let cache = RepoCache::default();
+        let cold = fast(w, git, f, 4, Some(&cache));
+        let warm = fast(w, git, f, 4, Some(&cache));
+        assert_eq!(cold, warm);
+        warm
+    };
+    assert_golden(&golden_report(report));
+}
+
+/// Git que tarda `delay` en cada invocación y anota el máximo de invocaciones simultáneas.
+struct ConcurrentGit {
+    inner: FakeGit,
+    delay: Duration,
+    running: std::sync::atomic::AtomicUsize,
+    peak: std::sync::atomic::AtomicUsize,
+}
+
+impl GitCli for ConcurrentGit {
+    fn run(&self, repo: &Path, args: &[&str]) -> Result<String, GitError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.running.fetch_add(1, SeqCst) + 1;
+        self.peak.fetch_max(now, SeqCst);
+        std::thread::sleep(self.delay);
+        self.running.fetch_sub(1, SeqCst);
+        self.inner.run(repo, args)
+    }
+}
+
+fn many_repos(w: &World, n: usize) -> FakeGit {
+    (0..n).fold(FakeGit::default(), |git, i| {
+        let name = format!("r{i}");
+        let root = w.root(&name);
+        w.active_project(i as i64 + 1, &name, &root);
+        git_repo(git, &root)
+    })
+}
+
+#[test]
+fn los_repos_se_leen_a_la_vez_sin_pasar_del_numero_de_hilos() {
+    for (workers, peak) in [(1, 1), (3, 3)] {
+        let w = World::new();
+        let git = ConcurrentGit {
+            inner: many_repos(&w, 6),
+            delay: Duration::from_millis(15),
+            running: Default::default(),
+            peak: Default::default(),
+        };
+        let o = fast(&w, &git, &Filter::default(), workers, None);
+        assert_eq!(o.repos, 6);
+        assert_eq!(git.peak.into_inner(), peak, "{workers} hilos");
+    }
+}
+
+#[test]
+fn en_paralelo_sin_git_instalado_el_resumen_lo_indica() {
+    let w = World::new();
+    let git = many_repos(&w, 4);
+    let roots: Vec<String> = (0..4).map(|i| w.root(&format!("r{i}"))).collect();
+    let git = roots.iter().fold(git, |git, root| {
+        git.with(root, IS_REPO, Err(GitError::NotInstalled))
+    });
+    let o = fast(&w, &git, &Filter::default(), 4, None);
+    assert_eq!(
+        o,
+        GitOverview {
+            git_available: false,
+            ..GitOverview::empty()
+        }
+    );
+}
+
+#[test]
+fn en_paralelo_con_el_plazo_agotado_quedan_todos_sin_leer_en_orden() {
+    let w = World::new();
+    let git = many_repos(&w, 5);
+    let spent = Budget::new(Box::new(|| Duration::ZERO), Duration::ZERO);
+    let o = fast_with(&w, &git, &Filter::default(), &[OWN], 4, None, &spent);
+    assert_eq!(o.unread, ["r0", "r1", "r2", "r3", "r4"]);
+    assert!(git.calls().is_empty());
+}
+
+/// Repo leído con caché: mundo, raíz, carpeta `.git`, git y caché ya caliente.
+fn cached_repo() -> (World, String, std::path::PathBuf, FakeGit, RepoCache) {
+    let w = World::new();
+    let root = w.root("r");
+    w.active_project(1, "r", &root);
+    let git_dir = fake_git_dir(&root);
+    let git = RepoGit::new(&root)
+        .branch("feat/a", NOW)
+        .commit("c1", NOW - HOUR, Some("feat/a"))
+        .fake(FakeGit::default());
+    let cache = RepoCache::default();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    (w, root, git_dir, git, cache)
+}
+
+#[test]
+fn con_la_cache_caliente_y_el_repo_sin_cambios_no_se_lanza_git() {
+    let (w, _, _, git, cache) = cached_repo();
+    let before = git.calls().len();
+    let o = fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    assert_eq!(git.calls().len(), before);
+    assert_eq!(o, w.overview(&git, &Filter::default()));
+}
+
+#[test]
+fn cualquier_cambio_de_refs_o_head_vuelve_a_lanzar_git() {
+    type Change = (&'static str, fn(&Path));
+    let changes: [Change; 6] = [
+        ("HEAD", |d| {
+            std::fs::write(d.join("HEAD"), "ref: refs/heads/feat/a\n").unwrap()
+        }),
+        ("rama", |d| {
+            std::fs::write(d.join("refs/heads/main"), "bbbb\n").unwrap()
+        }),
+        ("rama anidada nueva", |d| {
+            std::fs::create_dir_all(d.join("refs/heads/feat")).unwrap();
+            std::fs::write(d.join("refs/heads/feat/a"), "ccc\n").unwrap()
+        }),
+        ("rama borrada", |d| {
+            std::fs::remove_file(d.join("refs/heads/main")).unwrap()
+        }),
+        ("packed-refs", |d| {
+            std::fs::write(d.join("packed-refs"), "ddd refs/heads/x\n").unwrap()
+        }),
+        ("origin/HEAD", |d| {
+            std::fs::create_dir_all(d.join("refs/remotes/origin")).unwrap();
+            std::fs::write(
+                d.join("refs/remotes/origin/HEAD"),
+                "ref: refs/remotes/origin/main\n",
+            )
+            .unwrap()
+        }),
+    ];
+    for (name, change) in changes {
+        let (w, root, git_dir, git, cache) = cached_repo();
+        change(&git_dir);
+        let before = git.calls().len();
+        fast(&w, &git, &Filter::default(), 2, Some(&cache));
+        let relaunched = git.calls()[before..]
+            .iter()
+            .filter(|(r, _)| r == &root)
+            .count();
+        assert!(relaunched > 0, "{name}");
+    }
+}
+
+#[test]
+fn un_cambio_en_una_rama_anidada_existente_vuelve_a_lanzar_git() {
+    let (w, root, git_dir, git, _) = cached_repo();
+    std::fs::create_dir_all(git_dir.join("refs/heads/feat")).unwrap();
+    std::fs::write(git_dir.join("refs/heads/feat/a"), "ccc\n").unwrap();
+    let cache = RepoCache::default();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    std::fs::write(git_dir.join("refs/heads/feat/a"), "cccc\n").unwrap();
+    let before = git.calls().len();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    assert!(git.calls()[before..].iter().any(|(r, _)| r == &root));
+}
+
+#[test]
+fn otro_periodo_u_otros_emails_no_usan_la_cache_del_anterior() {
+    let week = Filter {
+        from: Some(NOW - 7 * DAY),
+        ..Filter::default()
+    };
+    let until = Filter {
+        to: Some(NOW + DAY),
+        ..Filter::default()
+    };
+    let (w, root, _, git, cache) = cached_repo();
+    let git = git
+        .with(&root, &strs(&log_args(&week)), Ok(String::new()))
+        .with(&root, &strs(&log_args(&until)), Ok(String::new()));
+    for (filter, emails) in [
+        (&week, &[OWN][..]),
+        (&until, &[OWN]),
+        (&Filter::default(), &["otro@x.com"]),
+    ] {
+        let before = git.calls().len();
+        let o = fast_with(&w, &git, filter, emails, 2, Some(&cache), &unlimited());
+        assert!(git.calls().len() > before, "{filter:?} {emails:?}");
+        let emails: Vec<String> = emails.iter().map(|e| e.to_string()).collect();
+        assert_eq!(
+            o,
+            overview(&w.conn, &git, filter, &emails, "UTC", NOW).unwrap()
+        );
+    }
+}
+
+#[test]
+fn sin_carpeta_git_o_con_error_no_se_guarda_en_cache() {
+    let w = World::new();
+    let (plain, roto) = (w.root("sin-git"), w.root("roto"));
+    w.active_project(1, "sin-git", &plain);
+    w.active_project(2, "roto", &roto);
+    fake_git_dir(&roto);
+    let git = git_repo(git_repo(FakeGit::default(), &plain), &roto).with(
+        &roto,
+        REFS,
+        Err(GitError::Failed("fatal: x".into())),
+    );
+    let cache = RepoCache::default();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    let before = git.calls().len();
+    let o = fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    let again: HashSet<String> = git.calls()[before..]
+        .iter()
+        .map(|(r, _)| r.clone())
+        .collect();
+    assert_eq!(again, [plain, roto].into_iter().collect());
+    assert_eq!(o.skipped.len(), 1);
+}
+
+#[test]
+fn un_arbol_de_trabajo_enlazado_se_invalida_con_las_refs_comunes() {
+    let w = World::new();
+    let main = w.root("main");
+    let linked = w.root("linked");
+    w.active_project(1, "linked", &linked);
+    let common = fake_git_dir(&main);
+    let own = common.join("worktrees/linked");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("HEAD"), "ref: refs/heads/feat/a\n").unwrap();
+    std::fs::write(own.join("commondir"), "../..\n").unwrap();
+    std::fs::write(
+        Path::new(&linked).join(".git"),
+        format!("gitdir: {}\n", own.display()),
+    )
+    .unwrap();
+    let git = git_repo(FakeGit::default(), &linked);
+    let cache = RepoCache::default();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    let before = git.calls().len();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    assert_eq!(git.calls().len(), before, "sin cambios");
+    std::fs::write(common.join("refs/heads/main"), "otro hash\n").unwrap();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    assert!(git.calls().len() > before, "rama común cambiada");
+}
+
+#[test]
+fn la_cache_llena_se_vacia_antes_de_guardar_otro_repo() {
+    for (capacity, relaunched) in [(1, true), (2, false)] {
+        let w = World::new();
+        let git = many_repos(&w, 2);
+        for i in 0..2 {
+            fake_git_dir(&w.root(&format!("r{i}")));
+        }
+        let cache = RepoCache::with_capacity(capacity);
+        fast(&w, &git, &Filter::default(), 1, Some(&cache));
+        let before = git.calls().len();
+        fast(&w, &git, &Filter::default(), 1, Some(&cache));
+        assert_eq!(git.calls().len() > before, relaunched, "{capacity}");
+    }
+}
+
+#[test]
+fn una_subcarpeta_que_pasa_a_tener_su_propio_git_vuelve_a_preguntar_a_git() {
+    let w = World::new();
+    let (top, sub) = (w.root("mono"), w.root("mono/pkg"));
+    w.active_project(1, "pkg", &sub);
+    fake_git_dir(&top);
+    let git = git_repo(FakeGit::default(), &top).with(&sub, IS_REPO, Ok(format!("true\n{top}\n")));
+    let cache = RepoCache::default();
+    fast(&w, &git, &Filter::default(), 1, Some(&cache));
+    fake_git_dir(&sub);
+    let before = git.calls().len();
+    fast(&w, &git, &Filter::default(), 1, Some(&cache));
+    assert!(git.calls()[before..]
+        .iter()
+        .any(|(r, a)| r == &sub && a == &strs_vec(IS_REPO)));
+}
+
+#[test]
+fn si_falla_la_lectura_desde_una_carpeta_la_siguiente_del_mismo_repo_lo_intenta() {
+    let w = World::new();
+    let (top, sub) = (w.root("mono"), w.root("mono/pkg"));
+    w.active_project(1, "mono", &top);
+    w.active_project(2, "pkg", &sub);
+    let git = git_repo(git_repo(FakeGit::default(), &top), &sub)
+        .with(&top, REFS, Err(GitError::Failed("fatal: x".into())))
+        .with(&sub, IS_REPO, Ok(format!("true\n{top}\n")));
+    let o = fast(&w, &git, &Filter::default(), 1, None);
+    assert_eq!(o.repos, 1);
+    assert_eq!(
+        o.skipped,
+        vec![SkippedRepo {
+            project: "mono".into(),
+            reason: "fatal: x".into()
+        }]
+    );
+}
+
+#[test]
+fn el_mismo_tamano_o_la_misma_fecha_no_bastan_para_dar_el_repo_por_igual() {
+    let (w, root, git_dir, git, cache) = cached_repo();
+    let main = git_dir.join("refs/heads/main");
+    let modified = std::fs::metadata(&main).unwrap().modified().unwrap();
+    std::fs::write(&main, "otro hash mas largo\n").unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&main)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let before = git.calls().len();
+    fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    assert!(git.calls()[before..].iter().any(|(r, _)| r == &root));
+}
+
+#[test]
+fn los_mismos_emails_en_otro_orden_usan_la_cache() {
+    let emails: Vec<String> = (0..8).map(|i| format!("yo{i}@x.com")).collect();
+    let mut emails: Vec<&str> = emails.iter().map(String::as_str).collect();
+    emails.push(OWN);
+    let (w, _, _, git, _) = cached_repo();
+    let cache = RepoCache::default();
+    let filter = Filter::default();
+    fast_with(&w, &git, &filter, &emails, 2, Some(&cache), &unlimited());
+    let before = git.calls().len();
+    emails.reverse();
+    fast_with(&w, &git, &filter, &emails, 2, Some(&cache), &unlimited());
+    assert_eq!(git.calls().len(), before);
 }

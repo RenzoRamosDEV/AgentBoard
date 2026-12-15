@@ -2,6 +2,7 @@
 //! `git` en modo solo lectura (`GitCli`) y relaciona sus commits y ramas con las llamadas de las
 //! sesiones.
 
+mod cache;
 mod cli;
 #[cfg(test)]
 mod overview_tests;
@@ -9,6 +10,7 @@ mod process;
 mod repo;
 mod report;
 
+pub use cache::RepoCache;
 #[cfg(test)]
 pub(crate) use cli::FakeGit;
 pub use cli::{GitCli, GitError};
@@ -20,6 +22,8 @@ use rusqlite::{params_from_iter, Connection};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -245,28 +249,174 @@ fn merged_branch_costs(
     Ok(costs)
 }
 
-/// Qué es la carpeta de un candidato para git.
-enum Lookup {
+/// Resultado de leer la carpeta de un candidato.
+enum Outcome {
+    Unread,
     NotRepo,
-    /// Otra carpeta del repo leído en esa posición.
-    Known(usize),
     Read(String, repo::Repo),
+    /// Carpeta de un repo que lee otro candidato.
+    Known(String),
+    Failed(GitError),
 }
 
-fn lookup(
-    git: &dyn GitCli,
-    root: &Path,
-    filter: &Filter,
-    own: &HashSet<String>,
-    known: &HashMap<String, usize>,
-) -> Result<Lookup, GitError> {
-    let Some(toplevel) = repo::toplevel(git, root)? else {
-        return Ok(Lookup::NotRepo);
-    };
-    if let Some(&i) = known.get(&toplevel) {
-        return Ok(Lookup::Known(i));
+/// Lo que comparten los hilos que leen los candidatos.
+struct Shared<'a> {
+    git: &'a dyn GitCli,
+    filter: &'a Filter,
+    own: &'a HashSet<String>,
+    cache: Option<&'a RepoCache>,
+    /// Carpetas raíz que ya lee algún candidato.
+    claimed: Mutex<HashSet<String>>,
+}
+
+impl Shared<'_> {
+    fn claim(&self, toplevel: &str) -> bool {
+        self.claimed.lock().unwrap().insert(toplevel.to_string())
     }
-    Ok(Lookup::Read(toplevel, repo::read(git, root, filter, own)?))
+
+    fn toplevel(&self, root: &str) -> Result<Option<String>, GitError> {
+        if let Some(toplevel) = self.cache.and_then(|c| c.toplevel(root)) {
+            return Ok(Some(toplevel));
+        }
+        let toplevel = repo::toplevel(self.git, Path::new(root))?;
+        if let (Some(cache), Some(toplevel)) = (self.cache, &toplevel) {
+            cache.remember_toplevel(root, toplevel);
+        }
+        Ok(toplevel)
+    }
+
+    fn read(&self, root: &str) -> Outcome {
+        let toplevel = match self.toplevel(root) {
+            Ok(Some(toplevel)) => toplevel,
+            Ok(None) => return Outcome::NotRepo,
+            Err(e) => return Outcome::Failed(e),
+        };
+        if !self.claim(&toplevel) {
+            return Outcome::Known(toplevel);
+        }
+        let key = cache::Key::new(&toplevel, self.filter, self.own);
+        if let Some(repo) = self.cache.and_then(|c| c.repo(&key)) {
+            return Outcome::Read(toplevel, repo);
+        }
+        let fingerprint = self
+            .cache
+            .and_then(|_| cache::fingerprint(Path::new(&toplevel)));
+        match repo::read(self.git, Path::new(root), self.filter, self.own) {
+            Ok(repo) => {
+                if let (Some(cache), Some(fingerprint)) = (self.cache, fingerprint) {
+                    cache.put(key, fingerprint, repo.clone());
+                }
+                Outcome::Read(toplevel, repo)
+            }
+            Err(e) => {
+                // Otra carpeta del mismo repo puede volver a intentarlo, como en serie.
+                self.claimed.lock().unwrap().remove(&toplevel);
+                Outcome::Failed(e)
+            }
+        }
+    }
+}
+
+/// Lee los candidatos con `workers` hilos, en el orden de la lista; desde que se agota el plazo
+/// o falta git, los que quedan salen sin leer.
+fn read_all(
+    shared: &Shared,
+    candidates: &[Candidate],
+    workers: usize,
+    budget: &Budget,
+) -> Vec<Outcome> {
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let outcomes: Vec<Mutex<Option<Outcome>>> =
+        candidates.iter().map(|_| Mutex::new(None)).collect();
+    let work = || loop {
+        let i = next.fetch_add(1, Ordering::SeqCst);
+        let Some(candidate) = candidates.get(i) else {
+            break;
+        };
+        let outcome = if stop.load(Ordering::SeqCst) || budget.exhausted() {
+            Outcome::Unread
+        } else {
+            shared.read(&candidate.root)
+        };
+        if matches!(outcome, Outcome::Failed(GitError::NotInstalled)) {
+            stop.store(true, Ordering::SeqCst);
+        }
+        *outcomes[i].lock().unwrap() = Some(outcome);
+    };
+    std::thread::scope(|s| {
+        for _ in 1..workers.clamp(1, candidates.len().max(1)) {
+            s.spawn(work);
+        }
+        work();
+    });
+    outcomes
+        .into_iter()
+        .map(|o| o.into_inner().unwrap().unwrap_or(Outcome::Unread))
+        .collect()
+}
+
+/// Repos leídos, omitidos y sin leer, en el orden de los candidatos.
+struct Collected {
+    repos: Vec<ReadRepo>,
+    skipped: Vec<SkippedRepo>,
+    unread: Vec<String>,
+}
+
+/// Reúne lo leído de cada candidato: un repo leído por varias carpetas se atribuye a la primera
+/// de la lista, la lea quien la lea. `None` si falta git.
+fn collect(candidates: Vec<Candidate>, mut outcomes: Vec<Outcome>) -> Option<Collected> {
+    let mut read = HashMap::new();
+    for outcome in &mut outcomes {
+        match std::mem::replace(outcome, Outcome::NotRepo) {
+            Outcome::Failed(GitError::NotInstalled) => return None,
+            Outcome::Read(toplevel, repo) => {
+                read.insert(toplevel.clone(), repo);
+                *outcome = Outcome::Known(toplevel);
+            }
+            other => *outcome = other,
+        }
+    }
+    let mut out = Collected {
+        repos: Vec::new(),
+        skipped: Vec::new(),
+        unread: Vec::new(),
+    };
+    let mut by_toplevel = HashMap::new();
+    for (candidate, outcome) in candidates.into_iter().zip(outcomes) {
+        let reason = match outcome {
+            Outcome::Known(toplevel) => {
+                if let Some(&i) = by_toplevel.get(&toplevel) {
+                    let known: &mut ReadRepo = &mut out.repos[i];
+                    known.folders.push(candidate.root);
+                } else if let Some(repo) = read.remove(&toplevel) {
+                    let project = folder_name(&toplevel).unwrap_or(candidate.project);
+                    by_toplevel.insert(toplevel, out.repos.len());
+                    out.repos.push(ReadRepo {
+                        folders: vec![candidate.root.clone()],
+                        root: candidate.root,
+                        project,
+                        repo,
+                    });
+                }
+                continue;
+            }
+            Outcome::Unread => {
+                out.unread.push(candidate.project);
+                continue;
+            }
+            Outcome::Failed(GitError::Timeout) => "timeout".to_string(),
+            Outcome::Failed(GitError::Failed(reason)) => reason,
+            Outcome::NotRepo | Outcome::Read(..) | Outcome::Failed(GitError::NotInstalled) => {
+                continue
+            }
+        };
+        out.skipped.push(SkippedRepo {
+            project: candidate.project,
+            reason,
+        });
+    }
+    Some(out)
 }
 
 /// Nombre de la carpeta raíz del repo tal y como lo escribe git (con su grafía), y no el del
@@ -333,9 +483,14 @@ pub(crate) fn overview(
     overview_within(conn, git, filter, own_emails, tz, now, &unlimited)
 }
 
-/// Resumen de Git del filtro con los commits de `own_emails` (los de la cuenta de GitHub): CLI,
-/// reloj y plazo inyectados. Sin emails no se lanza git. El lector se presta solo para leer la
-/// base, nunca mientras corre git; los repos que el plazo no deja leer salen en `unread`.
+/// Cómo se leen los repos: plazo total, hilos y caché de repos.
+pub struct Options<'a> {
+    pub budget: &'a Budget,
+    pub workers: usize,
+    pub cache: Option<&'a RepoCache>,
+}
+
+/// `overview_with` en un solo hilo y sin caché.
 pub fn overview_within<R: Reader + ?Sized>(
     reader: &R,
     git: &dyn GitCli,
@@ -345,56 +500,55 @@ pub fn overview_within<R: Reader + ?Sized>(
     now: i64,
     budget: &Budget,
 ) -> anyhow::Result<GitOverview> {
+    let options = Options {
+        budget,
+        workers: 1,
+        cache: None,
+    };
+    overview_with(reader, git, filter, own_emails, tz, now, &options)
+}
+
+/// Resumen de Git del filtro con los commits de `own_emails` (los de la cuenta de GitHub): CLI,
+/// reloj, plazo, hilos y caché inyectados. Sin emails no se lanza git. El lector se presta solo
+/// para leer la base, nunca mientras corre git; los repos que el plazo no deja leer salen en
+/// `unread`.
+pub fn overview_with<R: Reader + ?Sized>(
+    reader: &R,
+    git: &dyn GitCli,
+    filter: &Filter,
+    own_emails: &[String],
+    tz: &str,
+    now: i64,
+    options: &Options,
+) -> anyhow::Result<GitOverview> {
     if own_emails.is_empty() {
         return Ok(GitOverview::empty());
     }
     let own: HashSet<String> = own_emails.iter().map(|e| e.to_lowercase()).collect();
-    let mut repos: Vec<ReadRepo> = Vec::new();
-    let mut by_toplevel = HashMap::new();
-    let mut skipped = Vec::new();
-    let mut pending = reader
+    let candidates: Vec<Candidate> = reader
         .read(|c| candidates(c, filter))?
         .into_iter()
-        .filter(|candidate| Path::new(&candidate.root).is_dir());
-    let mut unread = Vec::new();
-    for candidate in pending.by_ref() {
-        if budget.exhausted() {
-            unread.push(candidate.project);
-            break;
-        }
-        let root = Path::new(&candidate.root);
-        let reason = match lookup(git, root, filter, &own, &by_toplevel) {
-            Ok(Lookup::Read(toplevel, repo)) => {
-                let project = folder_name(&toplevel).unwrap_or(candidate.project);
-                by_toplevel.insert(toplevel, repos.len());
-                repos.push(ReadRepo {
-                    folders: vec![candidate.root.clone()],
-                    root: candidate.root,
-                    project,
-                    repo,
-                });
-                continue;
-            }
-            Ok(Lookup::Known(i)) => {
-                repos[i].folders.push(candidate.root);
-                continue;
-            }
-            Ok(Lookup::NotRepo) => continue,
-            Err(GitError::NotInstalled) => {
-                return Ok(GitOverview {
-                    git_available: false,
-                    ..GitOverview::empty()
-                })
-            }
-            Err(GitError::Timeout) => "timeout".to_string(),
-            Err(GitError::Failed(reason)) => reason,
-        };
-        skipped.push(SkippedRepo {
-            project: candidate.project,
-            reason,
+        .filter(|candidate| Path::new(&candidate.root).is_dir())
+        .collect();
+    let shared = Shared {
+        git,
+        filter,
+        own: &own,
+        cache: options.cache,
+        claimed: Mutex::new(HashSet::new()),
+    };
+    let outcomes = read_all(&shared, &candidates, options.workers, options.budget);
+    let Some(Collected {
+        repos,
+        skipped,
+        unread,
+    }) = collect(candidates, outcomes)
+    else {
+        return Ok(GitOverview {
+            git_available: false,
+            ..GitOverview::empty()
         });
-    }
-    unread.extend(pending.map(|candidate| candidate.project));
+    };
     if repos.is_empty() {
         return Ok(GitOverview {
             skipped,

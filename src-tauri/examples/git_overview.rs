@@ -4,9 +4,12 @@
 //!
 //! Uso (desde `src-tauri/`):
 //!   cargo run --release --example git_overview -- [--repos 8] [--branches 45] [--runs 3]
+//!     [--workers 1] [--cache 0|1]   (vuelta 0 en frío; las siguientes, con la caché caliente)
 
 use agentboard_lib::db;
-use agentboard_lib::git::{overview_within, Budget, GitCli, GitError, ProcessGit, Reader};
+use agentboard_lib::git::{
+    overview_with, Budget, GitCli, GitError, Options, ProcessGit, Reader, RepoCache,
+};
 use agentboard_lib::queries::Filter;
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection};
@@ -168,6 +171,8 @@ fn main() -> Result<()> {
     let branches = arg("--branches", 45);
     let main_commits = arg("--commits", 300);
     let runs = arg("--runs", 3);
+    let workers = arg("--workers", 1);
+    let cached = arg("--cache", 0) == 1;
     let now_s = chrono::Utc::now().timestamp();
     let dir = tempfile::tempdir()?;
     let conn = db::open_in_memory()?;
@@ -218,6 +223,8 @@ fn main() -> Result<()> {
         stats: Mutex::new(BTreeMap::new()),
     };
     let emails = vec![OWN.to_string()];
+    let cache = RepoCache::default();
+    println!("hilos {workers} · caché {cached}");
     let periods = [("30d", Some((now_s - 30 * DAY_S) * 1000)), ("all", None)];
     for (label, from) in periods {
         let filter = Filter {
@@ -228,15 +235,20 @@ fn main() -> Result<()> {
             git.stats.lock().unwrap().clear();
             *reader.spent.lock().unwrap() = Duration::ZERO;
             let budget = Budget::starting_now(Duration::from_secs(600));
+            let options = Options {
+                budget: &budget,
+                workers,
+                cache: cached.then_some(&cache),
+            };
             let t = Instant::now();
-            let o = overview_within(
+            let o = overview_with(
                 &reader,
                 &git,
                 &filter,
                 &emails,
                 "UTC",
                 now_s * 1000,
-                &budget,
+                &options,
             )
             .context("overview")?;
             let total = t.elapsed();

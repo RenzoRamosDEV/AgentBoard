@@ -156,8 +156,9 @@ pub async fn get_git_overview(
 ) -> CmdResult<crate::git::GitOverview> {
     let filter = filter.unwrap_or_default();
     // Sin la caché de resultados: se invalida con los datos de la base y el estado de los
-    // repos cambia sin que la base cambie. El informe toma el lector solo para leer la base,
-    // no mientras corre git, para no dejar sin lectores al resto de pantallas.
+    // repos cambia sin que la base cambie; lo leído de cada repo se guarda en `GIT_CACHE`
+    // mientras no cambien sus refs. El informe toma el lector solo para leer la base, no
+    // mientras corre git, para no dejar sin lectores al resto de pantallas.
     let (readers, ingest) = (state.readers.clone(), state.ingest.clone());
     run_blocking(move || {
         let emails = settings::load().github_emails;
@@ -165,6 +166,7 @@ pub async fn get_git_overview(
         git_overview_at(
             &*pool,
             &crate::git::ProcessGit::default(),
+            &GIT_CACHE,
             &filter,
             &emails,
             &tz,
@@ -175,16 +177,32 @@ pub async fn get_git_overview(
     .await
 }
 
+/// Repos leídos por el informe de Git durante la vida de la aplicación.
+static GIT_CACHE: std::sync::LazyLock<crate::git::RepoCache> =
+    std::sync::LazyLock::new(crate::git::RepoCache::default);
+
+/// Hilos que leen repos a la vez: cada `git` es un proceso y en Windows arrancarlo ya cuesta
+/// decenas de ms.
+fn git_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+}
+
 fn git_overview_at<R: crate::git::Reader + ?Sized>(
     reader: &R,
     git: &dyn crate::git::GitCli,
+    cache: &crate::git::RepoCache,
     filter: &Filter,
     own_emails: &[String],
     tz: &str,
     clock: impl Fn() -> i64,
 ) -> anyhow::Result<crate::git::GitOverview> {
     let budget = crate::git::Budget::starting_now(crate::git::REPORT_BUDGET);
-    crate::git::overview_within(reader, git, filter, own_emails, tz, clock(), &budget)
+    let options = crate::git::Options {
+        budget: &budget,
+        workers: git_workers(),
+        cache: Some(cache),
+    };
+    crate::git::overview_with(reader, git, filter, own_emails, tz, clock(), &options)
 }
 
 /// Perfil de GitHub de la cuenta conectada; `None` = sin cuenta.
@@ -1349,9 +1367,55 @@ mod tests {
         let git = crate::git::readable_fake(&root);
         let (f, now) = (Filter::default(), 3 * 86_400_000);
         let emails = vec!["yo@x.com".to_string()];
-        let got = git_overview_at(&conn, &git, &f, &emails, "UTC", || now).unwrap();
+        let cache = crate::git::RepoCache::default();
+        let got = git_overview_at(&conn, &git, &cache, &f, &emails, "UTC", || now).unwrap();
         let expected = crate::git::overview(&conn, &git, &f, &emails, "UTC", now).unwrap();
         assert_eq!(got, expected);
         assert_eq!((got.repos, got.daily.len()), (1, 4));
+    }
+
+    #[test]
+    fn el_informe_de_git_usa_hasta_cuatro_hilos() {
+        let cpus = std::thread::available_parallelism().unwrap().get();
+        assert_eq!(git_workers(), cpus.min(4));
+    }
+
+    #[test]
+    fn el_resumen_de_git_reutiliza_la_cache_si_el_repo_no_cambia() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(dir.path().join(".git/refs/heads")).unwrap();
+        std::fs::write(dir.path().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        conn.execute_batch("INSERT INTO agents VALUES ('a','A','/',0);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'p',?1,?1)",
+            [&root],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO sessions (id,agent_id,project_id,started_at,ended_at) VALUES ('s','a',1,0,0);
+             INSERT INTO calls (message_id,session_id,ts,model,cost_usd) VALUES ('m','s',1000,'x',1);",
+        )
+        .unwrap();
+        let git = crate::git::readable_fake(&root);
+        let cache = crate::git::RepoCache::default();
+        let emails = vec!["yo@x.com".to_string()];
+        let run = || {
+            git_overview_at(
+                &conn,
+                &git,
+                &cache,
+                &Filter::default(),
+                &emails,
+                "UTC",
+                || 0,
+            )
+        };
+        let first = run().unwrap();
+        let launched = git.calls().len();
+        assert_eq!(run().unwrap(), first);
+        assert_eq!(git.calls().len(), launched);
     }
 }

@@ -522,3 +522,64 @@ fn los_mismos_emails_en_otro_orden_usan_la_cache() {
     fast_with(&w, &git, &filter, &emails, 2, Some(&cache), &unlimited());
     assert_eq!(git.calls().len(), before);
 }
+
+/// Texto de las sentencias que ejecuta `conn` mientras corre `f`.
+fn statements<T>(conn: &Connection, f: impl FnOnce() -> T) -> (T, Vec<String>) {
+    use rusqlite::ffi;
+    use std::os::raw::{c_char, c_int, c_uint, c_void};
+    use std::sync::Mutex;
+    unsafe extern "C" fn on_statement(
+        _: c_uint,
+        ctx: *mut c_void,
+        _: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        let sql = std::ffi::CStr::from_ptr(sql as *const c_char);
+        (*(ctx as *const Mutex<Vec<String>>))
+            .lock()
+            .unwrap()
+            .push(sql.to_string_lossy().into_owned());
+        0
+    }
+    let seen = Mutex::new(Vec::new());
+    let ctx = &seen as *const Mutex<Vec<String>> as *mut c_void;
+    unsafe {
+        ffi::sqlite3_trace_v2(
+            conn.handle(),
+            ffi::SQLITE_TRACE_STMT as c_uint,
+            Some(on_statement),
+            ctx,
+        );
+    }
+    let out = f();
+    unsafe {
+        ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut());
+    }
+    (out, seen.into_inner().unwrap())
+}
+
+fn plan(conn: &Connection, sql: &str) -> Vec<String> {
+    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let nulls = vec![rusqlite::types::Value::Null; stmt.parameter_count()];
+    stmt.query_map(rusqlite::params_from_iter(nulls), |r| r.get::<_, String>(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+#[test]
+fn el_coste_de_las_ramas_fusionadas_busca_las_llamadas_por_sesion_y_no_por_fecha() {
+    let (w, git) = golden_world();
+    let (o, sqls) = statements(&w.conn, || w.overview(&git, &Filter::default()));
+    assert_eq!(o.cost_per_merged_branch_usd, Some(3.5));
+    let merged = sqls
+        .iter()
+        .find(|s| s.trim_start().starts_with("WITH m("))
+        .expect("consulta de ramas fusionadas");
+    let plan = plan(&w.conn, merged);
+    assert!(
+        plan.iter()
+            .any(|step| step.contains("calls USING") && step.contains("session_id=?")),
+        "{plan:?}"
+    );
+}

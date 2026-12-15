@@ -188,7 +188,9 @@ fn period_calls(
 }
 
 /// Coste de cada rama fusionada de `rows` con todas sus llamadas, sin límite de periodo, hasta
-/// la fecha de su punta; en una sola consulta y en el orden de `rows`.
+/// la fecha de su punta; en una sola consulta y en el orden de `rows`. `CROSS JOIN` fija el
+/// orden rama → proyecto → sesión → llamadas: con pocas ramas SQLite prefería recorrer las
+/// llamadas por fecha una vez por rama.
 fn merged_branch_costs(
     conn: &Connection,
     filter: &Filter,
@@ -231,9 +233,9 @@ fn merged_branch_costs(
         "WITH m(i, folder, branch, tip) AS (VALUES {})
          SELECT m.i, COALESCE(SUM(c.cost_usd), 0)
          FROM m
-         JOIN projects p ON p.repo_root = m.folder
-         JOIN sessions s ON s.project_id = p.id AND s.git_branch = m.branch
-         JOIN call_costs c ON c.session_id = s.id AND c.ts <= m.tip
+         CROSS JOIN projects p ON p.repo_root = m.folder
+         CROSS JOIN sessions s ON s.project_id = p.id AND s.git_branch = m.branch
+         CROSS JOIN call_costs c ON c.session_id = s.id AND c.ts <= m.tip
          WHERE {w}
          GROUP BY m.i",
         keys.join(",")

@@ -103,6 +103,16 @@ fn legacy_theme() -> String {
     LEGACY_THEME.into()
 }
 
+/// Lo que se lee sin `settings.json` una vez arrancada la app: la instalación ya existía (una
+/// nueva recibe su semilla en [`load_at_startup`]), así que son los valores de siempre.
+fn existing_install() -> Settings {
+    Settings {
+        accent: default_accent(),
+        theme: legacy_theme(),
+        ..Settings::default()
+    }
+}
+
 fn yes() -> bool {
     true
 }
@@ -243,7 +253,7 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>> {
 
 fn read_settings(path: &Path) -> Result<Settings> {
     let Some(bytes) = read_bytes(path)? else {
-        return Ok(Settings::default());
+        return Ok(existing_install());
     };
     if let Ok(settings) = serde_json::from_slice::<Settings>(&bytes) {
         return Ok(settings.with_known_theme());
@@ -281,6 +291,26 @@ fn read_settings(path: &Path) -> Result<Settings> {
     }
     tracing::warn!(path = %path.display(), backup = %backup.display(), "ajustes dañados conservados");
     Ok(Settings::default())
+}
+
+/// Ajustes al abrir la app, antes de que el escaneo cree la caché. Sin `settings.json` ni caché
+/// es una instalación nueva: se guarda solo la semilla de gris piedra, porque al siguiente
+/// arranque la caché ya existirá y sin ella pasaría por una instalación antigua. En cualquier
+/// otro caso no se escribe nada.
+pub fn load_at_startup(path: &Path, cache: Option<&Path>) -> Settings {
+    let _guard = lock_file();
+    let absent = |p: &Path| matches!(p.try_exists(), Ok(false));
+    if absent(path) && cache.is_none_or(absent) {
+        let seed = serde_json::json!({ "theme": NEW_INSTALL_THEME, "accent": NEW_INSTALL_ACCENT });
+        if let Err(error) = write_document(path, &seed) {
+            tracing::warn!(%error, "no se pudieron guardar los ajustes de la instalación nueva");
+            return Settings::default();
+        }
+    }
+    read_settings(path).unwrap_or_else(|error| {
+        tracing::warn!(%error, "se usarán los ajustes por defecto");
+        Settings::default()
+    })
 }
 
 pub fn load_from(path: &Path) -> Settings {
@@ -881,11 +911,139 @@ mod tests {
         }
     }
 
-    #[test]
-    fn sin_archivo_empieza_en_gris_piedra_con_acento_blanco() {
+    /// Carpetas de configuración y de datos separadas, como en el sistema, dentro de un `tempdir`.
+    struct Install {
+        _dir: tempfile::TempDir,
+        settings: PathBuf,
+        cache: PathBuf,
+    }
+
+    fn install() -> Install {
         let dir = tempfile::tempdir().unwrap();
-        let s = load_from(&dir.path().join("settings.json"));
-        assert_eq!((s.theme.as_str(), s.accent.as_str()), ("piedra", "#ffffff"));
+        let settings = dir
+            .path()
+            .join("config")
+            .join("agentboard")
+            .join("settings.json");
+        let cache = dir
+            .path()
+            .join("data")
+            .join("agentboard")
+            .join("cache.sqlite");
+        Install {
+            _dir: dir,
+            settings,
+            cache,
+        }
+    }
+
+    fn create(path: &Path, content: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, content).unwrap();
+    }
+
+    fn look(s: &Settings) -> (&str, &str) {
+        (s.theme.as_str(), s.accent.as_str())
+    }
+
+    #[test]
+    fn instalacion_nueva_sin_ajustes_ni_cache_empieza_en_gris_piedra_con_acento_blanco() {
+        let i = install();
+        let s = load_at_startup(&i.settings, Some(&i.cache));
+        assert_eq!(look(&s), ("piedra", "#ffffff"));
+        let seed: Value = serde_json::from_slice(&std::fs::read(&i.settings).unwrap()).unwrap();
+        assert_eq!(
+            seed,
+            serde_json::json!({ "theme": "piedra", "accent": "#ffffff" })
+        );
+        assert!(!i.cache.exists());
+    }
+
+    #[test]
+    fn instalacion_nueva_sigue_en_gris_piedra_tras_crearse_la_cache_del_primer_escaneo() {
+        let i = install();
+        load_at_startup(&i.settings, Some(&i.cache));
+        create(&i.cache, "caché del primer escaneo");
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.cache))),
+            ("piedra", "#ffffff")
+        );
+        assert_eq!(look(&load_from(&i.settings)), ("piedra", "#ffffff"));
+    }
+
+    #[test]
+    fn sin_carpeta_de_datos_tampoco_hay_cache_y_es_nueva() {
+        let i = install();
+        assert_eq!(
+            look(&load_at_startup(&i.settings, None)),
+            ("piedra", "#ffffff")
+        );
+    }
+
+    #[test]
+    fn usuario_existente_sin_ajustes_pero_con_cache_sigue_en_oscuro_sin_escribir_nada() {
+        let i = install();
+        create(&i.cache, "caché");
+        let s = load_at_startup(&i.settings, Some(&i.cache));
+        assert_eq!(look(&s), ("oscuro", "#f2a33a"));
+        assert!(!i.settings.exists());
+        assert!(!i.settings.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn sin_archivo_a_mitad_de_sesion_se_leen_los_valores_de_siempre() {
+        let i = install();
+        assert_eq!(look(&load_from(&i.settings)), ("oscuro", "#f2a33a"));
+    }
+
+    #[test]
+    fn el_primer_guardado_de_un_usuario_existente_sin_ajustes_conserva_oscuro() {
+        let i = install();
+        create(&i.cache, "caché");
+        load_at_startup(&i.settings, Some(&i.cache));
+        let (_, saved) = update(&i.settings, |s| {
+            s.monthly_budget = Some(10.0);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(look(&saved), ("oscuro", "#f2a33a"));
+        assert_eq!(look(&load_from(&i.settings)), ("oscuro", "#f2a33a"));
+    }
+
+    #[test]
+    fn con_ajustes_manda_el_archivo_haya_o_no_cache_y_no_se_reescribe() {
+        for (content, with_cache, expected) in [
+            (r##"{"accent":"#3cc7c0"}"##, false, ("oscuro", "#3cc7c0")),
+            (r##"{"accent":"#3cc7c0"}"##, true, ("oscuro", "#3cc7c0")),
+            ("{}", false, ("oscuro", "#f2a33a")),
+            (r#"{"theme":"piedra"}"#, true, ("piedra", "#f2a33a")),
+            (
+                r##"{"theme":"piedra","accent":"#ffffff"}"##,
+                true,
+                ("piedra", "#ffffff"),
+            ),
+            (r#"{"theme":"oscuro"}"#, false, ("oscuro", "#f2a33a")),
+        ] {
+            let i = install();
+            create(&i.settings, content);
+            if with_cache {
+                create(&i.cache, "caché");
+            }
+            let s = load_at_startup(&i.settings, Some(&i.cache));
+            assert_eq!(look(&s), expected, "{content} caché={with_cache}");
+            assert_eq!(std::fs::read_to_string(&i.settings).unwrap(), content);
+        }
+    }
+
+    #[test]
+    fn si_no_se_puede_escribir_la_semilla_la_sesion_sigue_en_gris_piedra() {
+        let i = install();
+        std::fs::create_dir_all(i.settings.parent().unwrap().parent().unwrap()).unwrap();
+        std::fs::write(i.settings.parent().unwrap(), "no es una carpeta").unwrap();
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.cache))),
+            ("piedra", "#ffffff")
+        );
     }
 
     #[test]

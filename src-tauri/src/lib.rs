@@ -55,7 +55,11 @@ pub fn run() {
             let settings_path = settings::default_path();
             startup::cleanup_atomic_temps(settings_path.as_deref(), db::data_dir().as_deref());
             // Los ajustes se leen antes de que la migración del token reescriba el archivo.
-            let loaded = settings::load();
+            // También antes de abrir la caché: su existencia distingue una instalación nueva.
+            let loaded = settings_path
+                .as_deref()
+                .map(|path| settings::load_at_startup(path, db::default_cache_path().as_deref()))
+                .unwrap_or_default();
             let memory_only = loaded.memory_only;
             if let Some(path) = settings_path {
                 startup::migrate_token_in_background(

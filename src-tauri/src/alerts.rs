@@ -8,7 +8,7 @@ use crate::{queries, settings};
 use anyhow::Result;
 use rusqlite::{params_from_iter, Connection};
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use tauri::tray::TrayIcon;
 use tauri_plugin_notification::NotificationExt;
 
@@ -167,37 +167,57 @@ pub fn checks(conn: &Connection, s: &settings::Settings) -> Result<Vec<Check>> {
     Ok(out)
 }
 
-/// Umbrales de presupuesto ya avisados en esta sesión de la app.
+/// Umbrales de presupuesto ya avisados en esta sesión de la app, con los ajustes en memoria
+/// (los de arranque y después los que guarda `set_settings`) y el último tooltip aplicado.
 #[derive(Default)]
 pub struct Alerts {
     notified: Mutex<HashSet<String>>,
+    settings: RwLock<settings::Settings>,
+    tooltip: crate::tray::LastApplied<String>,
 }
 
 impl Alerts {
-    pub fn new() -> Arc<Self> {
-        Arc::new(Self::default())
+    pub fn with_settings(s: settings::Settings) -> Arc<Self> {
+        Arc::new(Self {
+            settings: RwLock::new(s),
+            ..Self::default()
+        })
     }
 
-    /// Recalcula tras un escaneo: refresca la bandeja y lanza los avisos de presupuesto pendientes.
-    pub fn refresh(&self, app: &tauri::AppHandle, readers: &crate::db::ReadPool, tray: &TrayIcon) {
-        let s = settings::load();
-        let read = readers.with(|conn| {
-            Ok((
-                queries::month_progress(conn, &queries::Filter::default()).unwrap_or((0.0, 0.0)),
-                s.tray_shows_today.then(|| today_spent(conn).ok()).flatten(),
-                checks(conn, &s).unwrap_or_default(),
-            ))
-        });
-        let Ok((month, today, checks)) = read else {
-            return;
-        };
-        let (spent, projection) = month;
-        let today = today
+    /// Los ajustes en memoria.
+    pub fn settings(&self) -> settings::Settings {
+        self.settings
+            .read()
+            .map(|s| s.clone())
+            .unwrap_or_else(|e| e.into_inner().clone())
+    }
+
+    /// Tooltip de la bandeja y comprobaciones de presupuesto con los ajustes en memoria.
+    pub(crate) fn read(&self, conn: &Connection) -> (String, Vec<Check>) {
+        let s = self.settings();
+        let (spent, projection) =
+            queries::month_progress(conn, &queries::Filter::default()).unwrap_or((0.0, 0.0));
+        let today = s
+            .tray_shows_today
+            .then(|| today_spent(conn).ok())
+            .flatten()
             .map(|t| format!(" · hoy: ${t:.2}"))
             .unwrap_or_default();
-        let _ = tray.set_tooltip(Some(&format!(
-            "AgentBoard — este mes: ${spent:.2} (proyección ${projection:.2}){today}"
-        )));
+        (
+            format!("AgentBoard — este mes: ${spent:.2} (proyección ${projection:.2}){today}"),
+            checks(conn, &s).unwrap_or_default(),
+        )
+    }
+
+    /// Recalcula tras un escaneo: refresca el tooltip de la bandeja (si cambió) y lanza los
+    /// avisos de presupuesto pendientes.
+    pub fn refresh(&self, app: &tauri::AppHandle, readers: &crate::db::ReadPool, tray: &TrayIcon) {
+        let s = self.settings();
+        let Ok((tooltip, checks)) = readers.with(|conn| Ok(self.read(conn))) else {
+            return;
+        };
+        self.tooltip
+            .apply_if_changed(tooltip, |t| tray.set_tooltip(Some(t)).is_ok());
 
         let Ok(mut notified) = self.notified.lock() else {
             return;
@@ -216,8 +236,13 @@ impl Alerts {
         }
     }
 
-    /// Al cambiar los presupuestos en Ajustes, se vuelven a permitir los avisos.
-    pub fn reset(&self) {
+    /// Ajustes guardados: sustituyen a los de memoria y, como pueden cambiar los
+    /// presupuestos, se vuelven a permitir los avisos.
+    pub fn set_settings(&self, s: settings::Settings) {
+        match self.settings.write() {
+            Ok(mut current) => *current = s,
+            Err(e) => *e.into_inner() = s,
+        }
         if let Ok(mut n) = self.notified.lock() {
             n.clear();
         }
@@ -249,6 +274,64 @@ mod tests {
             value,
             limit,
         }
+    }
+
+    #[test]
+    fn usa_los_ajustes_en_memoria_y_set_settings_los_sustituye_y_rearma_los_avisos() {
+        let first = Settings {
+            daily_budget: Some(5.0),
+            ..Default::default()
+        };
+        let alerts = Alerts::with_settings(first.clone());
+        assert_eq!(alerts.settings(), first);
+        alerts.notified.lock().unwrap().insert("day:x:80".into());
+        let second = Settings {
+            tray_shows_today: true,
+            ..Default::default()
+        };
+        alerts.set_settings(second.clone());
+        assert_eq!(alerts.settings(), second);
+        assert!(alerts.notified.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn el_tooltip_incluye_hoy_solo_si_los_ajustes_lo_piden() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        let without = Alerts::with_settings(Settings::default());
+        let (tip, _) = without.read(&conn);
+        assert!(tip.starts_with("AgentBoard — este mes: $"), "{tip}");
+        assert!(!tip.contains("hoy"), "{tip}");
+        let with = Alerts::with_settings(Settings {
+            tray_shows_today: true,
+            ..Default::default()
+        });
+        let (tip, _) = with.read(&conn);
+        assert!(tip.contains(" · hoy: $"), "{tip}");
+    }
+
+    #[test]
+    fn las_comprobaciones_salen_de_los_ajustes_en_memoria() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        let alerts = Alerts::with_settings(Settings {
+            monthly_budget: Some(50.0),
+            ..Default::default()
+        });
+        let (_, checks) = alerts.read(&conn);
+        assert_eq!(checks.len(), 1);
+        assert!(checks[0].id.starts_with("month:"));
+    }
+
+    #[test]
+    fn el_refresco_no_relee_el_archivo_de_ajustes() {
+        let src = include_str!("alerts.rs");
+        let body =
+            &src[src.find("pub fn refresh(").unwrap()..src.find("pub fn set_settings(").unwrap()];
+        assert!(
+            !body.contains("settings::load"),
+            "refresh usa los ajustes en memoria"
+        );
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod github;
 pub mod ingest;
 pub mod ingest_thread;
 pub mod insights;
+pub mod main_window;
 pub mod notifier;
 pub mod pricing;
 pub mod project_path;
@@ -73,28 +74,13 @@ pub fn run() {
             let readers: commands::Readers =
                 Arc::new(RwLock::new(Arc::new(storage.readers(db::ReadPool::SIZE)?)));
             let generation = Arc::new(DataGeneration::default());
-            let alerts = Alerts::new();
+            // Avisos y bandeja con los ajustes en memoria: no se relee el archivo con cada aviso.
+            let alerts = Alerts::with_settings(loaded.clone());
 
             // Bandeja del sistema: tooltip con el gasto del mes y menú con el de hoy.
             let tray = build_tray(app.handle())?;
 
-            // Panel emergente de la bandeja, como un applet: oculto hasta que se pide
-            // desde el menú, y se esconde solo al perder el foco.
-            let panel = tauri::WebviewWindowBuilder::new(
-                app,
-                tray::PANEL,
-                tauri::WebviewUrl::App("index.html?panel=1".into()),
-            )
-            .title("AgentBoard — Hoy")
-            .inner_size(360.0, 480.0)
-            .decorations(false)
-            .always_on_top(true)
-            .skip_taskbar(true)
-            .resizable(false)
-            .visible(false)
-            .build()?;
-            // WebView2 la crea visible aunque la ventana esté oculta: sin esto pinta sin parar.
-            visibility::set_webview_visible(&panel, false);
+            // El panel emergente de la bandeja se crea la primera vez que se pide (`tray::show_panel`).
 
             // Refresca la bandeja (tooltip y menú) y los avisos de presupuesto: al terminar el
             // escaneo inicial y con cada `data:changed` (como mucho uno por segundo).
@@ -103,10 +89,11 @@ pub fn run() {
                 let readers = readers.clone();
                 let alerts = alerts.clone();
                 let tray = tray.clone();
+                let menu = tray::LastApplied::default();
                 Arc::new(move || {
                     if let Ok(pool) = commands::current(&readers) {
                         alerts.refresh(&app, &pool, &tray);
-                        tray::refresh(&app, &pool, &tray);
+                        tray::refresh(&app, &pool, &tray, &menu);
                     }
                 })
             };
@@ -171,6 +158,8 @@ pub fn run() {
             });
             // Antes del escaneo inicial (lo pide el hilo de precios): ya escanea con la retención.
             ingest.set_retention(loaded.retention());
+            // Liberación de la ventana principal tras un rato en la bandeja (y su recreación).
+            app.manage(main_window::MainWindow::new(app.handle()));
             app.manage(AppState {
                 readers,
                 ingest: ingest.clone(),
@@ -205,6 +194,12 @@ pub fn run() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     let _ = window.hide();
                     api.prevent_close();
+                    // Si sigue oculta un rato, se libera su WebView2 (ver `main_window`).
+                    if window.label() == main_window::MAIN {
+                        if let Some(state) = window.try_state::<main_window::MainWindow>() {
+                            state.hidden();
+                        }
+                    }
                     WindowChange::CloseToTray
                 }
                 // El panel se esconde solo al perder el foco, como los applets.
@@ -258,8 +253,20 @@ pub fn run() {
             commands::sources_status,
             commands::rescan_sources,
             tray::show_main,
+            main_window::main_ready,
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            // Liberada la ventana principal, la app sigue en la bandeja sin ventanas: solo sale
+            // con «Salir» o con el reinicio del actualizador.
+            app.run(|_, event| {
+                if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+                    if main_window::keep_running_on_exit_request(code) {
+                        api.prevent_exit();
+                    }
+                }
+            })
+        });
     if let Err(e) = built {
         startup::report_fatal(&format!("error al arrancar AgentBoard: {e}"));
         std::process::exit(1);

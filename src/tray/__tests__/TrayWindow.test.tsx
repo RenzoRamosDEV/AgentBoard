@@ -106,6 +106,30 @@ describe("Ventana de la bandeja", () => {
     await waitFor(() => expect(n()).toBe(before + 2));
   });
 
+  it("oculto no recarga con data:changed; al abrirse sí, una vez", async () => {
+    const { calls, handlers } = setup();
+    await screen.findByText("$3.00/h ahora");
+    const n = () => calls.filter((c) => c.cmd === "get_breakdown").length;
+    const before = n();
+    const setVisibility = (state: "visible" | "hidden") => {
+      Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    try {
+      setVisibility("hidden");
+      await act(async () => {
+        handlers["data:changed"]();
+        handlers["data:changed"]();
+      });
+      expect(n()).toBe(before);
+      setVisibility("visible");
+      await act(async () => handlers["panel://shown"]());
+      await waitFor(() => expect(n()).toBe(before + 1));
+    } finally {
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    }
+  });
+
   it("«Abrir AgentBoard» muestra la ventana principal", async () => {
     const { calls } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "Abrir AgentBoard" }));

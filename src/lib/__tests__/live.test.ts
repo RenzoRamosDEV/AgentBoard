@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, SOURCES_STATUS, reflectVisibility, subscribeApp, subscribeTray, type Listen } from "../live";
+import { DATA_CHANGED, INGEST_DONE, PANEL_SHOWN, SOURCES_STATUS, pauseWhileHidden, reflectVisibility, subscribeApp, subscribeTray, type Listen } from "../live";
 import { readFileSync } from "node:fs";
 import { createQueryStore } from "../query";
 
@@ -140,5 +140,96 @@ describe("reflectVisibility", () => {
 
   it("se instala al arrancar la interfaz", () => {
     expect(source("../../main.tsx")).toMatch(/reflectVisibility\(document\)/);
+  });
+});
+
+describe("ventana oculta", () => {
+  it("pauseWhileHidden sigue la visibilidad del documento en la caché de consultas", () => {
+    const doc = fakeVisibilityDoc("hidden");
+    const setHidden = vi.fn();
+    const off = pauseWhileHidden(doc, { setHidden });
+    expect(setHidden).toHaveBeenLastCalledWith(true);
+    doc.set("visible");
+    expect(setHidden).toHaveBeenLastCalledWith(false);
+    doc.set("hidden");
+    expect(setHidden).toHaveBeenLastCalledWith(true);
+    off();
+    expect(doc.listeners.size).toBe(0);
+  });
+
+  it("oculta, la caché no pide nada con los avisos y al mostrarse pide una vez lo montado", async () => {
+    const bus = fakeBus();
+    const doc = fakeVisibilityDoc("visible");
+    const store = createQueryStore({ now: () => 0 });
+    const fetcher = vi.fn(async () => 1);
+    store.subscribe("get_summary|{}", fetcher, () => undefined);
+    await Promise.resolve();
+    pauseWhileHidden(doc, store);
+    subscribeApp(bus.listen, store, { changed: vi.fn(), live: vi.fn() }, doc);
+    doc.set("hidden");
+    for (let g = 4; g < 9; g++) bus.emit(DATA_CHANGED, { ...changed, generation: g });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    doc.set("visible");
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("oculta, la ventana principal no repinta con cada aviso: una sola vez al volver a ser visible", () => {
+    const bus = fakeBus();
+    const doc = fakeVisibilityDoc("visible");
+    const store = createQueryStore({ now: () => 0 });
+    const h = { changed: vi.fn(), live: vi.fn() };
+    subscribeApp(bus.listen, store, h, doc);
+    doc.set("hidden");
+    bus.emit(DATA_CHANGED, changed);
+    bus.emit(INGEST_DONE, {});
+    bus.emit(DATA_CHANGED, { ...changed, generation: 9 });
+    expect(h.changed).not.toHaveBeenCalled();
+    expect(h.live).not.toHaveBeenCalled();
+    expect(store.generation()).toBe(9);
+    doc.set("visible");
+    expect(h.changed).toHaveBeenCalledTimes(1);
+    doc.set("hidden");
+    doc.set("visible");
+    expect(h.changed).toHaveBeenCalledTimes(1);
+    bus.emit(DATA_CHANGED, { ...changed, generation: 10 });
+    expect(h.changed).toHaveBeenCalledTimes(2);
+    expect(h.live).toHaveBeenCalledTimes(1);
+  });
+
+  it("la ventana principal deja de mirar la visibilidad al soltarse", () => {
+    const doc = fakeVisibilityDoc("visible");
+    const off = subscribeApp(fakeBus().listen, createQueryStore({ now: () => 0 }), { changed: vi.fn(), live: vi.fn() }, doc);
+    expect(doc.listeners.size).toBe(1);
+    off();
+    expect(doc.listeners.size).toBe(0);
+  });
+
+  it("el panel oculto ignora data:changed y se refresca al abrirse", () => {
+    const bus = fakeBus();
+    const doc = fakeVisibilityDoc("hidden");
+    const bump = vi.fn();
+    subscribeTray(bus.listen, bump, doc);
+    bus.emit(DATA_CHANGED, changed);
+    bus.emit(DATA_CHANGED, changed);
+    expect(bump).not.toHaveBeenCalled();
+    doc.set("visible");
+    bus.emit(PANEL_SHOWN);
+    expect(bump).toHaveBeenCalledTimes(1);
+    bus.emit(DATA_CHANGED, changed);
+    expect(bump).toHaveBeenCalledTimes(2);
+  });
+
+  it("la interfaz pausa la caché de consultas con la ventana oculta al arrancar", () => {
+    expect(source("../../main.tsx")).toMatch(/pauseWhileHidden\(document, queryStore\)/);
+  });
+
+  it("un visibilitychange que sigue oculto no repinta la ventana principal", () => {
+    const bus = fakeBus();
+    const doc = fakeVisibilityDoc("hidden");
+    const h = { changed: vi.fn(), live: vi.fn() };
+    subscribeApp(bus.listen, createQueryStore({ now: () => 0 }), h, doc);
+    bus.emit(DATA_CHANGED, changed);
+    doc.set("hidden");
+    expect(h.changed).not.toHaveBeenCalled();
   });
 });

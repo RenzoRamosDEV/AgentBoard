@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { fileURLToPath } from "node:url";
 import tauriConfig from "./src-tauri/tauri.conf.json" with { type: "json" };
 
 const host = process.env.TAURI_DEV_HOST;
@@ -15,7 +16,16 @@ export default defineConfig(({ mode }) => ({
   resolve: mode === "perf" ? { alias: { "react-dom/client": "react-dom/profiling" } } : undefined,
   clearScreen: false,
   // La carga de módulos funciona sin el fallback de precarga que usa fetch.
-  build: { modulePreload: { polyfill: false } },
+  // Dos páginas: la ventana principal y el panel de la bandeja, que solo carga lo suyo.
+  build: {
+    modulePreload: { polyfill: false },
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL("index.html", import.meta.url)),
+        tray: fileURLToPath(new URL("tray.html", import.meta.url)),
+      },
+    },
+  },
   server: {
     // En desarrollo el webview navega directamente a Vite.
     headers: { "Content-Security-Policy": devCsp },

@@ -4,9 +4,11 @@
 //!
 //! 1. Antes de Tauri: trazas y gancho de fallo fatal ([`install_fatal_hook`]).
 //! 2. En `setup`, en el hilo principal (lo que hace falta para la ventana y la bandeja):
-//!    borrar las bases heredadas y los temporales de escrituras interrumpidas, leer los ajustes
-//!    (sin `settings.json` ni caché es una instalación nueva y solo entonces se guarda su semilla
-//!    de gris piedra; ver `settings::load_at_startup`), abrir la caché (en memoria si no se puede en disco, avisando con [`memory_fallback_notice`])
+//!    leer los ajustes antes de tocar la carpeta de datos (sin `settings.json` y con esa carpeta
+//!    vacía o sin crear es una instalación nueva y solo entonces se guarda su semilla de gris
+//!    piedra; ver `settings::load_at_startup`), borrar las bases heredadas y los temporales de
+//!    escrituras interrumpidas, abrir la caché (en memoria si no se puede en disco, avisando con
+//!    [`memory_fallback_notice`])
 //!    y sus lectores, la bandeja, el panel, el hilo de ingesta y el `AppState`.
 //! 3. En segundo plano, sin retrasar la ventana:
 //!    - hilo `github-token-migration`: mueve el token antiguo de `settings.json` al llavero
@@ -258,16 +260,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn los_ajustes_se_deciden_con_la_cache_antes_de_abrirla() {
+    fn los_ajustes_se_deciden_antes_de_tocar_la_carpeta_de_datos() {
         let lib = include_str!("lib.rs");
+        let setup = lib.find(".setup(|app| {").unwrap();
         let read = lib
-            .find("settings::load_at_startup(path, db::default_cache_path()")
-            .expect("setup lee los ajustes sabiendo si ya hay caché");
-        let open = lib.find("db::Storage::open(").unwrap();
-        assert!(
-            read < open,
-            "la caché del primer escaneo aún no existe al leer los ajustes"
-        );
+            .find("settings::load_at_startup(path, db::data_dir().as_deref())")
+            .expect("setup decide con la carpeta de datos si la instalación es nueva");
+        assert!(setup < read);
+        for step in [
+            "db::remove_legacy_db()",
+            "startup::cleanup_atomic_temps(",
+            "db::Storage::open(",
+            "pricing::source::startup_catalog(",
+        ] {
+            let at = lib.find(step).unwrap_or_else(|| panic!("{step} en lib.rs"));
+            assert!(read < at, "los ajustes se leen antes de {step}");
+        }
     }
     use crate::github::secrets::{SecretError, SecretStore};
     use std::cell::RefCell;

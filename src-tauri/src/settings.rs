@@ -293,14 +293,25 @@ fn read_settings(path: &Path) -> Result<Settings> {
     Ok(existing_install())
 }
 
-/// Ajustes al abrir la app, antes de que el escaneo cree la caché. Sin `settings.json` ni caché
-/// es una instalación nueva: se guarda solo la semilla de gris piedra, porque al siguiente
-/// arranque la caché ya existirá y sin ella pasaría por una instalación antigua. En cualquier
-/// otro caso no se escribe nada.
-pub fn load_at_startup(path: &Path, cache: Option<&Path>) -> Settings {
+/// La carpeta de datos es solo de la app: cualquier cosa en ella (caché, bases antiguas, cachés de
+/// precios o de GitHub, el log de fallos) es de un uso anterior. Si no se puede leer, se supone
+/// que la hay, para no escribir nada en una instalación existente.
+fn has_previous_data(dir: &Path) -> bool {
+    match fs::read_dir(dir) {
+        Ok(mut entries) => entries.next().is_some(),
+        Err(e) => e.kind() != ErrorKind::NotFound,
+    }
+}
+
+/// Ajustes al abrir la app, antes de que nada escriba o borre en la carpeta de datos. Sin
+/// `settings.json` y sin datos de un uso anterior es una instalación nueva: se guarda solo la
+/// semilla de gris piedra, porque al siguiente arranque la carpeta ya tendrá datos y sin ella
+/// pasaría por una instalación antigua. En cualquier otro caso no se escribe nada.
+pub fn load_at_startup(path: &Path, data_dir: Option<&Path>) -> Settings {
     let _guard = lock_file();
-    let absent = |p: &Path| matches!(p.try_exists(), Ok(false));
-    if absent(path) && cache.is_none_or(absent) {
+    let new_install =
+        matches!(path.try_exists(), Ok(false)) && !data_dir.is_some_and(has_previous_data);
+    if new_install {
         let seed = serde_json::json!({ "theme": NEW_INSTALL_THEME, "accent": NEW_INSTALL_ACCENT });
         if let Err(error) = write_document(path, &seed) {
             tracing::warn!(%error, "no se pudieron guardar los ajustes de la instalación nueva");
@@ -911,11 +922,12 @@ mod tests {
         }
     }
 
-    /// Carpetas de configuración y de datos separadas, como en el sistema, dentro de un `tempdir`.
+    /// Carpetas de ajustes y de datos dentro de un `tempdir`: separadas como en Linux o la misma,
+    /// como en Windows y macOS.
     struct Install {
         _dir: tempfile::TempDir,
         settings: PathBuf,
-        cache: PathBuf,
+        data: PathBuf,
     }
 
     fn install() -> Install {
@@ -925,16 +937,18 @@ mod tests {
             .join("config")
             .join("agentboard")
             .join("settings.json");
-        let cache = dir
-            .path()
-            .join("data")
-            .join("agentboard")
-            .join("cache.sqlite");
+        let data = dir.path().join("data").join("agentboard");
         Install {
             _dir: dir,
             settings,
-            cache,
+            data,
         }
+    }
+
+    fn shared_install() -> Install {
+        let i = install();
+        let data = i.settings.parent().unwrap().to_path_buf();
+        Install { data, ..i }
     }
 
     fn create(path: &Path, content: &str) {
@@ -946,33 +960,36 @@ mod tests {
         (s.theme.as_str(), s.accent.as_str())
     }
 
-    #[test]
-    fn instalacion_nueva_sin_ajustes_ni_cache_empieza_en_gris_piedra_con_acento_blanco() {
-        let i = install();
-        let s = load_at_startup(&i.settings, Some(&i.cache));
-        assert_eq!(look(&s), ("piedra", "#ffffff"));
-        let seed: Value = serde_json::from_slice(&std::fs::read(&i.settings).unwrap()).unwrap();
-        assert_eq!(
-            seed,
-            serde_json::json!({ "theme": "piedra", "accent": "#ffffff" })
-        );
-        assert!(!i.cache.exists());
+    fn seed_of(i: &Install) -> Value {
+        serde_json::from_slice(&std::fs::read(&i.settings).unwrap()).unwrap()
     }
 
     #[test]
-    fn instalacion_nueva_sigue_en_gris_piedra_tras_crearse_la_cache_del_primer_escaneo() {
+    fn instalacion_nueva_sin_carpeta_de_datos_empieza_en_gris_piedra_y_guarda_la_semilla() {
         let i = install();
-        load_at_startup(&i.settings, Some(&i.cache));
-        create(&i.cache, "caché del primer escaneo");
         assert_eq!(
-            look(&load_at_startup(&i.settings, Some(&i.cache))),
+            look(&load_at_startup(&i.settings, Some(&i.data))),
             ("piedra", "#ffffff")
         );
-        assert_eq!(look(&load_from(&i.settings)), ("piedra", "#ffffff"));
+        assert_eq!(
+            seed_of(&i),
+            serde_json::json!({ "theme": "piedra", "accent": "#ffffff" })
+        );
+        assert!(!i.data.exists());
     }
 
     #[test]
-    fn sin_carpeta_de_datos_tampoco_hay_cache_y_es_nueva() {
+    fn instalacion_nueva_con_la_carpeta_de_datos_vacia_tambien_es_gris_piedra() {
+        let i = install();
+        std::fs::create_dir_all(&i.data).unwrap();
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.data))),
+            ("piedra", "#ffffff")
+        );
+    }
+
+    #[test]
+    fn sin_carpeta_de_datos_conocida_es_nueva() {
         let i = install();
         assert_eq!(
             look(&load_at_startup(&i.settings, None)),
@@ -981,13 +998,103 @@ mod tests {
     }
 
     #[test]
-    fn usuario_existente_sin_ajustes_pero_con_cache_sigue_en_oscuro_sin_escribir_nada() {
+    fn cualquier_archivo_de_la_app_en_la_carpeta_de_datos_delata_una_instalacion_existente() {
+        for name in [
+            "cache.sqlite",
+            "agentboard.db",
+            "agentburn.db",
+            "pricing-cache.json",
+            "github-cache.json",
+            "agentboard-error.log",
+        ] {
+            let i = install();
+            create(&i.data.join(name), "x");
+            let s = load_at_startup(&i.settings, Some(&i.data));
+            assert_eq!(look(&s), ("oscuro", "#f2a33a"), "{name}");
+            assert!(
+                !i.settings.parent().unwrap().exists(),
+                "{name}: no se escribe nada"
+            );
+            assert_eq!(std::fs::read_to_string(i.data.join(name)).unwrap(), "x");
+        }
+    }
+
+    #[test]
+    fn una_carpeta_de_datos_ilegible_se_trata_como_existente_y_no_se_escribe() {
         let i = install();
-        create(&i.cache, "caché");
-        let s = load_at_startup(&i.settings, Some(&i.cache));
-        assert_eq!(look(&s), ("oscuro", "#f2a33a"));
+        create(&i.data, "no es una carpeta");
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.data))),
+            ("oscuro", "#f2a33a")
+        );
         assert!(!i.settings.exists());
-        assert!(!i.settings.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn tras_la_semilla_los_siguientes_arranques_siguen_en_gris_piedra() {
+        for i in [install(), shared_install()] {
+            load_at_startup(&i.settings, Some(&i.data));
+            create(&i.data.join("cache.sqlite"), "caché del primer escaneo");
+            create(&i.data.join("pricing-cache.json"), "{}");
+            assert_eq!(
+                look(&load_at_startup(&i.settings, Some(&i.data))),
+                ("piedra", "#ffffff")
+            );
+            assert_eq!(look(&load_from(&i.settings)), ("piedra", "#ffffff"));
+        }
+    }
+
+    #[test]
+    fn carpeta_compartida_con_ajustes_y_datos_nueva_y_existente() {
+        let i = shared_install();
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.data))),
+            ("piedra", "#ffffff")
+        );
+        let i = shared_install();
+        create(&i.data.join("cache.sqlite"), "caché");
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.data))),
+            ("oscuro", "#f2a33a")
+        );
+        assert!(!i.settings.exists());
+    }
+
+    #[test]
+    fn un_archivo_de_ajustes_danado_es_de_una_instalacion_existente_oscuro_y_con_copia() {
+        for data_present in [false, true] {
+            let i = install();
+            create(&i.settings, "[\"language\":");
+            if data_present {
+                create(&i.data.join("cache.sqlite"), "caché");
+            }
+            let s = load_at_startup(&i.settings, Some(&i.data));
+            assert_eq!(look(&s), ("oscuro", "#f2a33a"), "datos={data_present}");
+            assert!(!i.settings.exists(), "no se reescribe el archivo dañado");
+            let backups: Vec<_> = std::fs::read_dir(i.settings.parent().unwrap())
+                .unwrap()
+                .map(|e| e.unwrap())
+                .filter(|e| {
+                    e.file_name()
+                        .to_string_lossy()
+                        .starts_with("settings.json.corrupto-")
+                })
+                .collect();
+            assert_eq!(backups.len(), 1);
+            assert_eq!(std::fs::read(backups[0].path()).unwrap(), b"[\"language\":");
+        }
+    }
+
+    #[test]
+    fn unos_ajustes_que_existen_pero_no_se_pueden_leer_son_de_una_instalacion_existente() {
+        let i = install();
+        std::fs::create_dir_all(&i.settings).unwrap();
+        assert_eq!(
+            look(&load_at_startup(&i.settings, Some(&i.data))),
+            ("oscuro", "#f2a33a")
+        );
+        assert_eq!(look(&load_from(&i.settings)), ("oscuro", "#f2a33a"));
+        assert!(i.settings.is_dir());
     }
 
     #[test]
@@ -999,8 +1106,8 @@ mod tests {
     #[test]
     fn el_primer_guardado_de_un_usuario_existente_sin_ajustes_conserva_oscuro() {
         let i = install();
-        create(&i.cache, "caché");
-        load_at_startup(&i.settings, Some(&i.cache));
+        create(&i.data.join("cache.sqlite"), "caché");
+        load_at_startup(&i.settings, Some(&i.data));
         let (_, saved) = update(&i.settings, |s| {
             s.monthly_budget = Some(10.0);
             Ok(())
@@ -1011,8 +1118,8 @@ mod tests {
     }
 
     #[test]
-    fn con_ajustes_manda_el_archivo_haya_o_no_cache_y_no_se_reescribe() {
-        for (content, with_cache, expected) in [
+    fn con_ajustes_manda_el_archivo_haya_o_no_datos_y_no_se_reescribe() {
+        for (content, with_data, expected) in [
             (r##"{"accent":"#3cc7c0"}"##, false, ("oscuro", "#3cc7c0")),
             (r##"{"accent":"#3cc7c0"}"##, true, ("oscuro", "#3cc7c0")),
             ("{}", false, ("oscuro", "#f2a33a")),
@@ -1026,11 +1133,11 @@ mod tests {
         ] {
             let i = install();
             create(&i.settings, content);
-            if with_cache {
-                create(&i.cache, "caché");
+            if with_data {
+                create(&i.data.join("cache.sqlite"), "caché");
             }
-            let s = load_at_startup(&i.settings, Some(&i.cache));
-            assert_eq!(look(&s), expected, "{content} caché={with_cache}");
+            let s = load_at_startup(&i.settings, Some(&i.data));
+            assert_eq!(look(&s), expected, "{content} datos={with_data}");
             assert_eq!(std::fs::read_to_string(&i.settings).unwrap(), content);
         }
     }
@@ -1038,10 +1145,9 @@ mod tests {
     #[test]
     fn si_no_se_puede_escribir_la_semilla_la_sesion_sigue_en_gris_piedra() {
         let i = install();
-        std::fs::create_dir_all(i.settings.parent().unwrap().parent().unwrap()).unwrap();
-        std::fs::write(i.settings.parent().unwrap(), "no es una carpeta").unwrap();
+        create(i.settings.parent().unwrap(), "no es una carpeta");
         assert_eq!(
-            look(&load_at_startup(&i.settings, Some(&i.cache))),
+            look(&load_at_startup(&i.settings, Some(&i.data))),
             ("piedra", "#ffffff")
         );
     }

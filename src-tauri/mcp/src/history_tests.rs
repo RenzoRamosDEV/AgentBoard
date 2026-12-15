@@ -349,3 +349,137 @@ fn medir_pico_de_memoria_del_refresco() {
         after as f64 / 1048576.0
     );
 }
+
+/// Retira y sustituye logs entre dos refrescos, y compara la base del MCP con otra escaneada igual
+/// pero fuera de su transacción. Cubre los SAVEPOINT de la retirada (seguir los logs) y de
+/// «conservar el historial», que no pueden abrir una transacción propia dentro del refresco.
+fn retirada_dentro_del_refresco(retention: ingest::Retention) -> (Vec<String>, Vec<String>) {
+    struct SinAvisos;
+    impl ingest::BatchHooks for SinAvisos {
+        fn committed(
+            &mut self,
+            _: &mut Connection,
+            _: &agentboard_lib::derived::Touched,
+        ) -> Result<()> {
+            Ok(())
+        }
+        fn waiting(&mut self, _: &mut Connection) -> Result<()> {
+            Ok(())
+        }
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().to_path_buf();
+    let line = |session: &str, minute: &str| {
+        format!(
+            "{}\n",
+            json!({
+                "sessionId": session,
+                "timestamp": format!("2026-03-29T01:{minute}:00Z"),
+                "type": "system",
+                "cwd": "/sintetico",
+            })
+        )
+    };
+    let retirado = root.join("retirado.jsonl");
+    let sustituido = root.join("sustituido.jsonl");
+    std::fs::write(&retirado, line("a", "00")).unwrap();
+    std::fs::write(&sustituido, line("b", "00") + &line("b", "05")).unwrap();
+    let scan = move |conn: &mut Connection| -> Result<()> {
+        let readers: Vec<Box<dyn providers::Provider>> = vec![Box::new(
+            providers::claude_code::ClaudeCode::with_roots(vec![root.clone()]),
+        )];
+        ingest::scan_with_hooks(conn, &readers, &mut SinAvisos, retention)?;
+        Ok(())
+    };
+    let dump = |conn: &Connection| -> Vec<String> {
+        let mut out: Vec<String> = conn
+            .prepare("SELECT id || ' ' || started_at || '-' || ended_at FROM sessions ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        out.extend(
+            conn.prepare("SELECT path, offset FROM file_state ORDER BY path")
+                .unwrap()
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .map(|(path, offset)| {
+                    let name = std::path::Path::new(&path).file_name().unwrap();
+                    format!("{} {offset}", name.to_string_lossy())
+                }),
+        );
+        out
+    };
+
+    let mut fuera = agentboard_lib::db::open_in_memory().unwrap();
+    let mut history = History::default();
+    let start = Instant::now();
+    scan(&mut fuera).unwrap();
+    history
+        .call("refresh", &Value::Null, start, |conn, _| scan(conn))
+        .unwrap();
+    let publicada = dump(&history.snapshot.as_ref().unwrap().conn);
+    assert_eq!(publicada, dump(&fuera));
+
+    std::fs::remove_file(&retirado).unwrap();
+    std::fs::write(&sustituido, line("c", "09")).unwrap();
+
+    // Falla después de retirar y releer: el ROLLBACK deja la base publicada intacta.
+    let failed = history.call(
+        "refresh",
+        &Value::Null,
+        start + Duration::from_secs(30),
+        |conn, incremental| {
+            assert!(incremental);
+            scan(conn)?;
+            assert_ne!(dump(conn), publicada, "el escaneo debía cambiar algo");
+            bail!("fallo simulado tras la retirada")
+        },
+    );
+    assert!(
+        format!("{:#}", failed.unwrap_err()).contains("fallo simulado"),
+        "solo debe fallar el fallo simulado"
+    );
+    assert_eq!(dump(&history.snapshot.as_ref().unwrap().conn), publicada);
+
+    history
+        .call(
+            "refresh",
+            &Value::Null,
+            start + Duration::from_secs(60),
+            |conn, _| scan(conn),
+        )
+        .unwrap();
+    scan(&mut fuera).unwrap();
+    let refrescada = dump(&history.snapshot.as_ref().unwrap().conn);
+    assert_eq!(refrescada, dump(&fuera), "igual que fuera del MCP");
+    (publicada, refrescada)
+}
+
+#[test]
+fn el_refresco_retira_logs_borrados_y_relee_los_sustituidos() {
+    let (antes, despues) = retirada_dentro_del_refresco(ingest::Retention::FollowLogs);
+    let sesion = |dump: &[String], id: &str| dump.iter().any(|l| l.starts_with(&format!("{id} ")));
+    assert!(sesion(&antes, "a") && sesion(&antes, "b") && !sesion(&antes, "c"));
+    assert!(
+        !sesion(&despues, "a"),
+        "el log borrado se retira: {despues:?}"
+    );
+    assert!(!sesion(&despues, "b"), "lo leído del sustituido se retira");
+    assert!(sesion(&despues, "c"), "el sustituido se relee: {despues:?}");
+    assert!(!despues.iter().any(|l| l.starts_with("retirado.jsonl")));
+}
+
+#[test]
+fn el_refresco_conserva_el_historial_de_logs_borrados_y_sustituidos() {
+    let (_, despues) = retirada_dentro_del_refresco(ingest::Retention::KeepHistory);
+    let sesion = |id: &str| despues.iter().any(|l| l.starts_with(&format!("{id} ")));
+    assert!(
+        sesion("a") && sesion("b"),
+        "lo ya leído se conserva: {despues:?}"
+    );
+    assert!(sesion("c"), "el sustituido se relee: {despues:?}");
+    assert!(!despues.iter().any(|l| l.starts_with("retirado.jsonl")));
+}

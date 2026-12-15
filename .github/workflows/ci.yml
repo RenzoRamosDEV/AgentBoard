@@ -4,11 +4,19 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `labeled` para que poner la etiqueta `ci:macos` lance también macOS.
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
   workflow_call:
 
 permissions:
   contents: read
+
+# Un commit nuevo en una PR cancela el CI del anterior, que ya no importa. En `main` y en Release
+# (donde `github.workflow` es «Release») no se cancela nada: cada commit conserva su resultado.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   frontend:
@@ -27,10 +35,22 @@ jobs:
   rust:
     name: rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        # GitHub tiene pocos runners macOS arm64 y cancela los jobs que esperan demasiado. macOS
+        # se prueba en Release (cada push a main que cambia algo descargable, antes de publicar),
+        # al lanzar el CI a mano y en las PRs con la etiqueta `ci:macos`. El resto de PRs prueba
+        # Linux, que compila el mismo código de Unix, y Windows.
+        os: >-
+          ${{ fromJSON(
+            (github.workflow == 'Release'
+              || github.event_name == 'workflow_dispatch'
+              || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
+            && '["ubuntu-22.04", "windows-latest", "macos-latest"]'
+            || '["ubuntu-22.04", "windows-latest"]'
+          ) }}
     steps:
       - uses: actions/checkout@v4
       - name: Dependencias del sistema (WebKitGTK)

@@ -103,8 +103,8 @@ fn legacy_theme() -> String {
     LEGACY_THEME.into()
 }
 
-/// Lo que se lee sin `settings.json` una vez arrancada la app: la instalación ya existía (una
-/// nueva recibe su semilla en [`load_at_startup`]), así que son los valores de siempre.
+/// Lo que se lee de una instalación que ya existía: sin `settings.json` una vez arrancada la app
+/// (una nueva recibe su semilla en [`load_at_startup`]) o con uno dañado o ilegible.
 fn existing_install() -> Settings {
     Settings {
         accent: default_accent(),
@@ -290,7 +290,7 @@ fn read_settings(path: &Path) -> Result<Settings> {
         });
     }
     tracing::warn!(path = %path.display(), backup = %backup.display(), "ajustes dañados conservados");
-    Ok(Settings::default())
+    Ok(existing_install())
 }
 
 /// Ajustes al abrir la app, antes de que el escaneo cree la caché. Sin `settings.json` ni caché
@@ -308,16 +308,16 @@ pub fn load_at_startup(path: &Path, cache: Option<&Path>) -> Settings {
         }
     }
     read_settings(path).unwrap_or_else(|error| {
-        tracing::warn!(%error, "se usarán los ajustes por defecto");
-        Settings::default()
+        tracing::warn!(%error, "se usarán los ajustes de siempre");
+        existing_install()
     })
 }
 
 pub fn load_from(path: &Path) -> Settings {
     let _guard = lock_file();
     read_settings(path).unwrap_or_else(|error| {
-        tracing::warn!(%error, "se usarán los ajustes por defecto");
-        Settings::default()
+        tracing::warn!(%error, "se usarán los ajustes de siempre");
+        existing_install()
     })
 }
 
@@ -515,7 +515,7 @@ mod tests {
             let path = dir.path().join("settings.json");
             std::fs::write(&path, bytes).unwrap();
 
-            assert_eq!(load_from(&path), Settings::default());
+            assert_eq!(load_from(&path), existing_install());
             assert!(!path.exists());
             save_to(&path, &Settings::default()).unwrap();
 

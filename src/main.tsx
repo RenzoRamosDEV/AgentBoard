@@ -1,7 +1,8 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import "./styles/base";
-import App from "./app/Root";
+import App, { browserStorage } from "./app/Root";
+import { bootLanguage } from "./lib/boot";
 import { pauseWhileHidden, reflectVisibility } from "./lib/live";
 import { queryStore } from "./lib/query";
 import { afterFirstPaint } from "./lib/ready";
@@ -24,9 +25,11 @@ async function start() {
   }
   // `?perf=1` en la build `perf`: el arnés mide la app y deja los resultados en el documento.
   const harness = import.meta.env.VITE_MOCK === "1" && params.get("perf") === "1" ? await import("./dev/perfHarness") : null;
+  const storage = browserStorage();
+  const { settings, lang } = await bootLanguage(storage);
   const app = (
     <RootBoundary>
-      <App />
+      <App initialSettings={settings} initialLang={lang} storage={storage} />
     </RootBoundary>
   );
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(

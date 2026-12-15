@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { hasTranslation, resolveLang, setLang, systemLang, t } from "../i18n";
+import { hasTranslation, resolveLang, loadLanguage, setLang, systemLang, t } from "../i18n";
 import { NAV_GROUPS } from "../nav";
 import { PERIODS } from "../period";
 import { PRESETS } from "../accent";
 
 describe("i18n", () => {
-  it("traduce y sustituye variables", () => {
+  it("traduce y sustituye variables", async () => {
+    await loadLanguage("en");
     setLang("en");
     expect(t("Coste")).toBe("Cost");
     expect(t("{n} errores", { n: 5 })).toBe("5 errors");
@@ -14,7 +15,8 @@ describe("i18n", () => {
     expect(t("{n} errores", { n: 3 })).toBe("3 errores");
   });
 
-  it("una clave sin traducir cae al español", () => {
+  it("una clave sin traducir cae al español", async () => {
+    await loadLanguage("fr");
     setLang("fr");
     expect(t("clave inexistente 123")).toBe("clave inexistente 123");
     setLang("es");
@@ -71,7 +73,8 @@ describe("extracción de textos", () => {
     expect(extractKeys('t("Hola {n}", { n: x }); t(a ? "Sí" : "No"); msg("Tabla"); t(variable); format("nada")')).toEqual(["Hola {n}", "Sí", "No", "Tabla"]);
   });
 
-  it.each(["en", "pt", "fr"] as const)("todas las claves usadas están traducidas en %s", (lang) => {
+  it.each(["en", "pt", "fr"] as const)("todas las claves usadas están traducidas en %s", async (lang) => {
+    await loadLanguage(lang);
     expect(allKeys().filter((k) => !hasTranslation(lang, k))).toEqual([]);
   });
 });

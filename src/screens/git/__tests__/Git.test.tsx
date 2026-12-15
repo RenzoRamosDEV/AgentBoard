@@ -6,7 +6,7 @@ import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harne
 import { createMockHandler } from "../../../dev/mock";
 import { filterStore } from "../../../lib/filterStore";
 import { queryStore } from "../../../lib/query";
-import { setLang } from "../../../lib/i18n";
+import { loadLanguage, setLang } from "../../../lib/i18n";
 import type { GitOverview } from "../../../lib/api";
 
 const WITH_USER = { ...SETTINGS, githubUser: "octocat" };
@@ -94,6 +94,7 @@ describe("Git sin cuenta de GitHub", () => {
 
   it("traducido al inglés", async () => {
     backend({ github_account: () => null });
+    await loadLanguage("en");
     setLang("en");
     renderScreen(Git, { settings: SETTINGS });
     expect(await screen.findByText("Connect your GitHub account")).toBeTruthy();

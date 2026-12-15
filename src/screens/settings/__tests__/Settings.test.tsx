@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import { Settings } from "../Settings";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import type { ErrorKind, Settings as S, SourceHealth, SourcesStatus } from "../../../lib/api";
-import { setLang } from "../../../lib/i18n";
+import { loadLanguage, setLang } from "../../../lib/i18n";
 import { queryStore } from "../../../lib/query";
 import { accentSet } from "../../../lib/accent";
 import { emit } from "@tauri-apps/api/event";
@@ -564,6 +564,7 @@ describe("Ajustes", () => {
     });
 
     it("en inglés", async () => {
+      await loadLanguage("en");
       setLang("en");
       backend({ sources_status: () => status([src({ health: "warning", errors: 1, lastError: "notFound" })]) });
       renderScreen(Settings, { settings: { ...saved, language: "en" } });

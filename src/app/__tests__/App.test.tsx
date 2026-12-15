@@ -7,13 +7,13 @@ import { AppShell, type ScreenProps } from "../App";
 import { setLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";
 import type { ScreenId } from "../../lib/nav";
-import type { Settings } from "../../lib/api";
+import type { Settings, SettingsPatch } from "../../lib/api";
 
 setLang("es");
 
 /** Pantallas falsas: muestran su id y exponen la navegación. */
 const Fake = (id: string) =>
-  function FakeScreen({ nav, projectKey, sessionId }: ScreenProps) {
+  function FakeScreen({ nav, projectKey, sessionId, saveSettings }: ScreenProps) {
     return (
       <div data-testid="screen">
         {id}
@@ -21,6 +21,7 @@ const Fake = (id: string) =>
         {sessionId && ` s=${sessionId}`}
         <button onClick={() => nav.openProject("C:/src/agentboard", "agentboard")}>abrir proyecto</button>
         <button onClick={() => nav.openSession("abcdef123456")}>abrir sesión</button>
+        {id === "settings" && <button onClick={() => void saveSettings({ language: "pt" })}>Português</button>}
       </div>
     );
   };
@@ -49,9 +50,10 @@ let settings = baseSettings;
 beforeEach(() => {
   dataInfo = { firstTs: 1, calls: 10, watchedFiles: 212, lastScan: 1 };
   settings = baseSettings;
-  mockIPC((cmd) => {
+  mockIPC((cmd, args) => {
     if (cmd === "get_data_info") return dataInfo;
     if (cmd === "get_settings") return settings;
+    if (cmd === "set_settings") return (settings = { ...settings, ...(args as { settings: SettingsPatch }).settings });
     if (cmd === "list_agents" || cmd === "list_projects" || cmd === "list_project_summaries") return [];
     if (cmd === "list_sessions") return { rows: [], total: 0 };
     return null;
@@ -63,7 +65,7 @@ afterEach(() => {
 });
 
 const mount = (storage = memStorage(), l = fakeListen()) => {
-  render(<AppShell screens={screens} details={details} listen={l.listen} storage={storage} />);
+  render(<AppShell screens={screens} details={details} listen={l.listen} storage={storage} initialSettings={settings} initialLang="es" />);
   return { storage, ...l };
 };
 
@@ -92,10 +94,9 @@ describe("App", () => {
     expect((await screen.findByTestId("screen")).textContent).toMatch(/^projects/);
   });
 
-  it("acento: primero el del equipo y después el de los ajustes", async () => {
+  it("aplica el acento de los ajustes desde el primer pintado", () => {
     const { storage } = mount(memStorage({ "agentboard.accent": "#8fb0e8" }));
-    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#8fb0e8");
-    await waitFor(() => expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#3aa0f2"));
+    expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#3aa0f2");
     expect(storage.m.get("agentboard.accent")).toBe("#3aa0f2");
   });
 
@@ -107,13 +108,14 @@ describe("App", () => {
     await waitFor(() => expect(screen.queryByText("Leyendo tus logs…")).toBeNull());
   });
 
-  it("idioma recordado en el equipo desde el primer pintado y guardado al leer los ajustes", async () => {
-    settings = { ...baseSettings, language: "en" };
-    const storage = memStorage({ language: "es" });
+  it("conserva el idioma anterior hasta poder pintar la interfaz traducida", async () => {
+    const storage = memStorage({ "agentboard.screen": "settings", language: "es" });
     mount(storage);
+    fireEvent.click(screen.getByRole("button", { name: "Português" }));
     expect(screen.getByRole("button", { name: "Gasto diario" })).toBeTruthy();
-    expect(await screen.findByRole("button", { name: "Daily spend" })).toBeTruthy();
-    expect(storage.m.get("language")).toBe("en");
+    expect(await screen.findByRole("button", { name: "Gasto diário" })).toBeTruthy();
+    expect(storage.m.get("language")).toBe("pt");
+    expect(document.documentElement.lang).toBe("pt");
   });
 
   it("pie con los archivos vigilados", async () => {
@@ -179,7 +181,7 @@ describe("App", () => {
       return <div data-testid="screen">recuperada</div>;
     }
     const mountBroken = (storage = memStorage({ "agentboard.screen": "agent", language: "es" })) =>
-      render(<AppShell screens={{ ...screens, agent: Broken }} details={details} listen={fakeListen().listen} storage={storage} />);
+      render(<AppShell screens={{ ...screens, agent: Broken }} details={details} listen={fakeListen().listen} storage={storage} initialSettings={settings} initialLang="es" />);
     let consoleError: ReturnType<typeof vi.spyOn>;
     beforeEach(() => {
       failing = true;

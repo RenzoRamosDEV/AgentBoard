@@ -19,6 +19,7 @@ export default defineConfig(({ mode }) => ({
   // Dos páginas: la ventana principal y el panel de la bandeja, que solo carga lo suyo.
   build: {
     modulePreload: { polyfill: false },
+    assetsInlineLimit: (file) => file.endsWith(".woff2") ? false : undefined,
     rollupOptions: {
       input: {
         main: fileURLToPath(new URL("index.html", import.meta.url)),

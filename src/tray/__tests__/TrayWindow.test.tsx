@@ -10,6 +10,8 @@ import { accentSet } from "../../lib/accent";
 import { RAINBOW, rainbowHex } from "../../lib/rainbow";
 import { applyAccent } from "../../lib/theme";
 
+vi.mock("../../lib/locales/pt", () => { throw new Error("diccionario no disponible"); });
+
 const NOW = new Date(2026, 11, 12, 15, 30).getTime();
 beforeEach(() => {
   resetAll();
@@ -25,7 +27,7 @@ const HOUR = 3_600_000;
 const summary = (costUsd: number) => ({ costUsd, calls: 1, sessions: 1, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, unpricedModels: [] });
 const project = (key: string, label: string, costUsd: number) => ({ key, label, costUsd, calls: 1, errors: 0, cacheHit: 0, hasPrice: true, sessions: 1, overheadTokens: 0 });
 
-function setup(settings = SETTINGS) {
+function setup(settings = SETTINGS, initialSettings?: typeof SETTINGS) {
   const calls: { cmd: string; args: Record<string, unknown> }[] = [];
   mockIPC((cmd, a) => {
     const args = (a ?? {}) as Record<string, unknown>;
@@ -49,7 +51,7 @@ function setup(settings = SETTINGS) {
     handlers[event] = () => cb({ payload: { generation: 1 } as never });
     return () => {};
   };
-  render(<TrayWindow listen={listen} />);
+  render(<TrayWindow listen={listen} initialSettings={initialSettings} />);
   return { calls, handlers };
 }
 
@@ -84,8 +86,15 @@ describe("Ventana de la bandeja", () => {
 
   it("idioma y acento de los ajustes", async () => {
     setup({ ...SETTINGS, language: "en", accent: "#57c785" });
-    await waitFor(() => expect(getLang()).toBe("en"));
+    expect(await screen.findByRole("button", { name: "Open AgentBoard" })).toBeTruthy();
+    expect(getLang()).toBe("en");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe("#57c785");
+  });
+
+  it("muestra los datos con el idioma anterior si falla la carga del diccionario", async () => {
+    setup({ ...SETTINGS, language: "pt" });
+    expect(await screen.findByText("$3.00/h ahora")).toBeTruthy();
+    expect(getLang()).toBe("es");
   });
 
   it("modo arcoíris: el mismo tono que la ventana principal a esta hora", async () => {
@@ -96,12 +105,15 @@ describe("Ventana de la bandeja", () => {
   });
 
   it("refresca con data:changed y panel://shown", async () => {
-    const { calls, handlers } = setup();
+    const { calls, handlers } = setup(SETTINGS, SETTINGS);
     await screen.findByText("$3.00/h ahora");
+    const readSettings = () => calls.filter(({ cmd }) => cmd === "get_settings").length;
+    expect(readSettings()).toBe(0);
     const n = () => calls.filter((c) => c.cmd === "get_breakdown").length;
     const before = n();
     await act(async () => handlers["panel://shown"]());
     await waitFor(() => expect(n()).toBe(before + 1));
+    expect(readSettings()).toBe(1);
     await act(async () => handlers["data:changed"]());
     await waitFor(() => expect(n()).toBe(before + 2));
   });

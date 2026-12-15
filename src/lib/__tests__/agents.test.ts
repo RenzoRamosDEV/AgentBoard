@@ -9,6 +9,7 @@ describe("agentStyle", () => {
     ["gemini", "GM", "var(--agent-gemini)"],
     ["opencode", "OC", "var(--agent-opencode)"],
     ["cursor", "CR", "var(--agent-cursor)"],
+    ["muse-code", "MC", "var(--agent-muse-code)"],
   ])("%s → %s sobre %s", (id, mono, color) => expect(agentStyle(id)).toEqual({ mono, color }));
 
   it("desconocido: dos primeras letras en mayúscula sobre --agent-unknown", () => {

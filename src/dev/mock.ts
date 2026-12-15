@@ -530,6 +530,7 @@ function mockSourcesStatus() {
       source("opencode", "OpenCode", "warning", 1, 1, 0, "database"),
       source("gemini", "Gemini CLI", "empty", 0),
       source("cursor", "Cursor", "warning", 6, 0, 1),
+      source("muse-code", "Muse Code", "empty", 0),
     ],
     watcher: { state: "active" },
   };

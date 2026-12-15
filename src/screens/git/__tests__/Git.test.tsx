@@ -112,6 +112,24 @@ describe("Git", () => {
     expect(screen.getByRole("img", { name: "Commits por día y gasto en IA" })).toBeTruthy();
   });
 
+  it("al volver con datos obsoletos los muestra al instante mientras los vuelve a pedir", async () => {
+    backend({ get_git_overview: full });
+    const first = renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Commits del periodo", { selector: ".kpi-label" });
+    first.unmount();
+    let requests = 0;
+    backend({
+      get_git_overview: () => {
+        requests++;
+        return new Promise(() => {});
+      },
+    });
+    act(() => queryStore.setGeneration(queryStore.generation() + 1));
+    renderScreen(Git, { settings: WITH_USER });
+    expect(screen.getByText("Commits del periodo", { selector: ".kpi-label" })).toBeTruthy();
+    await vi.waitFor(() => expect(requests).toBe(1));
+  });
+
   it("ramas con chips de estado", async () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });

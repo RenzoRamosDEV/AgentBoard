@@ -8,6 +8,7 @@ pub mod copilot;
 pub mod cursor;
 pub mod gemini;
 pub mod json;
+pub mod muse_code;
 pub mod opencode;
 
 use anyhow::Result;
@@ -153,6 +154,7 @@ pub fn all() -> Vec<Box<dyn Provider>> {
         Box::new(copilot::Copilot::default()),
         Box::new(cursor::Cursor::default()),
         Box::new(gemini::Gemini::default()),
+        Box::new(muse_code::MuseCode::default()),
         Box::new(opencode::OpenCode::default()),
     ]
 }
@@ -352,6 +354,23 @@ mod tests {
             Some(1_790_330_271_467)
         );
         assert_eq!(parse_ts("no es fecha"), None);
+    }
+
+    #[test]
+    fn todos_los_agentes_soportados() {
+        let ids: Vec<_> = all().iter().map(|p| p.id()).collect();
+        assert_eq!(
+            ids,
+            [
+                "claude-code",
+                "codex",
+                "copilot",
+                "cursor",
+                "gemini",
+                "muse-code",
+                "opencode"
+            ]
+        );
     }
 
     #[test]

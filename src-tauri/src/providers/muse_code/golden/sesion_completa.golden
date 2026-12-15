@@ -1,0 +1,13 @@
+session 0f6c1c1e-0000-4000-8000-000000000001 cwd=/home/dev/proyecto ts=1789790456000 sub=false
+turn 0f6c1c1e-0000-4000-8000-000000000001:1 ts=1789790456000 intent=debug
+session 0f6c1c1e-0000-4000-8000-000000000001 cwd=/home/dev/proyecto ts=1789790457896 sub=false
+call 0f6c1c1e-0000-4000-8000-000000000001:4 ts=1789790457896 model=muse-spark-1.2 in=500 out=120 cache_read=1000 side=false agent=-
+session 0f6c1c1e-0000-4000-8000-000000000001 cwd=/home/dev/proyecto ts=1789790458000 sub=false
+tool tc1 msg=0f6c1c1e-0000-4000-8000-000000000001:4 ts=1789790458000 tool=bash target=cargo test
+tool tc2 msg=0f6c1c1e-0000-4000-8000-000000000001:4 ts=1789790458000 tool=read_file target=src/login.rs
+session 0f6c1c1e-0000-4000-8000-000000000001 cwd=/home/dev/proyecto ts=1789790459000 sub=false
+result tc1 ts=1789790459000 err=false
+result tc2 ts=1789790459000 err=true
+session 0f6c1c1e-0000-4000-8000-000000000001 cwd=/home/dev/proyecto ts=1789790460000 sub=false
+call 0f6c1c1e-0000-4000-8000-000000000001:8 ts=1789790460000 model=muse-spark-1.2 in=500 out=40 cache_read=1500 side=false agent=-
+error line 10

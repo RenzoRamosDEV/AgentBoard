@@ -58,6 +58,19 @@ pub fn load_file_states(conn: &Connection) -> Result<HashMap<String, FileState>>
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// Hace releer enteros los rollouts de Codex con llamadas guardadas sin modelo: una versión
+/// anterior seguía a mitad de archivo con un estado que aún no conocía el modelo. La relectura
+/// corrige esas filas en su sitio (mismos ids), sin borrar nada.
+pub(super) fn reread_codex_without_model(conn: &Connection) -> Result<()> {
+    conn.execute_batch(
+        "UPDATE file_state SET offset = 0, file_id = '', fingerprint = NULL
+           WHERE agent_id = 'codex'
+             AND id IN (SELECT file FROM session_files
+                        WHERE session_id IN (SELECT session_id FROM calls WHERE model = ''))",
+    )?;
+    Ok(())
+}
+
 /// Misma identidad y nada tras el offset guardado. Si no se puede consultar, no se da por
 /// igual: la lectura dirá el error.
 pub(super) fn is_unchanged(seen: Option<&Seen>, prev: Option<&FileState>) -> bool {

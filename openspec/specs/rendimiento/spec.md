@@ -198,21 +198,6 @@ Todas las escrituras en la base (ingesta, cambios de precios, retirada de datos 
 - **WHEN** el usuario guarda un precio mientras el escaneo inicial está en curso
 - **THEN** el cambio se aplica entre dos lotes, sin error y sin perder ni duplicar datos
 
-### Requirement: Coste precalculado por llamada
-El coste, el ahorro por caché y si una llamada tiene precio SHALL guardarse al escribir la llamada, con la misma fórmula y el precio vigente en su fecha. Un cambio de precios, del usuario o por defecto en una versión nueva, MUST recalcular solo las llamadas y agregados de los modelos afectados, sin releer los logs, antes de que la siguiente consulta lo refleje.
-
-#### Scenario: Precio editado
-- **WHEN** el usuario cambia el precio de un modelo en Ajustes
-- **THEN** la siguiente consulta del Resumen muestra el coste recalculado de ese modelo sin releer los logs y los demás modelos no se recalculan
-
-#### Scenario: Precios sin cambios al arrancar
-- **WHEN** la app arranca con una caché en disco y los precios efectivos son los mismos que al cerrarla
-- **THEN** no se recalcula el coste de ninguna llamada
-
-#### Scenario: Precio por defecto nuevo
-- **WHEN** una versión nueva de la app cambia el precio por defecto de un modelo y arranca sobre una caché existente
-- **THEN** el coste de las llamadas de ese modelo se recalcula con el precio nuevo
-
 ### Requirement: Agregados diarios incrementales
 Resumen, Daily Activity, By Agent, By Project y By Model SHALL leer de agregados por día local que el escritor actualiza en la misma transacción de cada lote, recalculando solo los días y sesiones que el lote tocó. Una consulta cuyo periodo no son días locales completos, o con otra zona horaria, MUST responder desde las llamadas con el mismo resultado.
 
@@ -433,3 +418,22 @@ La documentación de desarrollo SHALL incluir un diagrama de los hilos y canales
 #### Scenario: Perfilar
 - **WHEN** un desarrollador quiere medir o perfilar un cambio
 - **THEN** la guía da los comandos de trazas, fixtures, herramienta de medición, benchmarks, flamegraph con punteros de marco y arnés de la interfaz
+
+### Requirement: Coste precalculado con el precio del catálogo
+El coste, el ahorro por caché y si una llamada tiene precio SHALL guardarse al escribir la llamada, con la misma fórmula (incluido el tramo de contexto largo) y el precio actual del modelo. Un cambio de precios del catálogo MUST recalcular solo las llamadas y agregados de los modelos afectados, sin releer los logs, antes de que la siguiente consulta lo refleje. El coste calculado al importar y el recalculado después MUST ser idénticos bit a bit.
+
+#### Scenario: Precio nuevo en el catálogo con la app abierta
+- **WHEN** el refresco del catálogo trae un precio distinto para un modelo usado
+- **THEN** la siguiente consulta del Resumen muestra el coste recalculado de ese modelo sin releer los logs y los demás modelos no se recalculan
+
+#### Scenario: Precios sin cambios al arrancar
+- **WHEN** la app arranca con una caché en disco y la caché del catálogo con la que se cerró
+- **THEN** no se recalcula el coste de ninguna llamada, ni al arrancar ni en el primer ciclo del refresco de fondo mientras la caché del catálogo esté vigente
+
+#### Scenario: Precio nuevo en el catálogo al arrancar
+- **WHEN** el catálogo con el que arranca la app trae un precio distinto para un modelo usado
+- **THEN** el coste de las llamadas de ese modelo se recalcula con el precio nuevo y el de los demás no
+
+#### Scenario: Mismo coste al importar y al recalcular
+- **WHEN** una llamada con tramo superado se importa y después su precio se reescribe con los mismos valores y se recalcula
+- **THEN** el coste guardado es exactamente el mismo número

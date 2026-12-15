@@ -5,10 +5,11 @@
 //! Uso (desde `src-tauri/`):
 //!   cargo run --release --example git_overview -- [--repos 8] [--branches 45] [--runs 3]
 //!     [--workers 1] [--cache 0|1]   (vuelta 0 en frío; las siguientes, con la caché caliente)
+//!     [--prewarm 0|1]               (precalienta la caché con 2 hilos antes de la vuelta 0)
 
 use agentboard_lib::db;
 use agentboard_lib::git::{
-    overview_with, Budget, GitCli, GitError, Options, ProcessGit, Reader, RepoCache,
+    overview_with, prewarm, Budget, GitCli, GitError, Options, ProcessGit, Reader, RepoCache,
 };
 use agentboard_lib::queries::Filter;
 use anyhow::{bail, Context, Result};
@@ -173,6 +174,7 @@ fn main() -> Result<()> {
     let runs = arg("--runs", 3);
     let workers = arg("--workers", 1);
     let cached = arg("--cache", 0) == 1;
+    let warm_first = arg("--prewarm", 0) == 1;
     let now_s = chrono::Utc::now().timestamp();
     let dir = tempfile::tempdir()?;
     let conn = db::open_in_memory()?;
@@ -231,6 +233,20 @@ fn main() -> Result<()> {
             from,
             ..Filter::default()
         };
+        if warm_first {
+            let budget = Budget::starting_now(Duration::from_secs(600));
+            let options = Options {
+                budget: &budget,
+                workers: 2,
+                cache: Some(&cache),
+            };
+            let t = Instant::now();
+            prewarm(&reader, &git, &filter, &emails, &options).context("prewarm")?;
+            println!(
+                "periodo {label} · precalentado (2 hilos): {}",
+                ms(t.elapsed())
+            );
+        }
         for run in 0..runs {
             git.stats.lock().unwrap().clear();
             *reader.spent.lock().unwrap() = Duration::ZERO;

@@ -109,15 +109,33 @@ pub fn run() {
                 })
             };
 
+            // Precalentado de la caché de git en su propio hilo, con dos hilos de lectura: tras
+            // el escaneo inicial (no compite con él) y, con proyectos nuevos, como mucho una vez
+            // por minuto. Así la pantalla Git encuentra los repos ya leídos.
+            let git_prewarm = {
+                let (roots, warm) = (readers.clone(), readers.clone());
+                git::prewarm::spawn(
+                    git::prewarm::GAP,
+                    move || {
+                        commands::current(&roots)
+                            .and_then(|pool| pool.with(git::project_roots))
+                            .unwrap_or_default()
+                    },
+                    move || commands::prewarm_git(&warm),
+                )
+            };
+
             // Aviso de datos cambiados a la interfaz, con throttle de 1 por segundo.
             let changes = {
                 let handle = app.handle().clone();
                 let refresh_alerts = refresh_alerts.clone();
+                let git_prewarm = git_prewarm.clone();
                 notifier::spawn(move |payload| {
                     tracing::debug_span!("emit.data_changed", generation = payload.generation)
                         .in_scope(|| handle.emit("data:changed", &payload))
                         .ok();
                     refresh_alerts();
+                    git_prewarm.send(git::prewarm::Event::Changed).ok();
                 })
             };
 
@@ -140,6 +158,7 @@ pub fn run() {
                             .in_scope(|| handle.emit("ingest://done", stats))
                             .ok();
                         refresh_alerts();
+                        git_prewarm.send(git::prewarm::Event::InitialScan).ok();
                     }
                 },
                 move |generation, touched| changes.send(generation, touched.clone()),

@@ -583,3 +583,59 @@ fn el_coste_de_las_ramas_fusionadas_busca_las_llamadas_por_sesion_y_no_por_fecha
         "{plan:?}"
     );
 }
+
+#[test]
+fn precalentar_deja_la_cache_lista_para_el_informe_sin_volver_a_lanzar_git() {
+    let (w, root, _, _, _) = cached_repo();
+    let git = RepoGit::new(&root)
+        .branch("feat/a", NOW)
+        .commit("c1", NOW - HOUR, Some("feat/a"))
+        .fake(FakeGit::default());
+    let cache = RepoCache::default();
+    let budget = unlimited();
+    let options = Options {
+        budget: &budget,
+        workers: 2,
+        cache: Some(&cache),
+    };
+    let emails = [OWN.to_string()];
+    prewarm(&w.conn, &git, &Filter::default(), &emails, &options).unwrap();
+    let launched = git.calls().len();
+    assert!(launched > 0);
+    let o = fast(&w, &git, &Filter::default(), 2, Some(&cache));
+    assert_eq!(git.calls().len(), launched);
+    prewarm(&w.conn, &git, &Filter::default(), &emails, &options).unwrap();
+    assert_eq!(
+        git.calls().len(),
+        launched,
+        "con la caché caliente no hace nada"
+    );
+    assert_eq!(o, w.overview(&git, &Filter::default()));
+}
+
+#[test]
+fn precalentar_sin_emails_no_lanza_git() {
+    let (w, _, _, git, _) = cached_repo();
+    let before = git.calls().len();
+    let cache = RepoCache::default();
+    let budget = unlimited();
+    let options = Options {
+        budget: &budget,
+        workers: 2,
+        cache: Some(&cache),
+    };
+    prewarm(&w.conn, &git, &Filter::default(), &[], &options).unwrap();
+    assert_eq!(git.calls().len(), before);
+}
+
+#[test]
+fn las_carpetas_de_los_proyectos_salen_sin_repetir() {
+    let w = World::new();
+    w.project(1, "a", "/r/a");
+    w.project(2, "a-wt", "/r/a");
+    w.project(3, "b", "/r/b");
+    assert_eq!(
+        project_roots(&w.conn).unwrap(),
+        ["/r/a", "/r/b"].map(String::from).into_iter().collect()
+    );
+}

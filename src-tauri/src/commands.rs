@@ -177,6 +177,53 @@ pub async fn get_git_overview(
     .await
 }
 
+/// Filtro con el que la pantalla Git pide el informe al abrirse por primera vez: los últimos 30
+/// días locales (hoy incluido), sin filtros de agente ni de proyecto.
+fn git_default_filter(now: i64, tz: &str) -> Filter {
+    Filter {
+        from: crate::tz::period_start(now, 29, &crate::tz::parse(tz)),
+        ..Filter::default()
+    }
+}
+
+/// Lee en segundo plano, con dos hilos, los repos del periodo por defecto de la pantalla Git
+/// para que al abrirla ya estén en la caché.
+pub fn prewarm_git(readers: &Readers) {
+    let emails = settings::load().github_emails;
+    let tz = crate::tz::system_name();
+    let outcome = current(readers).and_then(|pool| {
+        prewarm_git_at(
+            &*pool,
+            &crate::git::ProcessGit::default(),
+            &GIT_CACHE,
+            &emails,
+            now_ms(),
+            &tz,
+        )
+    });
+    if let Err(e) = outcome {
+        tracing::debug!("precalentado de git: {e:#}");
+    }
+}
+
+fn prewarm_git_at<R: crate::git::Reader + ?Sized>(
+    reader: &R,
+    git: &dyn crate::git::GitCli,
+    cache: &crate::git::RepoCache,
+    own_emails: &[String],
+    now: i64,
+    tz: &str,
+) -> anyhow::Result<()> {
+    let budget = crate::git::Budget::starting_now(crate::git::REPORT_BUDGET);
+    let options = crate::git::Options {
+        budget: &budget,
+        workers: 2,
+        cache: Some(cache),
+    };
+    let filter = git_default_filter(now, tz);
+    crate::git::prewarm(reader, git, &filter, own_emails, &options)
+}
+
 /// Repos leídos por el informe de Git durante la vida de la aplicación.
 static GIT_CACHE: std::sync::LazyLock<crate::git::RepoCache> =
     std::sync::LazyLock::new(crate::git::RepoCache::default);
@@ -1372,6 +1419,51 @@ mod tests {
         let expected = crate::git::overview(&conn, &git, &f, &emails, "UTC", now).unwrap();
         assert_eq!(got, expected);
         assert_eq!((got.repos, got.daily.len()), (1, 4));
+    }
+
+    #[test]
+    fn el_periodo_precalentado_es_el_de_30_dias_de_la_pantalla() {
+        // 12 dic 2026 22:00 en Madrid: la pantalla pide desde el 13 nov a las 00:00 locales.
+        let now = 1_797_109_200_000;
+        let filter = git_default_filter(now, "Europe/Madrid");
+        assert_eq!(filter.from, Some(1_794_524_400_000));
+        assert_eq!(
+            (filter.to, filter.agents, filter.projects, filter.no_project),
+            (None, None, None, false)
+        );
+    }
+
+    #[test]
+    fn precalentar_git_deja_listo_el_informe_de_la_pantalla() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_string_lossy().into_owned();
+        std::fs::create_dir_all(dir.path().join(".git/refs/heads")).unwrap();
+        std::fs::write(dir.path().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let now = 1_797_109_200_000;
+        conn.execute_batch("INSERT INTO agents VALUES ('a','A','/',0);")
+            .unwrap();
+        conn.execute(
+            "INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'p',?1,?1)",
+            [&root],
+        )
+        .unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO sessions (id,agent_id,project_id,started_at,ended_at) VALUES ('s','a',1,0,0);
+             INSERT INTO calls (message_id,session_id,ts,model,cost_usd) VALUES ('m','s',{},'x',1);",
+            now - 3_600_000
+        ))
+        .unwrap();
+        let filter = git_default_filter(now, "UTC");
+        let git = crate::git::readable_fake_for(&root, &filter);
+        let cache = crate::git::RepoCache::default();
+        let emails = vec!["yo@x.com".to_string()];
+        prewarm_git_at(&conn, &git, &cache, &emails, now, "UTC").unwrap();
+        let launched = git.calls().len();
+        assert!(launched > 0);
+        let o = git_overview_at(&conn, &git, &cache, &filter, &emails, "UTC", || now).unwrap();
+        assert_eq!(o.repos, 1);
+        assert_eq!(git.calls().len(), launched);
     }
 
     #[test]

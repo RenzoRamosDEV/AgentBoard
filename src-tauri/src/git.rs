@@ -6,6 +6,7 @@ mod cache;
 mod cli;
 #[cfg(test)]
 mod overview_tests;
+pub mod prewarm;
 mod process;
 mod repo;
 mod report;
@@ -526,25 +527,11 @@ pub fn overview_with<R: Reader + ?Sized>(
     if own_emails.is_empty() {
         return Ok(GitOverview::empty());
     }
-    let own: HashSet<String> = own_emails.iter().map(|e| e.to_lowercase()).collect();
-    let candidates: Vec<Candidate> = reader
-        .read(|c| candidates(c, filter))?
-        .into_iter()
-        .filter(|candidate| Path::new(&candidate.root).is_dir())
-        .collect();
-    let shared = Shared {
-        git,
-        filter,
-        own: &own,
-        cache: options.cache,
-        claimed: Mutex::new(HashSet::new()),
-    };
-    let outcomes = read_all(&shared, &candidates, options.workers, options.budget);
     let Some(Collected {
         repos,
         skipped,
         unread,
-    }) = collect(candidates, outcomes)
+    }) = read_repos(reader, git, filter, own_emails, options)?
     else {
         return Ok(GitOverview {
             git_available: false,
@@ -594,10 +581,64 @@ pub fn overview_with<R: Reader + ?Sized>(
     })
 }
 
+/// Repos de los candidatos del filtro leídos con git o tomados de la caché; `None` si falta git.
+fn read_repos<R: Reader + ?Sized>(
+    reader: &R,
+    git: &dyn GitCli,
+    filter: &Filter,
+    own_emails: &[String],
+    options: &Options,
+) -> anyhow::Result<Option<Collected>> {
+    let own: HashSet<String> = own_emails.iter().map(|e| e.to_lowercase()).collect();
+    let candidates: Vec<Candidate> = reader
+        .read(|c| candidates(c, filter))?
+        .into_iter()
+        .filter(|candidate| Path::new(&candidate.root).is_dir())
+        .collect();
+    let shared = Shared {
+        git,
+        filter,
+        own: &own,
+        cache: options.cache,
+        claimed: Mutex::new(HashSet::new()),
+    };
+    let outcomes = read_all(&shared, &candidates, options.workers, options.budget);
+    Ok(collect(candidates, outcomes))
+}
+
+/// Lee los repos del filtro solo para dejarlos en la caché de `options`; sin emails no hace
+/// nada y con la caché al día no lanza git.
+pub fn prewarm<R: Reader + ?Sized>(
+    reader: &R,
+    git: &dyn GitCli,
+    filter: &Filter,
+    own_emails: &[String],
+    options: &Options,
+) -> anyhow::Result<()> {
+    if !own_emails.is_empty() {
+        read_repos(reader, git, filter, own_emails, options)?;
+    }
+    Ok(())
+}
+
+/// Carpetas `repo_root` de todos los proyectos conocidos.
+pub fn project_roots(conn: &Connection) -> anyhow::Result<std::collections::BTreeSet<String>> {
+    let mut stmt = conn.prepare("SELECT DISTINCT repo_root FROM projects")?;
+    let roots = stmt.query_map([], |r| r.get(0))?;
+    Ok(roots.collect::<Result<_, _>>()?)
+}
+
 /// Repo legible y vacío en `root`, para las pruebas de otros módulos.
 #[cfg(test)]
 pub(crate) fn readable_fake(root: &str) -> FakeGit {
     repo::fake::readable(FakeGit::default(), root)
+}
+
+/// `readable_fake` que además responde al `log` del periodo de `filter`.
+#[cfg(test)]
+pub(crate) fn readable_fake_for(root: &str, filter: &Filter) -> FakeGit {
+    let log = repo::log_args(filter);
+    readable_fake(root).with(root, &repo::fake::strs(&log), Ok(String::new()))
 }
 
 #[cfg(test)]

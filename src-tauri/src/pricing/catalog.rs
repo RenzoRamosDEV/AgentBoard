@@ -47,7 +47,7 @@ impl Entry {
 }
 
 /// Fabricantes cuya fila gana a la de un revendedor en el índice sin prefijo.
-const MAKERS: [&str; 10] = [
+const MAKERS: [&str; 11] = [
     "anthropic",
     "openai",
     "gemini",
@@ -58,6 +58,7 @@ const MAKERS: [&str; 10] = [
     "moonshot",
     "zai",
     "qwen",
+    "meta",
 ];
 
 #[derive(Debug, Default, Clone)]
@@ -708,6 +709,42 @@ mod tests {
     fn precio_cero_pierde_aunque_sea_del_fabricante() {
         let json = format!(r#"{{"openai/m": {FREE}, "azure/m": {PRICED}}}"#);
         assert_eq!(indexed_input(&json, "m"), Some(1.0));
+    }
+
+    const MUSE_META: &str = r#"{"input_cost_per_token": 1.25e-6, "output_cost_per_token": 4.25e-6,
+        "cache_read_input_token_cost": 1.5e-7}"#;
+    const MUSE_KYMA: &str =
+        r#"{"input_cost_per_token": 1.688e-6, "output_cost_per_token": 5.738e-6}"#;
+    const MUSE_VERTEX: &str =
+        r#"{"input_cost_per_token": 1.3e-6, "output_cost_per_token": 4.3e-6}"#;
+
+    fn resolved_rates(json: &str, model: &str) -> [f64; 3] {
+        let e = parse(json).resolve(model).unwrap().clone();
+        [e.rates[0], e.rates[1], e.rates[2]]
+    }
+
+    #[test]
+    fn meta_es_fabricante_y_gana_a_los_revendedores_de_muse() {
+        let json = format!(
+            r#"{{"kyma/muse-spark-1.3": {MUSE_KYMA}, "meta/muse-spark-1.3": {MUSE_META},
+                "vertex_ai/meta/muse-spark-1.3": {MUSE_VERTEX}}}"#
+        );
+        let r = resolved_rates(&json, "muse-spark-1.3");
+        assert_rates([r[0], r[1], r[2], 0.0, 0.0], [1.25, 4.25, 0.15, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn meta_gana_a_vertex_ai_con_meta_en_medio() {
+        let json = format!(
+            r#"{{"meta/muse-wonder-1.0": {MUSE_META}, "vertex_ai/meta/muse-wonder-1.0": {MUSE_VERTEX}}}"#
+        );
+        assert_eq!(indexed_input(&json, "muse-wonder-1.0"), Some(1.25));
+    }
+
+    #[test]
+    fn meta_llama_no_es_meta_y_sigue_siendo_revendedor() {
+        let json = format!(r#"{{"meta-llama/llama-x": {PRICED_2}, "azure/llama-x": {PRICED}}}"#);
+        assert_eq!(indexed_input(&json, "llama-x"), Some(1.0));
     }
 
     #[test]

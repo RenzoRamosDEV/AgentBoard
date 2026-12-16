@@ -2,10 +2,12 @@
 //! `${XDG_DATA_HOME:-~/.local/share}/muse/sessions/AAAA/MM/DD/<id>/session.jsonl`, con los
 //! subagentes en `<id>/subagent/<uuid>/session.jsonl`.
 //!
-//! **Sin verificar con un log real.** Ninguna sesión auténtica se ha leído todavía; todo lo
-//! que sigue sale de documentación y de lectores ajenos, y el lector es tolerante a propósito:
-//! un registro desconocido se ignora, un campo ausente cuenta como ausente y una línea que no
-//! es JSON cuenta como error sin cortar el archivo.
+//! **Verificado con la estructura de un log real** de Muse en Windows (modelos muse-spark-1.3
+//! y muse-wonder-1.0) y con el esquema MSP de Muse Code 1.5.0: la envoltura, el uso de
+//! `model_completed`, el proyecto, los identificadores de herramientas y el evento `terminal`.
+//! Lo demás sigue saliendo de documentación y de lectores ajenos, y el lector es tolerante a
+//! propósito: un registro desconocido se ignora, un campo ausente cuenta como ausente y una
+//! línea que no es JSON cuenta como error sin cortar el archivo.
 //!
 //! Documentación oficial de Meta (<https://dev.meta.ai/docs/cookbook/deterministic-replay>):
 //! - Ruta de las sesiones en Linux y macOS. La de Windows no está documentada: se busca la
@@ -14,10 +16,12 @@
 //!   OpenCode con su `data_dir`). En Linux esas carpetas son la ruta XDG y no se repiten.
 //! - Cada línea es `{sequence, recorded_at, record_type, durability, payload_type, payload}`;
 //!   los eventos de ejecución llevan `payload.kind == "run"` y `payload.event`.
-//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens`. Se
-//!   supone, como en OpenAI, que `input_tokens` incluye lo servido desde caché y se resta; si
-//!   `cached_tokens` supera a `input_tokens`, no puede estar incluido: vienen aparte y
-//!   `input_tokens` se deja tal cual. Sin `cached_tokens` cuenta como 0.
+//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens` (y
+//!   `cache_read_tokens`/`cache_write_tokens`, que aquí no se usan). El esquema MSP de Muse Code
+//!   1.5.0 dice que `cached_tokens` va dentro o aparte de `input_tokens` según el proveedor; con
+//!   el de Meta va dentro (verificado en el log real) y se resta; si `cached_tokens` supera a
+//!   `input_tokens`, no puede estar incluido: vienen aparte y `input_tokens` se deja tal cual.
+//!   Sin `cached_tokens` cuenta como 0.
 //! - `/quit` escribe `session.end`; `session_retention_days` borra sesiones y
 //!   `--no-session-log` no escribe nada. El formato cambió dentro de la serie 1.4.x.
 //!
@@ -27,11 +31,18 @@
 //!   record_type, payload_type, payload}`. Se aceptan las dos.
 //! - `recorded_at` va en microsegundos desde la época.
 //! - Eventos: `started` (`prompt`; el único que cuenta como turno), `assistant_message_committed`,
-//!   `assistant_tool_calls_committed` (`tool_calls[].name`/`args`), `tool_result_batch_committed`
-//!   (`results[]`), `session.name.changed`, `terminal` (completed, failed o cancelled; cancelled
-//!   se guarda como interrupción), `model_completed`, `session.end` y `session.resumed`.
-//! - Proyecto: `runtime.session.metadata.workspace_root` o, si falta,
-//!   `runtime.session.route_facts.cwd`.
+//!   `assistant_tool_calls_committed`, `tool_result_batch_committed`, `session.name.changed`,
+//!   `terminal`, `model_completed`, `session.end` y `session.resumed`.
+//! - En el log real cada `tool_calls[]` trae `id` (`fc_…`) y `call_id` (`call_…`), siempre
+//!   distintos, `name` y `args` (cadena con JSON); cada `results[]` trae `tool_call_id`, que es
+//!   el `call_id` de la llamada. Por eso se prefiere `call_id`, luego `tool_call_id` y `id` solo
+//!   como último recurso.
+//! - En el log real `terminal` lleva el estado en el campo `terminal` (`completed`, `failed` o
+//!   `cancelled`, el enum `TurnTerminal` del esquema); `status` se acepta como alternativa.
+//!   `cancelled` se guarda como interrupción.
+//! - Proyecto: en el log real, `payload.record.workspace_root` de `runtime.session.metadata`
+//!   (también en `session.workspace_branch.observed`); si falta, otras rutas a
+//!   `workspace_root` y, después, `runtime.session.route_facts.cwd`.
 //! - `retained_frame` envuelve registros en `children[].record_json`, cadenas con JSON dentro.
 //! - Una sesión viva tiene cerrojos y sockets en su carpeta y existe `session-index.db`: aquí
 //!   solo se leen los `session.jsonl`.
@@ -60,8 +71,9 @@ const TARGET_KEYS: [&str; 7] = [
     "query",
     "url",
 ];
-const WORKSPACE_ROOT: [&str; 3] = [
+const WORKSPACE_ROOT: [&str; 4] = [
     "/workspace_root",
+    "/record/workspace_root",
     "/metadata/workspace_root",
     "/runtime/session/metadata/workspace_root",
 ];
@@ -145,7 +157,7 @@ fn is_error(result: &Value) -> bool {
 }
 
 fn call_id_of(v: &Value) -> Option<String> {
-    ["id", "call_id", "tool_call_id"]
+    ["call_id", "tool_call_id", "id"]
         .iter()
         .find_map(|k| non_empty(&v[*k]))
 }
@@ -273,7 +285,9 @@ impl FileState {
                     })
                 }));
             }
-            "terminal" if data["status"].as_str() == Some("cancelled") => {
+            "terminal"
+                if data["terminal"].as_str().or(data["status"].as_str()) == Some("cancelled") =>
+            {
                 out.push(Record::Event(EventRec {
                     session_id: self.session_id.clone(),
                     ts,

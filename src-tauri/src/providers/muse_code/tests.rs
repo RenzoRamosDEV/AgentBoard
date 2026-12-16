@@ -1049,3 +1049,212 @@ fn raiz_vacia_o_inexistente_no_da_archivos_ni_errores() {
         assert_eq!((stats.files, stats.errors, stats.records), (0, 0, 0));
     }
 }
+
+// --- Estructura de un log real (datos inventados) -------------------------------------------
+
+/// Envoltura tal como la escribe Muse en Windows.
+fn real(seq: i64, payload_type: &str, payload: Value) -> String {
+    json!({
+        "schema_version": 1,
+        "id": format!("rec-{seq}"),
+        "stream": {"kind": "session", "id": SID},
+        "sequence": seq,
+        "recorded_at": US,
+        "record_type": "event",
+        "durability": "durable",
+        "payload_type": payload_type,
+        "payload_schema_version": 1,
+        "payload": payload,
+    })
+    .to_string()
+}
+
+fn real_event(seq: i64, event: Value) -> String {
+    real(
+        seq,
+        "runtime.session",
+        json!({"kind": "run", "event": event}),
+    )
+}
+
+fn real_completed(seq: i64) -> String {
+    real_event(
+        seq,
+        json!({
+            "kind": "model_completed",
+            "model": "muse-spark-1.3",
+            "usage": {"input_tokens": 1200, "cached_tokens": 1000, "cache_read_tokens": 1000,
+                      "cache_write_tokens": 0, "output_tokens": 30, "reasoning_tokens": 2},
+            "duration_ms": 900,
+            "finish_reason": "tool_calls",
+            "estimated_prompt_tokens": 1190,
+        }),
+    )
+}
+
+fn record_payload(root: &str) -> Value {
+    json!({"kind": "metadata", "record": {
+        "workspace_root": root,
+        "model_id": "muse-spark-1.3",
+        "build": {"version": "0.0.0"},
+        "provider_id": "proveedor",
+    }})
+}
+
+#[test]
+fn proyecto_desde_record_workspace_root_del_log_real() {
+    for payload_type in [
+        "runtime.session.metadata",
+        "session.workspace_branch.observed",
+    ] {
+        let m = MuseCode::default();
+        parse(
+            &m,
+            &session_path(),
+            &real(1, payload_type, record_payload("C:\\proyectos\\demo")),
+        );
+        let recs = parse(&m, &session_path(), &real_completed(2));
+        assert_eq!(
+            sessions(&recs)[0].cwd.as_deref(),
+            Some("C:\\proyectos\\demo"),
+            "{payload_type}"
+        );
+    }
+}
+
+#[test]
+fn record_workspace_root_vacio_no_da_proyecto() {
+    assert_eq!(
+        cwd_after(&[real(1, "runtime.session.metadata", record_payload(""))]),
+        None
+    );
+}
+
+#[test]
+fn record_workspace_root_gana_a_cwd() {
+    let c = meta_line(1, "m", json!({"route_facts": {"cwd": "/c"}}));
+    let w = real(2, "runtime.session.metadata", record_payload("/w"));
+    assert_eq!(cwd_after(&[c, w]).as_deref(), Some("/w"));
+}
+
+#[test]
+fn call_id_prefiere_call_id_luego_tool_call_id_y_por_ultimo_id() {
+    let cases = [
+        (json!({"id": "fc_1", "call_id": "call_1"}), Some("call_1")),
+        (
+            json!({"id": "fc_1", "call_id": "call_1", "tool_call_id": "t_1"}),
+            Some("call_1"),
+        ),
+        (json!({"id": "fc_1", "tool_call_id": "t_1"}), Some("t_1")),
+        (json!({"id": "fc_1", "call_id": ""}), Some("fc_1")),
+        (json!({"id": "fc_1"}), Some("fc_1")),
+        (json!({"call_id": "", "id": ""}), None),
+        (json!({}), None),
+    ];
+    for (v, expected) in cases {
+        assert_eq!(call_id_of(&v).as_deref(), expected, "{v}");
+    }
+}
+
+#[test]
+fn llamada_y_resultado_del_log_real_se_emparejan_por_call_id() {
+    let m = MuseCode::default();
+    parse(&m, &session_path(), &real_completed(1));
+    let recs = parse(
+        &m,
+        &session_path(),
+        &real_event(
+            2,
+            json!({"kind": "assistant_tool_calls_committed", "tool_calls": [
+                {"id": "fc_abc", "call_id": "call_xyz", "name": "powershell",
+                 "args": "{\"command\":\"Get-ChildItem\"}"},
+            ]}),
+        ),
+    );
+    let t = tools(&recs);
+    assert_eq!(
+        (
+            t[0].call_id.as_str(),
+            t[0].tool.as_str(),
+            t[0].target.as_deref()
+        ),
+        ("call_xyz", "powershell", Some("Get-ChildItem"))
+    );
+    let recs = parse(
+        &m,
+        &session_path(),
+        &real_event(
+            3,
+            json!({"kind": "tool_result_batch_committed", "results": [
+                {"tool_call_id": "call_xyz", "tool_call_index": 0, "text": "salida",
+                 "estimated_prompt_tokens": 12},
+            ]}),
+        ),
+    );
+    let r: Vec<_> = recs
+        .iter()
+        .filter_map(|r| match r {
+            Record::ToolResult {
+                call_id, is_error, ..
+            } => Some((call_id.clone(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(r, vec![(t[0].call_id.clone(), false)]);
+}
+
+fn real_terminal_events(terminal: Value) -> Vec<EventRec> {
+    let m = MuseCode::default();
+    parse(
+        &m,
+        &session_path(),
+        &real_event(
+            1,
+            json!({"kind": "terminal", "terminal": terminal, "reason": null,
+                   "eot_gate_ms": 5, "time_to_first_token_ms": 300, "turn_duration_ms": 4000}),
+        ),
+    )
+    .into_iter()
+    .filter_map(|r| match r {
+        Record::Event(e) => Some(e),
+        _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn campo_terminal_cancelled_del_log_real_es_una_interrupcion() {
+    assert_eq!(
+        real_terminal_events(json!("cancelled")),
+        vec![EventRec {
+            session_id: SID.into(),
+            ts: MS,
+            kind: "interruption".into(),
+            payload_json: None
+        }]
+    );
+}
+
+#[test]
+fn campo_terminal_distinto_de_cancelled_no_es_interrupcion() {
+    for terminal in [json!("completed"), json!("failed"), json!(null), json!("")] {
+        assert!(
+            real_terminal_events(terminal.clone()).is_empty(),
+            "{terminal}"
+        );
+    }
+}
+
+#[test]
+fn el_campo_terminal_manda_sobre_status() {
+    let m = MuseCode::default();
+    let recs = parse(
+        &m,
+        &session_path(),
+        &real_event(
+            1,
+            json!({"kind": "terminal", "terminal": "completed", "status": "cancelled"}),
+        ),
+    );
+    assert!(!recs.iter().any(|r| matches!(r, Record::Event(_))));
+}

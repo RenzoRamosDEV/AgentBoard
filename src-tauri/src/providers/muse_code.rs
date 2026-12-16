@@ -2,18 +2,29 @@
 //! `${XDG_DATA_HOME:-~/.local/share}/muse/sessions/AAAA/MM/DD/<id>/session.jsonl`, con los
 //! subagentes en `<id>/subagent/<uuid>/session.jsonl`.
 //!
-//! **Sin verificar con un log real.** Ninguna sesión auténtica se ha leído todavía; todo lo
-//! que sigue sale de documentación y de lectores ajenos, y el lector es tolerante a propósito:
-//! un registro desconocido se ignora, un campo ausente cuenta como ausente y una línea que no
-//! es JSON cuenta como error sin cortar el archivo.
+//! **Verificado con la estructura de un log real** de Muse en Windows (modelos muse-spark-1.3
+//! y muse-wonder-1.0) y con el esquema MSP de Muse Code 1.5.0: la envoltura, el uso de
+//! `model_completed`, el proyecto, los identificadores de herramientas y el evento `terminal`.
+//! Lo demás sigue saliendo de documentación y de lectores ajenos, y el lector es tolerante a
+//! propósito: un registro desconocido se ignora, un campo ausente cuenta como ausente y una
+//! línea que no es JSON cuenta como error sin cortar el archivo.
 //!
 //! Documentación oficial de Meta (<https://dev.meta.ai/docs/cookbook/deterministic-replay>):
-//! - Ruta de las sesiones en Linux y macOS (la de Windows no está documentada: se supone la
-//!   misma relativa al home, como OpenCode, y también se respeta `XDG_DATA_HOME`).
+//! - Ruta de las sesiones en Linux y macOS. La de Windows no está documentada: se busca la
+//!   misma relativa al home (también se respeta `XDG_DATA_HOME`) y, después, en las carpetas de
+//!   datos del sistema, `%APPDATA%\muse\sessions` y `%LOCALAPPDATA%\muse\sessions` (como
+//!   OpenCode con su `data_dir`). En Linux esas carpetas son la ruta XDG y no se repiten.
 //! - Cada línea es `{sequence, recorded_at, record_type, durability, payload_type, payload}`;
 //!   los eventos de ejecución llevan `payload.kind == "run"` y `payload.event`.
-//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens`. Se
-//!   supone, como en OpenAI, que `input_tokens` incluye lo servido desde caché.
+//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens`,
+//!   `cache_read_tokens`, `cache_write_tokens` y `reasoning_tokens` (los cuatro verificados en
+//!   el log real). La caché leída es `cached_tokens` y, si falta, `cache_read_tokens`;
+//!   `cache_write_tokens` es la escritura en caché y `reasoning_tokens` se guarda como dato
+//!   informativo, sin tocar la salida ni el coste. El esquema MSP de Muse Code
+//!   1.5.0 dice que `cached_tokens` va dentro o aparte de `input_tokens` según el proveedor; con
+//!   el de Meta va dentro (verificado en el log real) y se resta; si `cached_tokens` supera a
+//!   `input_tokens`, no puede estar incluido: vienen aparte y `input_tokens` se deja tal cual.
+//!   Sin ninguno de los dos campos de caché leída cuenta como 0.
 //! - `/quit` escribe `session.end`; `session_retention_days` borra sesiones y
 //!   `--no-session-log` no escribe nada. El formato cambió dentro de la serie 1.4.x.
 //!
@@ -23,12 +34,29 @@
 //!   record_type, payload_type, payload}`. Se aceptan las dos.
 //! - `recorded_at` va en microsegundos desde la época.
 //! - Eventos: `started` (`prompt`; el único que cuenta como turno), `assistant_message_committed`,
-//!   `assistant_tool_calls_committed` (`tool_calls[].name`/`args`), `tool_result_batch_committed`
-//!   (`results[]`), `session.name.changed`, `terminal` (completed, failed o cancelled; cancelled
-//!   se guarda como interrupción), `model_completed`, `session.end` y `session.resumed`.
-//! - Proyecto: `runtime.session.metadata.workspace_root` o, si falta,
-//!   `runtime.session.route_facts.cwd`.
+//!   `assistant_tool_calls_committed`, `tool_result_batch_committed`, `session.name.changed`,
+//!   `terminal`, `model_completed`, `session.end` y `session.resumed`.
+//! - En el log real cada `tool_calls[]` trae `id` (`fc_…`) y `call_id` (`call_…`), siempre
+//!   distintos, `name` y `args` (cadena con JSON); cada `results[]` trae `tool_call_id`, que es
+//!   el `call_id` de la llamada. Por eso se prefiere `call_id`, luego `tool_call_id` y `id` solo
+//!   como último recurso.
+//! - En el log real `terminal` lleva el estado en el campo `terminal` (`completed`, `failed` o
+//!   `cancelled`, el enum `TurnTerminal` del esquema); `status` se acepta como alternativa.
+//!   `cancelled` se guarda como interrupción.
+//! - Proyecto: en el log real, `payload.record.workspace_root` de `runtime.session.metadata`
+//!   (también en `session.workspace_branch.observed`); si falta, otras rutas a
+//!   `workspace_root` y, después, `runtime.session.route_facts.cwd`.
+//! - Rama de git: en el log real, `session.workspace_branch.observed` (no es un evento `run`)
+//!   trae `payload.record.reference` con `kind` y `name`. Solo `kind == "branch"` con nombre
+//!   da la rama de la sesión (otro tipo, como un HEAD desacoplado, no la cambia); gana la
+//!   última vista.
 //! - `retained_frame` envuelve registros en `children[].record_json`, cadenas con JSON dentro.
+//! - Agentes de recordatorio: no tienen `session.jsonl` propio. En el log real su uso solo
+//!   aparece en la sesión principal como evento `goal_usage_attribution` con `record.owner`
+//!   y `record.quantity`. Cuenta como llamada (subagente, `owner_id` como agente) solo si
+//!   `usage_family == "provider"` y `owner_type == "reminder_child"`, con `usage_id` como
+//!   identificador; sin él no se emite. Las de `main_root` repiten cada `model_completed` y las
+//!   de otras familias (`tool`, `reminder`) vienen a cero. Usan el modelo de la sesión.
 //! - Una sesión viva tiene cerrojos y sockets en su carpeta y existe `session-index.db`: aquí
 //!   solo se leen los `session.jsonl`.
 //!
@@ -56,8 +84,9 @@ const TARGET_KEYS: [&str; 7] = [
     "query",
     "url",
 ];
-const WORKSPACE_ROOT: [&str; 3] = [
+const WORKSPACE_ROOT: [&str; 4] = [
     "/workspace_root",
+    "/record/workspace_root",
     "/metadata/workspace_root",
     "/runtime/session/metadata/workspace_root",
 ];
@@ -79,6 +108,7 @@ struct FileState {
     is_subagent: bool,
     workspace_root: Option<String>,
     cwd: Option<String>,
+    git_branch: Option<String>,
     lines: u64,
     turns: u32,
     last_ts: Option<i64>,
@@ -95,10 +125,18 @@ impl MuseCode {
     }
 }
 
-pub(crate) fn default_roots(xdg_data_home: Option<PathBuf>, home: Option<PathBuf>) -> Vec<PathBuf> {
+pub(crate) fn default_roots(
+    xdg_data_home: Option<PathBuf>,
+    home: Option<PathBuf>,
+    data_dir: Option<PathBuf>,
+    data_local_dir: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    let sessions = |d: PathBuf| d.join("muse").join("sessions");
     super::unique_roots([
-        xdg_data_home.map(|d| d.join("muse").join("sessions")),
-        home.map(|h| h.join(".local").join("share").join("muse").join("sessions")),
+        xdg_data_home.map(sessions),
+        home.map(|h| sessions(h.join(".local").join("share"))),
+        data_dir.map(sessions),
+        data_local_dir.map(sessions),
     ])
 }
 
@@ -128,12 +166,18 @@ fn tokens(usage: &Value, key: &str) -> i64 {
     usage[key].as_i64().unwrap_or(0)
 }
 
+fn cache_read_of(usage: &Value) -> i64 {
+    usage["cached_tokens"]
+        .as_i64()
+        .unwrap_or_else(|| tokens(usage, "cache_read_tokens"))
+}
+
 fn is_error(result: &Value) -> bool {
     result["is_error"].as_bool().unwrap_or(false) || !result["error"].is_null()
 }
 
 fn call_id_of(v: &Value) -> Option<String> {
-    ["id", "call_id", "tool_call_id"]
+    ["call_id", "tool_call_id", "id"]
         .iter()
         .find_map(|k| non_empty(&v[*k]))
 }
@@ -198,7 +242,7 @@ impl FileState {
             }
             return Ok(());
         }
-        self.note_project(payload);
+        self.note_workspace(payload);
         let Some((name, data)) = run_event(payload) else {
             return Ok(());
         };
@@ -211,12 +255,15 @@ impl FileState {
         Ok(())
     }
 
-    fn note_project(&mut self, payload: &Value) {
+    fn note_workspace(&mut self, payload: &Value) {
         if let Some(root) = first_str(payload, &WORKSPACE_ROOT) {
             self.workspace_root = Some(root);
         }
         if let Some(cwd) = first_str(payload, &CWD) {
             self.cwd = Some(cwd);
+        }
+        if let Some(branch) = branch_of(payload) {
+            self.git_branch = Some(branch);
         }
     }
 
@@ -232,6 +279,7 @@ impl FileState {
                 }));
             }
             "model_completed" => out.push(self.model_call(&data["usage"], rec, ts)),
+            "goal_usage_attribution" => out.extend(self.reminder_call(&data["record"], ts)),
             "assistant_tool_calls_committed" => {
                 let message_id = self
                     .last_call
@@ -261,7 +309,9 @@ impl FileState {
                     })
                 }));
             }
-            "terminal" if data["status"].as_str() == Some("cancelled") => {
+            "terminal"
+                if data["terminal"].as_str().or(data["status"].as_str()) == Some("cancelled") =>
+            {
                 out.push(Record::Event(EventRec {
                     session_id: self.session_id.clone(),
                     ts,
@@ -274,22 +324,63 @@ impl FileState {
     }
 
     fn model_call(&mut self, usage: &Value, rec: &Value, ts: i64) -> Record {
-        let cached = tokens(usage, "cached_tokens");
         let message_id = self.message_id(rec);
         self.last_call = Some(message_id.clone());
         Record::Call(CallRec {
+            is_sidechain: self.is_subagent,
+            agent_id: self.is_subagent.then(|| self.session_id.clone()),
+            ..self.call(message_id, usage, ts)
+        })
+    }
+
+    /// Los agentes de recordatorio no tienen `session.jsonl` propio: su uso solo aparece en la
+    /// sesión principal. Las atribuciones `main_root` repiten cada `model_completed`.
+    fn reminder_call(&self, attribution: &Value, ts: i64) -> Option<Record> {
+        if attribution["usage_family"].as_str() != Some("provider")
+            || attribution["owner"]["owner_type"].as_str() != Some("reminder_child")
+        {
+            return None;
+        }
+        let message_id = non_empty(&attribution["usage_id"])?;
+        Some(Record::Call(CallRec {
+            is_sidechain: true,
+            agent_id: Some(
+                non_empty(&attribution["owner"]["owner_id"]).unwrap_or_else(|| "reminder".into()),
+            ),
+            ..self.call(message_id, &attribution["quantity"], ts)
+        }))
+    }
+
+    fn call(&self, message_id: String, usage: &Value, ts: i64) -> CallRec {
+        let cached = cache_read_of(usage);
+        let input = tokens(usage, "input_tokens");
+        CallRec {
             message_id,
             session_id: self.session_id.clone(),
             ts,
             model: self.model.clone().unwrap_or_else(|| UNKNOWN_MODEL.into()),
-            input_tokens: (tokens(usage, "input_tokens") - cached).max(0),
+            input_tokens: if cached > input {
+                input
+            } else {
+                input - cached
+            }
+            .max(0),
             output_tokens: tokens(usage, "output_tokens"),
             cache_read: cached,
-            is_sidechain: self.is_subagent,
-            agent_id: self.is_subagent.then(|| self.session_id.clone()),
+            cache_write: tokens(usage, "cache_write_tokens"),
+            reasoning_tokens: tokens(usage, "reasoning_tokens"),
             ..CallRec::default()
-        })
+        }
     }
+}
+
+/// `session.workspace_branch.observed`: solo una referencia de tipo rama tiene nombre de rama.
+fn branch_of(payload: &Value) -> Option<String> {
+    let reference = &payload["record"]["reference"];
+    if reference["kind"].as_str() != Some("branch") {
+        return None;
+    }
+    non_empty(&reference["name"])
 }
 
 /// `retained_frame`: `record_json` suele ser una cadena con JSON dentro; un objeto también vale.
@@ -330,7 +421,12 @@ impl Provider for MuseCode {
         if let Some(r) = &self.roots {
             return r.clone();
         }
-        default_roots(super::env_path("XDG_DATA_HOME"), dirs::home_dir())
+        default_roots(
+            super::env_path("XDG_DATA_HOME"),
+            dirs::home_dir(),
+            dirs::data_dir(),
+            dirs::data_local_dir(),
+        )
     }
 
     fn installed(&self) -> bool {
@@ -373,7 +469,7 @@ impl Provider for MuseCode {
             Record::Session(SessionRec {
                 id: st.session_id.clone(),
                 cwd: st.workspace_root.clone().or_else(|| st.cwd.clone()),
-                git_branch: None,
+                git_branch: st.git_branch.clone(),
                 ts,
                 is_subagent: st.is_subagent,
             }),

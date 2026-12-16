@@ -249,3 +249,120 @@ fn documento_json_formateado_en_varias_lineas() {
     );
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM calls"), 1);
 }
+
+mod codex_con_otro_lector {
+    use super::*;
+    use crate::providers::codex::{v174, Codex};
+
+    fn rollout() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("sessions");
+        let day = root.join("2026").join("12").join("15");
+        fs::create_dir_all(&day).unwrap();
+        let file = day.join("rollout-2026-12-15T10-00-00-t1.jsonl");
+        (dir, root, file)
+    }
+
+    fn append(file: &Path, lines: &[String]) {
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .unwrap();
+        for l in lines {
+            writeln!(f, "{l}").unwrap();
+        }
+    }
+
+    fn models(conn: &Connection) -> Vec<String> {
+        let mut stmt = conn.prepare("SELECT model FROM calls ORDER BY ts").unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    /// Un lector que vio solo el principio del archivo no sigue desde el cursor que dejó otro
+    /// (otra instancia de la app sobre la misma caché) con su estado sin modelo.
+    #[test]
+    fn formato_0_174_no_guarda_llamadas_sin_modelo() {
+        let (_d, root, file) = rollout();
+        let (early, other) = (
+            Codex::with_roots(vec![root.clone()]),
+            Codex::with_roots(vec![root]),
+        );
+        let mut conn = db::open_in_memory().unwrap();
+        let head = v174::head("t1");
+        append(&file, &head[..2]);
+        ingest_file(&mut conn, &early, &file).unwrap();
+        append(&file, &head[2..]);
+        append(&file, &v174::call("t1", 1));
+        ingest_file(&mut conn, &other, &file).unwrap();
+        append(&file, &v174::call("t1", 2));
+        ingest_file(&mut conn, &early, &file).unwrap();
+        assert_eq!(models(&conn), vec![v174::MODEL; 2]);
+    }
+
+    #[test]
+    fn formato_con_token_count_no_guarda_llamadas_sin_modelo() {
+        let (_d, root, file) = rollout();
+        let (early, other) = (
+            Codex::with_roots(vec![root.clone()]),
+            Codex::with_roots(vec![root]),
+        );
+        let mut conn = db::open_in_memory().unwrap();
+        let count = |s: usize| {
+            format!(
+                r#"{{"timestamp":"2026-12-15T10:00:{s:02}.000Z","type":"event_msg","payload":{{"type":"token_count","info":{{"last_token_usage":{{"input_tokens":100,"output_tokens":{s}}}}}}}}}"#
+            )
+        };
+        append(
+            &file,
+            &[r#"{"timestamp":"2026-12-15T10:00:00.000Z","type":"session_meta","payload":{"id":"t1","cwd":"/w"}}"#.to_string()],
+        );
+        ingest_file(&mut conn, &early, &file).unwrap();
+        append(
+            &file,
+            &[
+                r#"{"timestamp":"2026-12-15T10:00:01.000Z","type":"turn_context","payload":{"turn_id":"tu1","model":"gpt-6-astra","cwd":"/w"}}"#.to_string(),
+                count(2),
+            ],
+        );
+        ingest_file(&mut conn, &other, &file).unwrap();
+        append(&file, &[count(3)]);
+        ingest_file(&mut conn, &early, &file).unwrap();
+        assert_eq!(models(&conn), vec!["gpt-6-astra"; 2]);
+    }
+
+    /// Las llamadas que una versión anterior guardó sin modelo se arreglan en el siguiente
+    /// escaneo completo releyendo solo sus archivos, sin borrar nada.
+    #[test]
+    fn el_escaneo_completo_relee_los_rollouts_con_llamadas_sin_modelo() {
+        let (_d, root, file) = rollout();
+        let sano = file.with_file_name("rollout-2026-12-15T11-00-00-t2.jsonl");
+        let mut lines = v174::head("t1");
+        lines.extend(v174::call("t1", 1));
+        lines.extend(v174::call("t1", 2));
+        append(&file, &lines);
+        let mut otro = v174::head("t2");
+        otro.extend(v174::call("t2", 3));
+        append(&sano, &otro);
+        let providers: Vec<Box<dyn Provider>> = vec![Box::new(Codex::with_roots(vec![root]))];
+        let mut conn = db::open_in_memory().unwrap();
+        scan_all(&mut conn, &providers).unwrap();
+        conn.execute(
+            "UPDATE calls SET model = '' WHERE message_id = 'resp_2'",
+            [],
+        )
+        .unwrap();
+        let stats = scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(models(&conn), vec![v174::MODEL; 3]);
+        assert_eq!(
+            stats.lines,
+            lines.len(),
+            "solo se relee el rollout afectado, entero"
+        );
+        let again = scan_all(&mut conn, &providers).unwrap();
+        assert_eq!(again.lines, 0, "ya arreglado, no se vuelve a leer");
+    }
+}

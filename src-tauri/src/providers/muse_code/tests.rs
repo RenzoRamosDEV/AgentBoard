@@ -117,9 +117,14 @@ fn identidad_del_agente() {
 }
 
 #[test]
-fn raices_con_xdg_data_home_primero_y_luego_home() {
+fn raices_xdg_home_y_despues_las_carpetas_de_datos_de_windows() {
     assert_eq!(
-        default_roots(Some(p("/xdg")), Some(p("/h"))),
+        default_roots(
+            Some(p("/xdg")),
+            Some(p("/h")),
+            Some(p("/roaming")),
+            Some(p("/local"))
+        ),
         vec![
             p("/xdg").join("muse").join("sessions"),
             p("/h")
@@ -127,14 +132,41 @@ fn raices_con_xdg_data_home_primero_y_luego_home() {
                 .join("share")
                 .join("muse")
                 .join("sessions"),
+            p("/roaming").join("muse").join("sessions"),
+            p("/local").join("muse").join("sessions"),
         ]
+    );
+}
+
+#[test]
+fn raices_solo_con_las_carpetas_de_datos() {
+    assert_eq!(
+        default_roots(None, None, None, Some(p("/local"))),
+        vec![p("/local").join("muse").join("sessions")]
+    );
+    assert_eq!(
+        default_roots(None, None, Some(p("/roaming")), None),
+        vec![p("/roaming").join("muse").join("sessions")]
+    );
+}
+
+#[test]
+fn en_linux_las_carpetas_de_datos_coinciden_con_la_xdg_y_no_se_repiten() {
+    let share = p("/h").join(".local").join("share");
+    assert_eq!(
+        default_roots(None, Some(p("/h")), Some(share.clone()), Some(share)),
+        vec![p("/h")
+            .join(".local")
+            .join("share")
+            .join("muse")
+            .join("sessions")]
     );
 }
 
 #[test]
 fn raices_sin_xdg_usan_la_ruta_xdg_por_defecto_del_home() {
     assert_eq!(
-        default_roots(None, Some(p("/h"))),
+        default_roots(None, Some(p("/h")), None, None),
         vec![p("/h")
             .join(".local")
             .join("share")
@@ -146,16 +178,21 @@ fn raices_sin_xdg_usan_la_ruta_xdg_por_defecto_del_home() {
 #[test]
 fn raices_sin_home_ni_xdg() {
     assert_eq!(
-        default_roots(Some(p("/xdg")), None),
+        default_roots(Some(p("/xdg")), None, None, None),
         vec![p("/xdg").join("muse").join("sessions")]
     );
-    assert!(default_roots(None, None).is_empty());
+    assert!(default_roots(None, None, None, None).is_empty());
 }
 
 #[test]
 fn raices_sin_duplicados() {
     assert_eq!(
-        default_roots(Some(p("/h").join(".local").join("share")), Some(p("/h"))),
+        default_roots(
+            Some(p("/h").join(".local").join("share")),
+            Some(p("/h")),
+            None,
+            None
+        ),
         vec![p("/h")
             .join(".local")
             .join("share")
@@ -307,27 +344,28 @@ fn tokens_de_model_completed_con_cache() {
     );
 }
 
+/// `input_tokens` incluye la caché salvo que la caché la supere: entonces vienen aparte.
 #[test]
-fn cache_igual_o_mayor_que_la_entrada_no_da_entrada_negativa() {
+fn la_cache_se_resta_de_la_entrada_solo_si_cabe_en_ella() {
     let m = MuseCode::default();
-    let c = calls(&parse(
-        &m,
-        &session_path(),
-        &official(1, US, completed(usage(100, 1, 100))),
-    ));
-    assert_eq!((c[0].input_tokens, c[0].cache_read), (0, 100));
-    let c = calls(&parse(
-        &m,
-        &session_path(),
-        &official(2, US, completed(usage(100, 1, 101))),
-    ));
-    assert_eq!((c[0].input_tokens, c[0].cache_read), (0, 101));
-    let c = calls(&parse(
-        &m,
-        &session_path(),
-        &official(3, US, completed(usage(100, 1, 99))),
-    ));
-    assert_eq!((c[0].input_tokens, c[0].cache_read), (1, 99));
+    let tokens = |seq: i64, usage: Value| {
+        let c = calls(&parse(
+            &m,
+            &session_path(),
+            &official(seq, US, completed(usage)),
+        ));
+        (c[0].input_tokens, c[0].cache_read)
+    };
+    assert_eq!(tokens(1, usage(100, 1, 99)), (1, 99), "menor: incluida");
+    assert_eq!(tokens(2, usage(100, 1, 100)), (0, 100), "igual: incluida");
+    assert_eq!(tokens(3, usage(100, 1, 101)), (100, 101), "mayor: aparte");
+    assert_eq!(tokens(4, usage(100, 1, 0)), (100, 0), "sin caché");
+    assert_eq!(
+        tokens(5, json!({"input_tokens": 100, "output_tokens": 1})),
+        (100, 0),
+        "sin el campo"
+    );
+    assert_eq!(tokens(6, usage(-5, 1, 0)), (0, 0), "negativa: a cero");
 }
 
 #[test]
@@ -934,7 +972,7 @@ fn count(conn: &rusqlite::Connection, sql: &str) -> i64 {
 #[test]
 fn ingesta_recorre_carpetas_de_fecha_y_subagentes() {
     let home = tempfile::tempdir().unwrap();
-    let root = default_roots(None, Some(home.path().to_path_buf())).remove(0);
+    let root = default_roots(None, Some(home.path().to_path_buf()), None, None).remove(0);
     write_session(
         &root,
         &format!("2026/12/15/{SID}/session.jsonl"),
@@ -1010,4 +1048,457 @@ fn raiz_vacia_o_inexistente_no_da_archivos_ni_errores() {
         let stats = crate::ingest::scan_all(&mut conn, &providers).unwrap();
         assert_eq!((stats.files, stats.errors, stats.records), (0, 0, 0));
     }
+}
+
+// --- Estructura de un log real (datos inventados) -------------------------------------------
+
+/// Envoltura tal como la escribe Muse en Windows.
+fn real(seq: i64, payload_type: &str, payload: Value) -> String {
+    json!({
+        "schema_version": 1,
+        "id": format!("rec-{seq}"),
+        "stream": {"kind": "session", "id": SID},
+        "sequence": seq,
+        "recorded_at": US,
+        "record_type": "event",
+        "durability": "durable",
+        "payload_type": payload_type,
+        "payload_schema_version": 1,
+        "payload": payload,
+    })
+    .to_string()
+}
+
+fn real_event(seq: i64, event: Value) -> String {
+    real(
+        seq,
+        "runtime.session",
+        json!({"kind": "run", "event": event}),
+    )
+}
+
+fn real_completed(seq: i64) -> String {
+    real_event(
+        seq,
+        json!({
+            "kind": "model_completed",
+            "model": "muse-spark-1.3",
+            "usage": {"input_tokens": 1200, "cached_tokens": 1000, "cache_read_tokens": 1000,
+                      "cache_write_tokens": 0, "output_tokens": 30, "reasoning_tokens": 2},
+            "duration_ms": 900,
+            "finish_reason": "tool_calls",
+            "estimated_prompt_tokens": 1190,
+        }),
+    )
+}
+
+fn record_payload(root: &str) -> Value {
+    json!({"kind": "metadata", "record": {
+        "workspace_root": root,
+        "model_id": "muse-spark-1.3",
+        "build": {"version": "0.0.0"},
+        "provider_id": "proveedor",
+    }})
+}
+
+#[test]
+fn proyecto_desde_record_workspace_root_del_log_real() {
+    for payload_type in [
+        "runtime.session.metadata",
+        "session.workspace_branch.observed",
+    ] {
+        let m = MuseCode::default();
+        parse(
+            &m,
+            &session_path(),
+            &real(1, payload_type, record_payload("C:\\proyectos\\demo")),
+        );
+        let recs = parse(&m, &session_path(), &real_completed(2));
+        assert_eq!(
+            sessions(&recs)[0].cwd.as_deref(),
+            Some("C:\\proyectos\\demo"),
+            "{payload_type}"
+        );
+    }
+}
+
+#[test]
+fn record_workspace_root_vacio_no_da_proyecto() {
+    assert_eq!(
+        cwd_after(&[real(1, "runtime.session.metadata", record_payload(""))]),
+        None
+    );
+}
+
+#[test]
+fn record_workspace_root_gana_a_cwd() {
+    let c = meta_line(1, "m", json!({"route_facts": {"cwd": "/c"}}));
+    let w = real(2, "runtime.session.metadata", record_payload("/w"));
+    assert_eq!(cwd_after(&[c, w]).as_deref(), Some("/w"));
+}
+
+#[test]
+fn call_id_prefiere_call_id_luego_tool_call_id_y_por_ultimo_id() {
+    let cases = [
+        (json!({"id": "fc_1", "call_id": "call_1"}), Some("call_1")),
+        (
+            json!({"id": "fc_1", "call_id": "call_1", "tool_call_id": "t_1"}),
+            Some("call_1"),
+        ),
+        (json!({"id": "fc_1", "tool_call_id": "t_1"}), Some("t_1")),
+        (json!({"id": "fc_1", "call_id": ""}), Some("fc_1")),
+        (json!({"id": "fc_1"}), Some("fc_1")),
+        (json!({"call_id": "", "id": ""}), None),
+        (json!({}), None),
+    ];
+    for (v, expected) in cases {
+        assert_eq!(call_id_of(&v).as_deref(), expected, "{v}");
+    }
+}
+
+#[test]
+fn llamada_y_resultado_del_log_real_se_emparejan_por_call_id() {
+    let m = MuseCode::default();
+    parse(&m, &session_path(), &real_completed(1));
+    let recs = parse(
+        &m,
+        &session_path(),
+        &real_event(
+            2,
+            json!({"kind": "assistant_tool_calls_committed", "tool_calls": [
+                {"id": "fc_abc", "call_id": "call_xyz", "name": "powershell",
+                 "args": "{\"command\":\"Get-ChildItem\"}"},
+            ]}),
+        ),
+    );
+    let t = tools(&recs);
+    assert_eq!(
+        (
+            t[0].call_id.as_str(),
+            t[0].tool.as_str(),
+            t[0].target.as_deref()
+        ),
+        ("call_xyz", "powershell", Some("Get-ChildItem"))
+    );
+    let recs = parse(
+        &m,
+        &session_path(),
+        &real_event(
+            3,
+            json!({"kind": "tool_result_batch_committed", "results": [
+                {"tool_call_id": "call_xyz", "tool_call_index": 0, "text": "salida",
+                 "estimated_prompt_tokens": 12},
+            ]}),
+        ),
+    );
+    let r: Vec<_> = recs
+        .iter()
+        .filter_map(|r| match r {
+            Record::ToolResult {
+                call_id, is_error, ..
+            } => Some((call_id.clone(), *is_error)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(r, vec![(t[0].call_id.clone(), false)]);
+}
+
+fn real_terminal_events(terminal: Value) -> Vec<EventRec> {
+    let m = MuseCode::default();
+    parse(
+        &m,
+        &session_path(),
+        &real_event(
+            1,
+            json!({"kind": "terminal", "terminal": terminal, "reason": null,
+                   "eot_gate_ms": 5, "time_to_first_token_ms": 300, "turn_duration_ms": 4000}),
+        ),
+    )
+    .into_iter()
+    .filter_map(|r| match r {
+        Record::Event(e) => Some(e),
+        _ => None,
+    })
+    .collect()
+}
+
+#[test]
+fn campo_terminal_cancelled_del_log_real_es_una_interrupcion() {
+    assert_eq!(
+        real_terminal_events(json!("cancelled")),
+        vec![EventRec {
+            session_id: SID.into(),
+            ts: MS,
+            kind: "interruption".into(),
+            payload_json: None
+        }]
+    );
+}
+
+#[test]
+fn campo_terminal_distinto_de_cancelled_no_es_interrupcion() {
+    for terminal in [json!("completed"), json!("failed"), json!(null), json!("")] {
+        assert!(
+            real_terminal_events(terminal.clone()).is_empty(),
+            "{terminal}"
+        );
+    }
+}
+
+#[test]
+fn el_campo_terminal_manda_sobre_status() {
+    let m = MuseCode::default();
+    let recs = parse(
+        &m,
+        &session_path(),
+        &real_event(
+            1,
+            json!({"kind": "terminal", "terminal": "completed", "status": "cancelled"}),
+        ),
+    );
+    assert!(!recs.iter().any(|r| matches!(r, Record::Event(_))));
+}
+
+// --- Agentes de recordatorio (goal_usage_attribution) ---------------------------------------
+
+const OWNER: &str = "5b0e9c2d-0000-4000-8000-0000000000bb";
+
+fn attribution(seq: i64, family: &str, owner_type: &str, usage_id: Option<&str>) -> String {
+    let mut record = json!({
+        "schema_version": 1,
+        "usage_family": family,
+        "goal_attribution": {"mode": "modo"},
+        "owner": {"owner_id": OWNER, "owner_type": owner_type, "requester_kind": "reminder",
+                  "run_id": "run-1", "session_id": SID},
+        "quantity": {"input_tokens": 3000, "cached_tokens": 1000, "output_tokens": 100,
+                     "reasoning_tokens": 80, "main_llm_steps": 0, "reported": true,
+                     "unit": "tokens"},
+    });
+    if let Some(id) = usage_id {
+        record["usage_id"] = json!(id);
+    }
+    real_event(
+        seq,
+        json!({"kind": "goal_usage_attribution", "record": record}),
+    )
+}
+
+fn reminder(seq: i64) -> String {
+    attribution(seq, "provider", "reminder_child", Some("usage-1"))
+}
+
+#[test]
+fn recordatorio_de_proveedor_cuenta_como_llamada_del_subagente() {
+    let m = MuseCode::default();
+    let c = calls(&parse(&m, &session_path(), &reminder(7)));
+    assert_eq!(
+        c,
+        vec![CallRec {
+            message_id: "usage-1".into(),
+            session_id: SID.into(),
+            ts: MS,
+            model: UNKNOWN_MODEL.into(),
+            input_tokens: 2000,
+            output_tokens: 100,
+            cache_read: 1000,
+            reasoning_tokens: 80,
+            is_sidechain: true,
+            agent_id: Some(OWNER.into()),
+            ..CallRec::default()
+        }]
+    );
+}
+
+#[test]
+fn recordatorio_hereda_el_modelo_de_la_sesion() {
+    let m = MuseCode::default();
+    parse(&m, &session_path(), &real_completed(1));
+    let c = calls(&parse(&m, &session_path(), &reminder(2)));
+    assert_eq!(c[0].model, "muse-spark-1.3");
+}
+
+#[test]
+fn recordatorio_usa_la_misma_regla_de_cache_que_model_call() {
+    let m = MuseCode::default();
+    let line = |seq: i64, quantity: Value| {
+        real_event(
+            seq,
+            json!({"kind": "goal_usage_attribution", "record": {
+                "usage_family": "provider", "usage_id": format!("usage-{seq}"),
+                "owner": {"owner_id": OWNER, "owner_type": "reminder_child"},
+                "quantity": quantity,
+            }}),
+        )
+    };
+    let tokens = |seq: i64, quantity: Value| {
+        let c = calls(&parse(&m, &session_path(), &line(seq, quantity)));
+        (c[0].input_tokens, c[0].cache_read)
+    };
+    assert_eq!(tokens(1, usage(100, 1, 100)), (0, 100), "igual: incluida");
+    assert_eq!(tokens(2, usage(100, 1, 101)), (100, 101), "mayor: aparte");
+    assert_eq!(tokens(3, usage(-5, 1, 0)), (0, 0), "negativa: a cero");
+}
+
+#[test]
+fn recordatorio_sin_owner_id_se_atribuye_a_reminder() {
+    let m = MuseCode::default();
+    let line = real_event(
+        1,
+        json!({"kind": "goal_usage_attribution", "record": {
+            "usage_family": "provider", "usage_id": "usage-9",
+            "owner": {"owner_type": "reminder_child"},
+            "quantity": usage(10, 1, 0),
+        }}),
+    );
+    let c = calls(&parse(&m, &session_path(), &line));
+    assert_eq!(c[0].agent_id.as_deref(), Some("reminder"));
+}
+
+#[test]
+fn atribuciones_que_no_son_de_un_recordatorio_de_proveedor_no_cuentan() {
+    let cases = [
+        attribution(1, "provider", "main_root", Some("usage-1")),
+        attribution(2, "tool", "reminder_child", Some("usage-2")),
+        attribution(3, "reminder", "reminder_child", Some("usage-3")),
+        attribution(4, "provider", "reminder_child", None),
+        attribution(5, "provider", "reminder_child", Some("")),
+    ];
+    for line in cases {
+        let m = MuseCode::default();
+        assert!(
+            calls(&parse(&m, &session_path(), &line)).is_empty(),
+            "{line}"
+        );
+    }
+}
+
+// --- Rama de git (session.workspace_branch.observed) ----------------------------------------
+
+fn branch_line(seq: i64, reference: Value) -> String {
+    real(
+        seq,
+        "session.workspace_branch.observed",
+        json!({"kind": "workspace_branch", "record": {
+            "command_id": "cmd-1",
+            "commit": "abc123def456",
+            "reference": reference,
+            "vcs": "git",
+            "workspace_root": "C:\\proyectos\\demo",
+        }}),
+    )
+}
+
+fn branch_after(lines: &[String]) -> Option<String> {
+    let m = MuseCode::default();
+    for line in lines {
+        parse(&m, &session_path(), line);
+    }
+    let recs = parse(&m, &session_path(), &real_completed(99));
+    sessions(&recs)[0].git_branch.clone()
+}
+
+#[test]
+fn rama_de_git_de_la_sesion() {
+    let b = branch_line(1, json!({"kind": "branch", "name": "feat/x"}));
+    assert_eq!(branch_after(&[b]).as_deref(), Some("feat/x"));
+}
+
+#[test]
+fn la_ultima_rama_vista_gana() {
+    let a = branch_line(1, json!({"kind": "branch", "name": "feat/x"}));
+    let b = branch_line(2, json!({"kind": "branch", "name": "main"}));
+    assert_eq!(branch_after(&[a, b]).as_deref(), Some("main"));
+}
+
+#[test]
+fn referencia_que_no_es_rama_o_vacia_no_cambia_la_rama() {
+    let a = branch_line(1, json!({"kind": "branch", "name": "feat/x"}));
+    for reference in [
+        json!({"kind": "detached", "name": "abc123def456"}),
+        json!({"kind": "branch", "name": ""}),
+        json!({"kind": "branch"}),
+        json!({"name": "otra"}),
+        json!(null),
+    ] {
+        let b = branch_line(2, reference.clone());
+        assert_eq!(
+            branch_after(&[a.clone(), b]).as_deref(),
+            Some("feat/x"),
+            "{reference}"
+        );
+    }
+}
+
+#[test]
+fn sesion_sin_registro_de_rama_no_tiene_rama() {
+    assert_eq!(branch_after(&[]), None);
+    let b = branch_line(1, json!({"kind": "detached", "name": "abc"}));
+    assert_eq!(branch_after(&[b]), None);
+}
+
+// --- Caché: cache_read_tokens, cache_write_tokens y razonamiento -----------------------------
+
+fn call_of(usage: Value) -> CallRec {
+    let m = MuseCode::default();
+    calls(&parse(
+        &m,
+        &session_path(),
+        &official(1, US, completed(usage)),
+    ))
+    .pop()
+    .unwrap()
+}
+
+#[test]
+fn sin_cached_tokens_la_cache_leida_sale_de_cache_read_tokens() {
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1, "cache_read_tokens": 1000}));
+    assert_eq!((c.input_tokens, c.cache_read), (500, 1000));
+}
+
+#[test]
+fn cached_tokens_gana_a_cache_read_tokens_aunque_sea_cero() {
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1,
+                           "cached_tokens": 1000, "cache_read_tokens": 400}));
+    assert_eq!((c.input_tokens, c.cache_read), (500, 1000));
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1,
+                           "cached_tokens": 0, "cache_read_tokens": 400}));
+    assert_eq!((c.input_tokens, c.cache_read), (1500, 0));
+}
+
+#[test]
+fn cache_write_tokens_se_guarda_como_escritura_en_cache() {
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1,
+                           "cached_tokens": 1000, "cache_write_tokens": 200}));
+    assert_eq!(
+        (c.input_tokens, c.cache_read, c.cache_write),
+        (500, 1000, 200)
+    );
+    let c = call_of(usage(1500, 1, 1000));
+    assert_eq!(c.cache_write, 0, "ausente");
+}
+
+#[test]
+fn reasoning_tokens_se_guarda_sin_cambiar_la_salida() {
+    let c = call_of(json!({"input_tokens": 10, "output_tokens": 30, "reasoning_tokens": 20}));
+    assert_eq!((c.output_tokens, c.reasoning_tokens), (30, 20));
+    assert_eq!(call_of(usage(10, 30, 0)).reasoning_tokens, 0, "ausente");
+}
+
+#[test]
+fn recordatorio_lee_la_misma_caché_que_model_completed() {
+    let m = MuseCode::default();
+    let line = real_event(
+        1,
+        json!({"kind": "goal_usage_attribution", "record": {
+            "usage_family": "provider", "usage_id": "usage-1",
+            "owner": {"owner_id": OWNER, "owner_type": "reminder_child"},
+            "quantity": {"input_tokens": 300, "output_tokens": 10, "cache_read_tokens": 100,
+                         "reasoning_tokens": 8},
+        }}),
+    );
+    let c = calls(&parse(&m, &session_path(), &line));
+    assert_eq!(
+        (c[0].input_tokens, c[0].cache_read, c[0].reasoning_tokens),
+        (200, 100, 8)
+    );
 }

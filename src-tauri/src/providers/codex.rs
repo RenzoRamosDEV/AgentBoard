@@ -3,7 +3,11 @@
 //! `turn_context`, `token_usage_record`, `response_item`, `event_msg`, `compacted`…
 //!
 //! A diferencia de Claude Code, el modelo y la carpeta no van en cada línea: se guardan por
-//! archivo en `state` mientras se lee.
+//! archivo en `state` mientras se lee. El modelo es el del último registro que lo trae
+//! (`session_meta`, `turn_context` o, desde Codex 0.174, cada `token_usage_record`). Mientras no
+//! se conoce, el archivo no se sigue a mitad (`knows` es `false`) sino que se relee entero: 0.174
+//! escribe un único `turn_context` por sesión y seguir desde un cursor ajeno (otra instancia sobre
+//! la misma caché) guardaba llamadas con el modelo vacío.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
@@ -644,7 +648,9 @@ impl Provider for Codex {
     }
 
     fn knows(&self, path: &Path) -> bool {
-        self.state.lock().is_ok_and(|s| s.contains_key(path))
+        self.state
+            .lock()
+            .is_ok_and(|s| s.get(path).is_some_and(|st| !st.model.is_empty()))
     }
 
     fn reset(&self, path: &Path) {
@@ -723,6 +729,9 @@ impl Provider for Codex {
             }
             Some("token_usage_record") => {
                 st.has_usage_records = true;
+                if let Some(m) = payload.model.as_deref() {
+                    st.model = m.to_string();
+                }
                 push_call(
                     &mut out,
                     st,
@@ -977,9 +986,150 @@ fn push_call(
     }));
 }
 
+/// Líneas con la forma de Codex CLI 0.174.0 (`token_usage_record`, `world_state`,
+/// `thread_settings_applied`, `ordinal`), compartidas con las pruebas de la ingesta.
+#[cfg(test)]
+pub(crate) mod v174 {
+    pub const MODEL: &str = "gpt-6.2-sol";
+
+    fn ts(second: usize) -> String {
+        format!("2026-12-15T10:{:02}:{:02}.000Z", second / 60, second % 60)
+    }
+
+    /// Cabecera hasta el único `turn_context` (ordinal 9) incluido.
+    pub fn head(thread: &str) -> Vec<String> {
+        let line = |ord: usize, kind: &str, payload: String| {
+            format!(
+                r#"{{"timestamp":"{}","ordinal":{ord},"type":"{kind}","payload":{payload}}}"#,
+                ts(ord)
+            )
+        };
+        vec![
+            line(0, "session_meta", format!(r#"{{"session_id":"{thread}","id":"{thread}","cwd":"/w","cli_version":"0.174.0","model_provider":"openai","git":{{"branch":"main"}}}}"#)),
+            line(1, "event_msg", r#"{"type":"task_started","turn_id":"tu1"}"#.into()),
+            line(2, "response_item", r#"{"type":"additional_tools","tools":[]}"#.into()),
+            line(3, "world_state", format!(r#"{{"state":{{"model":{{"model":"{MODEL}"}}}}}}"#)),
+            line(4, "event_msg", format!(r#"{{"type":"thread_settings_applied","thread_settings":{{"model":"{MODEL}"}}}}"#)),
+            line(5, "event_msg", r#"{"type":"item_completed","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"hola"}]}}"#.into()),
+            line(9, "turn_context", format!(r#"{{"turn_id":"tu1","root_turn_id":"tu1","cwd":"/w","model":"{MODEL}"}}"#)),
+        ]
+    }
+
+    fn usage(i: usize, scale: usize) -> String {
+        let (input, cached, write, output, reasoning) = (
+            1000 * scale + i,
+            400 * scale,
+            50 * scale,
+            30 * scale + i,
+            10 * scale,
+        );
+        format!(
+            r#"{{"input_tokens":{input},"cached_input_tokens":{cached},"cache_write_input_tokens":{write},"output_tokens":{output},"reasoning_output_tokens":{reasoning},"total_tokens":{}}}"#,
+            input + output
+        )
+    }
+
+    /// La llamada `i` (desde 1): su `token_usage_record` y el `token_count` que lo repite.
+    pub fn call(thread: &str, i: usize) -> Vec<String> {
+        let ord = 10 + 2 * i;
+        vec![
+            format!(
+                r#"{{"timestamp":"{}","ordinal":{ord},"type":"token_usage_record","payload":{{"thread_id":"{thread}","turn_id":"tu1","session_id":"{thread}","root_turn_id":"tu1","response_id":"resp_{i}","model":"{MODEL}","usage":{},"turn_token_usage":{},"thread_token_usage":{}}}}}"#,
+                ts(ord),
+                usage(i, 1),
+                usage(i, 2),
+                usage(i, 3)
+            ),
+            format!(
+                r#"{{"timestamp":"{}","ordinal":{},"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{},"last_token_usage":{},"last_usage_includes_reasoning":true,"model_context_window":400000}}}}}}"#,
+                ts(ord + 1),
+                ord + 1,
+                usage(i, 3),
+                usage(i, 1)
+            ),
+        ]
+    }
+
+    /// Tokens que debe dar la llamada `i`: entrada sin caché, salida, caché leída y escrita.
+    pub fn expected(i: usize) -> (i64, i64, i64, i64) {
+        (600 + i as i64, 30 + i as i64, 400, 50)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn calls(p: &Codex, f: &Path, lines: &[String]) -> Vec<CallRec> {
+        lines
+            .iter()
+            .flat_map(|l| p.parse_line(f, l).unwrap())
+            .filter_map(|r| match r {
+                Record::Call(c) => Some(c),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn formato_0_174_una_llamada_por_token_usage_record_con_su_modelo_y_tokens() {
+        let p = Codex::with_roots(vec![]);
+        let f = Path::new("rollout-x.jsonl");
+        let mut lines = v174::head("t1");
+        for i in 1..=22 {
+            lines.extend(v174::call("t1", i));
+        }
+        let got = calls(&p, f, &lines);
+        assert_eq!(got.len(), 22, "sin contar dos veces los token_count");
+        for (i, c) in (1..).zip(&got) {
+            assert_eq!(c.message_id, format!("resp_{i}"));
+            assert_eq!(c.model, v174::MODEL);
+            assert_eq!(
+                (c.input_tokens, c.output_tokens, c.cache_read, c.cache_write),
+                v174::expected(i)
+            );
+            assert_eq!(c.reasoning_tokens, 10);
+        }
+    }
+
+    #[test]
+    fn el_modelo_de_un_token_usage_record_vale_sin_haber_leido_el_turn_context() {
+        let p = Codex::with_roots(vec![]);
+        let f = Path::new("rollout-x.jsonl");
+        let mut lines = vec![v174::head("t1").swap_remove(0)];
+        lines.extend(v174::call("t1", 1));
+        let got = calls(&p, f, &lines);
+        assert_eq!(
+            got.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(),
+            vec![v174::MODEL]
+        );
+        assert!(p.knows(f), "con el modelo ya se puede seguir a mitad");
+    }
+
+    #[test]
+    fn el_modelo_de_cada_token_usage_record_manda_sobre_el_del_turno() {
+        let p = Codex::with_roots(vec![]);
+        let f = Path::new("rollout-x.jsonl");
+        let mut lines = v174::head("t1");
+        lines.push(v174::call("t1", 1)[0].replace(v174::MODEL, "gpt-6.2-luna"));
+        lines.extend(v174::call("t1", 2));
+        let models: Vec<String> = calls(&p, f, &lines).into_iter().map(|c| c.model).collect();
+        assert_eq!(models, vec!["gpt-6.2-luna", v174::MODEL]);
+    }
+
+    #[test]
+    fn sin_modelo_conocido_no_se_sigue_a_mitad_de_archivo() {
+        let p = Codex::with_roots(vec![]);
+        let f = Path::new("rollout-x.jsonl");
+        let head = v174::head("t1");
+        p.parse_line(f, &head[0]).unwrap();
+        assert!(
+            !p.knows(f),
+            "solo session_meta, sin modelo: se relee entero"
+        );
+        p.parse_line(f, &head[6]).unwrap();
+        assert!(p.knows(f), "el turn_context da el modelo");
+    }
 
     #[test]
     fn la_sonda_solo_deja_pasar_los_tipos_que_producen_filas_o_estado() {
@@ -1035,7 +1185,10 @@ mod tests {
         let path = Path::new("rollout-x.jsonl");
         let reasoning = r#"{"timestamp":"2026-09-24T09:00:00Z","type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"pienso"}],"encrypted_content":"x"}}"#;
         assert!(c.parse_line(path, reasoning).unwrap().is_empty());
-        assert!(c.knows(path), "como antes: el archivo ya se empezó a leer");
+        assert!(
+            !c.knows(path),
+            "sin modelo todavía: la próxima pasada relee desde el principio"
+        );
         assert!(c.parse_line(path, "[1]").unwrap().is_empty());
         assert!(c.parse_line(path, "{roto").is_err());
     }

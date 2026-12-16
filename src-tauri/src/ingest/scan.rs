@@ -2,7 +2,7 @@
 
 use super::pipeline::{read_and_write, BatchHooks, Sink};
 use super::stale::{forget_stale_files, load_tracked, load_tracked_paths};
-use super::state::{load_file_states, FileState, Seen};
+use super::state::{load_file_states, reread_codex_without_model, FileState, Seen};
 use super::walk::{file_identity, is_file, is_missing, list_dir, mtime_ms, walk_with, Entries};
 use super::{register_agents, Retention, ScanStats};
 use crate::providers::{Provider, Source};
@@ -131,6 +131,7 @@ pub(super) fn scan(
     let states = {
         let conn = &mut *db.conn;
         register_agents(conn, providers)?;
+        reread_codex_without_model(conn)?;
         let tracked = load_tracked(conn)?;
         let forgot = forget_stale_files(
             conn,

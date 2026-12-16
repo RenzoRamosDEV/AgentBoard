@@ -1,4 +1,4 @@
-# Actualizaciones de dependencias una vez al mes. Las menores y los parches llegan juntos en una PR
+# Actualizaciones de dependencias una vez a la semana (los lunes). Las menores y los parches llegan juntos en una PR
 # por ecosistema; las mayores, que pueden romper algo, en una PR aparte cada una.
 # Los paquetes de Tauri de npm y de Cargo deben ir a la misma versión menor: si llegan en las dos
 # PRs, fusiona ambas.
@@ -7,7 +7,7 @@ updates:
   - package-ecosystem: npm
     directory: "/"
     schedule:
-      interval: monthly
+      interval: weekly
       timezone: Europe/Madrid
     commit-message:
       prefix: build
@@ -21,7 +21,7 @@ updates:
   - package-ecosystem: cargo
     directory: "/src-tauri"
     schedule:
-      interval: monthly
+      interval: weekly
       timezone: Europe/Madrid
     commit-message:
       prefix: build
@@ -34,7 +34,7 @@ updates:
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
-      interval: monthly
+      interval: weekly
       timezone: Europe/Madrid
     commit-message:
       prefix: ci

@@ -44,6 +44,12 @@
 //!   (también en `session.workspace_branch.observed`); si falta, otras rutas a
 //!   `workspace_root` y, después, `runtime.session.route_facts.cwd`.
 //! - `retained_frame` envuelve registros en `children[].record_json`, cadenas con JSON dentro.
+//! - Agentes de recordatorio: no tienen `session.jsonl` propio. En el log real su uso solo
+//!   aparece en la sesión principal como evento `goal_usage_attribution` con `record.owner`
+//!   y `record.quantity`. Cuenta como llamada (subagente, `owner_id` como agente) solo si
+//!   `usage_family == "provider"` y `owner_type == "reminder_child"`, con `usage_id` como
+//!   identificador; sin él no se emite. Las de `main_root` repiten cada `model_completed` y las
+//!   de otras familias (`tool`, `reminder`) vienen a cero. Usan el modelo de la sesión.
 //! - Una sesión viva tiene cerrojos y sockets en su carpeta y existe `session-index.db`: aquí
 //!   solo se leen los `session.jsonl`.
 //!
@@ -256,6 +262,7 @@ impl FileState {
                 }));
             }
             "model_completed" => out.push(self.model_call(&data["usage"], rec, ts)),
+            "goal_usage_attribution" => out.extend(self.reminder_call(&data["record"], ts)),
             "assistant_tool_calls_committed" => {
                 let message_id = self
                     .last_call
@@ -300,11 +307,37 @@ impl FileState {
     }
 
     fn model_call(&mut self, usage: &Value, rec: &Value, ts: i64) -> Record {
-        let cached = tokens(usage, "cached_tokens");
-        let input = tokens(usage, "input_tokens");
         let message_id = self.message_id(rec);
         self.last_call = Some(message_id.clone());
         Record::Call(CallRec {
+            is_sidechain: self.is_subagent,
+            agent_id: self.is_subagent.then(|| self.session_id.clone()),
+            ..self.call(message_id, usage, ts)
+        })
+    }
+
+    /// Los agentes de recordatorio no tienen `session.jsonl` propio: su uso solo aparece en la
+    /// sesión principal. Las atribuciones `main_root` repiten cada `model_completed`.
+    fn reminder_call(&self, attribution: &Value, ts: i64) -> Option<Record> {
+        if attribution["usage_family"].as_str() != Some("provider")
+            || attribution["owner"]["owner_type"].as_str() != Some("reminder_child")
+        {
+            return None;
+        }
+        let message_id = non_empty(&attribution["usage_id"])?;
+        Some(Record::Call(CallRec {
+            is_sidechain: true,
+            agent_id: Some(
+                non_empty(&attribution["owner"]["owner_id"]).unwrap_or_else(|| "reminder".into()),
+            ),
+            ..self.call(message_id, &attribution["quantity"], ts)
+        }))
+    }
+
+    fn call(&self, message_id: String, usage: &Value, ts: i64) -> CallRec {
+        let cached = tokens(usage, "cached_tokens");
+        let input = tokens(usage, "input_tokens");
+        CallRec {
             message_id,
             session_id: self.session_id.clone(),
             ts,
@@ -317,10 +350,8 @@ impl FileState {
             .max(0),
             output_tokens: tokens(usage, "output_tokens"),
             cache_read: cached,
-            is_sidechain: self.is_subagent,
-            agent_id: self.is_subagent.then(|| self.session_id.clone()),
             ..CallRec::default()
-        })
+        }
     }
 }
 

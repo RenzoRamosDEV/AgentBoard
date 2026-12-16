@@ -1258,3 +1258,115 @@ fn el_campo_terminal_manda_sobre_status() {
     );
     assert!(!recs.iter().any(|r| matches!(r, Record::Event(_))));
 }
+
+// --- Agentes de recordatorio (goal_usage_attribution) ---------------------------------------
+
+const OWNER: &str = "5b0e9c2d-0000-4000-8000-0000000000bb";
+
+fn attribution(seq: i64, family: &str, owner_type: &str, usage_id: Option<&str>) -> String {
+    let mut record = json!({
+        "schema_version": 1,
+        "usage_family": family,
+        "goal_attribution": {"mode": "modo"},
+        "owner": {"owner_id": OWNER, "owner_type": owner_type, "requester_kind": "reminder",
+                  "run_id": "run-1", "session_id": SID},
+        "quantity": {"input_tokens": 3000, "cached_tokens": 1000, "output_tokens": 100,
+                     "reasoning_tokens": 80, "main_llm_steps": 0, "reported": true,
+                     "unit": "tokens"},
+    });
+    if let Some(id) = usage_id {
+        record["usage_id"] = json!(id);
+    }
+    real_event(
+        seq,
+        json!({"kind": "goal_usage_attribution", "record": record}),
+    )
+}
+
+fn reminder(seq: i64) -> String {
+    attribution(seq, "provider", "reminder_child", Some("usage-1"))
+}
+
+#[test]
+fn recordatorio_de_proveedor_cuenta_como_llamada_del_subagente() {
+    let m = MuseCode::default();
+    let c = calls(&parse(&m, &session_path(), &reminder(7)));
+    assert_eq!(
+        c,
+        vec![CallRec {
+            message_id: "usage-1".into(),
+            session_id: SID.into(),
+            ts: MS,
+            model: UNKNOWN_MODEL.into(),
+            input_tokens: 2000,
+            output_tokens: 100,
+            cache_read: 1000,
+            is_sidechain: true,
+            agent_id: Some(OWNER.into()),
+            ..CallRec::default()
+        }]
+    );
+}
+
+#[test]
+fn recordatorio_hereda_el_modelo_de_la_sesion() {
+    let m = MuseCode::default();
+    parse(&m, &session_path(), &real_completed(1));
+    let c = calls(&parse(&m, &session_path(), &reminder(2)));
+    assert_eq!(c[0].model, "muse-spark-1.3");
+}
+
+#[test]
+fn recordatorio_usa_la_misma_regla_de_cache_que_model_call() {
+    let m = MuseCode::default();
+    let line = |seq: i64, quantity: Value| {
+        real_event(
+            seq,
+            json!({"kind": "goal_usage_attribution", "record": {
+                "usage_family": "provider", "usage_id": format!("usage-{seq}"),
+                "owner": {"owner_id": OWNER, "owner_type": "reminder_child"},
+                "quantity": quantity,
+            }}),
+        )
+    };
+    let tokens = |seq: i64, quantity: Value| {
+        let c = calls(&parse(&m, &session_path(), &line(seq, quantity)));
+        (c[0].input_tokens, c[0].cache_read)
+    };
+    assert_eq!(tokens(1, usage(100, 1, 100)), (0, 100), "igual: incluida");
+    assert_eq!(tokens(2, usage(100, 1, 101)), (100, 101), "mayor: aparte");
+    assert_eq!(tokens(3, usage(-5, 1, 0)), (0, 0), "negativa: a cero");
+}
+
+#[test]
+fn recordatorio_sin_owner_id_se_atribuye_a_reminder() {
+    let m = MuseCode::default();
+    let line = real_event(
+        1,
+        json!({"kind": "goal_usage_attribution", "record": {
+            "usage_family": "provider", "usage_id": "usage-9",
+            "owner": {"owner_type": "reminder_child"},
+            "quantity": usage(10, 1, 0),
+        }}),
+    );
+    let c = calls(&parse(&m, &session_path(), &line));
+    assert_eq!(c[0].agent_id.as_deref(), Some("reminder"));
+}
+
+#[test]
+fn atribuciones_que_no_son_de_un_recordatorio_de_proveedor_no_cuentan() {
+    let cases = [
+        attribution(1, "provider", "main_root", Some("usage-1")),
+        attribution(2, "tool", "reminder_child", Some("usage-2")),
+        attribution(3, "reminder", "reminder_child", Some("usage-3")),
+        attribution(4, "provider", "reminder_child", None),
+        attribution(5, "provider", "reminder_child", Some("")),
+    ];
+    for line in cases {
+        let m = MuseCode::default();
+        assert!(
+            calls(&parse(&m, &session_path(), &line)).is_empty(),
+            "{line}"
+        );
+    }
+}

@@ -16,12 +16,15 @@
 //!   OpenCode con su `data_dir`). En Linux esas carpetas son la ruta XDG y no se repiten.
 //! - Cada línea es `{sequence, recorded_at, record_type, durability, payload_type, payload}`;
 //!   los eventos de ejecución llevan `payload.kind == "run"` y `payload.event`.
-//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens` (y
-//!   `cache_read_tokens`/`cache_write_tokens`, que aquí no se usan). El esquema MSP de Muse Code
+//! - `model_completed` trae el uso: `input_tokens`, `output_tokens`, `cached_tokens`,
+//!   `cache_read_tokens`, `cache_write_tokens` y `reasoning_tokens` (los cuatro verificados en
+//!   el log real). La caché leída es `cached_tokens` y, si falta, `cache_read_tokens`;
+//!   `cache_write_tokens` es la escritura en caché y `reasoning_tokens` se guarda como dato
+//!   informativo, sin tocar la salida ni el coste. El esquema MSP de Muse Code
 //!   1.5.0 dice que `cached_tokens` va dentro o aparte de `input_tokens` según el proveedor; con
 //!   el de Meta va dentro (verificado en el log real) y se resta; si `cached_tokens` supera a
 //!   `input_tokens`, no puede estar incluido: vienen aparte y `input_tokens` se deja tal cual.
-//!   Sin `cached_tokens` cuenta como 0.
+//!   Sin ninguno de los dos campos de caché leída cuenta como 0.
 //! - `/quit` escribe `session.end`; `session_retention_days` borra sesiones y
 //!   `--no-session-log` no escribe nada. El formato cambió dentro de la serie 1.4.x.
 //!
@@ -161,6 +164,12 @@ fn recorded_at_ms(rec: &Value) -> Option<i64> {
 
 fn tokens(usage: &Value, key: &str) -> i64 {
     usage[key].as_i64().unwrap_or(0)
+}
+
+fn cache_read_of(usage: &Value) -> i64 {
+    usage["cached_tokens"]
+        .as_i64()
+        .unwrap_or_else(|| tokens(usage, "cache_read_tokens"))
 }
 
 fn is_error(result: &Value) -> bool {
@@ -343,7 +352,7 @@ impl FileState {
     }
 
     fn call(&self, message_id: String, usage: &Value, ts: i64) -> CallRec {
-        let cached = tokens(usage, "cached_tokens");
+        let cached = cache_read_of(usage);
         let input = tokens(usage, "input_tokens");
         CallRec {
             message_id,
@@ -358,6 +367,8 @@ impl FileState {
             .max(0),
             output_tokens: tokens(usage, "output_tokens"),
             cache_read: cached,
+            cache_write: tokens(usage, "cache_write_tokens"),
+            reasoning_tokens: tokens(usage, "reasoning_tokens"),
             ..CallRec::default()
         }
     }

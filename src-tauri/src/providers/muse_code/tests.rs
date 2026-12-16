@@ -1301,6 +1301,7 @@ fn recordatorio_de_proveedor_cuenta_como_llamada_del_subagente() {
             input_tokens: 2000,
             output_tokens: 100,
             cache_read: 1000,
+            reasoning_tokens: 80,
             is_sidechain: true,
             agent_id: Some(OWNER.into()),
             ..CallRec::default()
@@ -1433,4 +1434,71 @@ fn sesion_sin_registro_de_rama_no_tiene_rama() {
     assert_eq!(branch_after(&[]), None);
     let b = branch_line(1, json!({"kind": "detached", "name": "abc"}));
     assert_eq!(branch_after(&[b]), None);
+}
+
+// --- Caché: cache_read_tokens, cache_write_tokens y razonamiento -----------------------------
+
+fn call_of(usage: Value) -> CallRec {
+    let m = MuseCode::default();
+    calls(&parse(
+        &m,
+        &session_path(),
+        &official(1, US, completed(usage)),
+    ))
+    .pop()
+    .unwrap()
+}
+
+#[test]
+fn sin_cached_tokens_la_cache_leida_sale_de_cache_read_tokens() {
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1, "cache_read_tokens": 1000}));
+    assert_eq!((c.input_tokens, c.cache_read), (500, 1000));
+}
+
+#[test]
+fn cached_tokens_gana_a_cache_read_tokens_aunque_sea_cero() {
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1,
+                           "cached_tokens": 1000, "cache_read_tokens": 400}));
+    assert_eq!((c.input_tokens, c.cache_read), (500, 1000));
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1,
+                           "cached_tokens": 0, "cache_read_tokens": 400}));
+    assert_eq!((c.input_tokens, c.cache_read), (1500, 0));
+}
+
+#[test]
+fn cache_write_tokens_se_guarda_como_escritura_en_cache() {
+    let c = call_of(json!({"input_tokens": 1500, "output_tokens": 1,
+                           "cached_tokens": 1000, "cache_write_tokens": 200}));
+    assert_eq!(
+        (c.input_tokens, c.cache_read, c.cache_write),
+        (500, 1000, 200)
+    );
+    let c = call_of(usage(1500, 1, 1000));
+    assert_eq!(c.cache_write, 0, "ausente");
+}
+
+#[test]
+fn reasoning_tokens_se_guarda_sin_cambiar_la_salida() {
+    let c = call_of(json!({"input_tokens": 10, "output_tokens": 30, "reasoning_tokens": 20}));
+    assert_eq!((c.output_tokens, c.reasoning_tokens), (30, 20));
+    assert_eq!(call_of(usage(10, 30, 0)).reasoning_tokens, 0, "ausente");
+}
+
+#[test]
+fn recordatorio_lee_la_misma_caché_que_model_completed() {
+    let m = MuseCode::default();
+    let line = real_event(
+        1,
+        json!({"kind": "goal_usage_attribution", "record": {
+            "usage_family": "provider", "usage_id": "usage-1",
+            "owner": {"owner_id": OWNER, "owner_type": "reminder_child"},
+            "quantity": {"input_tokens": 300, "output_tokens": 10, "cache_read_tokens": 100,
+                         "reasoning_tokens": 8},
+        }}),
+    );
+    let c = calls(&parse(&m, &session_path(), &line));
+    assert_eq!(
+        (c[0].input_tokens, c[0].cache_read, c[0].reasoning_tokens),
+        (200, 100, 8)
+    );
 }

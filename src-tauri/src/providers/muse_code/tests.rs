@@ -365,6 +365,7 @@ fn la_cache_se_resta_de_la_entrada_solo_si_cabe_en_ella() {
         (100, 0),
         "sin el campo"
     );
+    assert_eq!(tokens(6, usage(-5, 1, 0)), (0, 0), "negativa: a cero");
 }
 
 #[test]

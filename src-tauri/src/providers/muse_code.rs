@@ -299,7 +299,8 @@ impl FileState {
                 input
             } else {
                 input - cached
-            },
+            }
+            .max(0),
             output_tokens: tokens(usage, "output_tokens"),
             cache_read: cached,
             is_sidechain: self.is_subagent,

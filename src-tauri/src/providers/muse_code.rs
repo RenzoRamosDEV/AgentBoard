@@ -43,6 +43,10 @@
 //! - Proyecto: en el log real, `payload.record.workspace_root` de `runtime.session.metadata`
 //!   (también en `session.workspace_branch.observed`); si falta, otras rutas a
 //!   `workspace_root` y, después, `runtime.session.route_facts.cwd`.
+//! - Rama de git: en el log real, `session.workspace_branch.observed` (no es un evento `run`)
+//!   trae `payload.record.reference` con `kind` y `name`. Solo `kind == "branch"` con nombre
+//!   da la rama de la sesión (otro tipo, como un HEAD desacoplado, no la cambia); gana la
+//!   última vista.
 //! - `retained_frame` envuelve registros en `children[].record_json`, cadenas con JSON dentro.
 //! - Agentes de recordatorio: no tienen `session.jsonl` propio. En el log real su uso solo
 //!   aparece en la sesión principal como evento `goal_usage_attribution` con `record.owner`
@@ -101,6 +105,7 @@ struct FileState {
     is_subagent: bool,
     workspace_root: Option<String>,
     cwd: Option<String>,
+    git_branch: Option<String>,
     lines: u64,
     turns: u32,
     last_ts: Option<i64>,
@@ -228,7 +233,7 @@ impl FileState {
             }
             return Ok(());
         }
-        self.note_project(payload);
+        self.note_workspace(payload);
         let Some((name, data)) = run_event(payload) else {
             return Ok(());
         };
@@ -241,12 +246,15 @@ impl FileState {
         Ok(())
     }
 
-    fn note_project(&mut self, payload: &Value) {
+    fn note_workspace(&mut self, payload: &Value) {
         if let Some(root) = first_str(payload, &WORKSPACE_ROOT) {
             self.workspace_root = Some(root);
         }
         if let Some(cwd) = first_str(payload, &CWD) {
             self.cwd = Some(cwd);
+        }
+        if let Some(branch) = branch_of(payload) {
+            self.git_branch = Some(branch);
         }
     }
 
@@ -355,6 +363,15 @@ impl FileState {
     }
 }
 
+/// `session.workspace_branch.observed`: solo una referencia de tipo rama tiene nombre de rama.
+fn branch_of(payload: &Value) -> Option<String> {
+    let reference = &payload["record"]["reference"];
+    if reference["kind"].as_str() != Some("branch") {
+        return None;
+    }
+    non_empty(&reference["name"])
+}
+
 /// `retained_frame`: `record_json` suele ser una cadena con JSON dentro; un objeto también vale.
 fn frame_child(child: &Value) -> Result<Option<Value>> {
     Ok(match &child["record_json"] {
@@ -441,7 +458,7 @@ impl Provider for MuseCode {
             Record::Session(SessionRec {
                 id: st.session_id.clone(),
                 cwd: st.workspace_root.clone().or_else(|| st.cwd.clone()),
-                git_branch: None,
+                git_branch: st.git_branch.clone(),
                 ts,
                 is_subagent: st.is_subagent,
             }),

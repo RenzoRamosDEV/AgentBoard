@@ -1370,3 +1370,67 @@ fn atribuciones_que_no_son_de_un_recordatorio_de_proveedor_no_cuentan() {
         );
     }
 }
+
+// --- Rama de git (session.workspace_branch.observed) ----------------------------------------
+
+fn branch_line(seq: i64, reference: Value) -> String {
+    real(
+        seq,
+        "session.workspace_branch.observed",
+        json!({"kind": "workspace_branch", "record": {
+            "command_id": "cmd-1",
+            "commit": "abc123def456",
+            "reference": reference,
+            "vcs": "git",
+            "workspace_root": "C:\\proyectos\\demo",
+        }}),
+    )
+}
+
+fn branch_after(lines: &[String]) -> Option<String> {
+    let m = MuseCode::default();
+    for line in lines {
+        parse(&m, &session_path(), line);
+    }
+    let recs = parse(&m, &session_path(), &real_completed(99));
+    sessions(&recs)[0].git_branch.clone()
+}
+
+#[test]
+fn rama_de_git_de_la_sesion() {
+    let b = branch_line(1, json!({"kind": "branch", "name": "feat/x"}));
+    assert_eq!(branch_after(&[b]).as_deref(), Some("feat/x"));
+}
+
+#[test]
+fn la_ultima_rama_vista_gana() {
+    let a = branch_line(1, json!({"kind": "branch", "name": "feat/x"}));
+    let b = branch_line(2, json!({"kind": "branch", "name": "main"}));
+    assert_eq!(branch_after(&[a, b]).as_deref(), Some("main"));
+}
+
+#[test]
+fn referencia_que_no_es_rama_o_vacia_no_cambia_la_rama() {
+    let a = branch_line(1, json!({"kind": "branch", "name": "feat/x"}));
+    for reference in [
+        json!({"kind": "detached", "name": "abc123def456"}),
+        json!({"kind": "branch", "name": ""}),
+        json!({"kind": "branch"}),
+        json!({"name": "otra"}),
+        json!(null),
+    ] {
+        let b = branch_line(2, reference.clone());
+        assert_eq!(
+            branch_after(&[a.clone(), b]).as_deref(),
+            Some("feat/x"),
+            "{reference}"
+        );
+    }
+}
+
+#[test]
+fn sesion_sin_registro_de_rama_no_tiene_rama() {
+    assert_eq!(branch_after(&[]), None);
+    let b = branch_line(1, json!({"kind": "detached", "name": "abc"}));
+    assert_eq!(branch_after(&[b]), None);
+}

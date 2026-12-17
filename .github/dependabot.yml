@@ -1,5 +1,7 @@
-# Actualizaciones de dependencias una vez a la semana (los lunes). Las menores y los parches llegan juntos en una PR
-# por ecosistema; las mayores, que pueden romper algo, en una PR aparte cada una.
+# Actualizaciones de dependencias cada lunes. Las menores y los parches llegan juntos en una PR por
+# ecosistema; las mayores, que pueden romper algo, en una PR aparte cada una.
+# `cooldown` espera una semana desde que sale una versión: da tiempo a que se retire si es defectuosa
+# o maliciosa, porque fusionar en main publica una release. No retrasa los parches de seguridad.
 # Los paquetes de Tauri de npm y de Cargo deben ir a la misma versión menor: si llegan en las dos
 # PRs, fusiona ambas.
 version: 2
@@ -8,7 +10,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+      day: monday
       timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: build
       include: scope
@@ -22,7 +27,10 @@ updates:
     directory: "/src-tauri"
     schedule:
       interval: weekly
+      day: monday
       timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: build
       include: scope
@@ -35,7 +43,10 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+      day: monday
       timezone: Europe/Madrid
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: ci
       include: scope

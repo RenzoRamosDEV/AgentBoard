@@ -37,8 +37,21 @@ describe("Resumen", () => {
     expect(kpis.map((k) => k.textContent)).toEqual(["Gasto total", "Ritmo de gasto", "Sesiones", "Llamadas al modelo", "Tokens", "Acierto de caché"]);
     const total = kpis[0].closest(".kpi")!;
     expect(total.querySelector(".kpi-value-accent")!.textContent).toBe("$56.00");
-    expect(total.querySelector(".kpi-asterisk")).toBeTruthy();
+    expect(total.querySelector(".kpi-partial")?.textContent).toBe("parcial");
     expect(screen.getByText(/Ahorro gracias a la caché/)).toBeTruthy();
+  });
+
+  it("el reparto por agente no muestra agentes sin gasto", async () => {
+    backend({ get_dashboard_snapshot: snapshotWith((s) => {
+      s.agents = [
+        { key: "claude-code", label: "Claude Code", costUsd: 10, calls: 1, errors: 0, cacheHit: 0, hasPrice: true, sessions: 1, overheadTokens: 0 },
+        { key: "opencode", label: "OpenCode", costUsd: 0, calls: 1, errors: 0, cacheHit: 0, hasPrice: true, sessions: 1, overheadTokens: 0 },
+      ];
+    }) });
+    renderScreen(Overview);
+    const card = (await screen.findByText("Reparto por agente", { selector: ".card-title" })).closest(".card")!;
+    expect(within(card as HTMLElement).getByText("Claude Code")).toBeTruthy();
+    expect(within(card as HTMLElement).queryByText("OpenCode")).toBeNull();
   });
 
   describe("línea inferior de las KPI", () => {

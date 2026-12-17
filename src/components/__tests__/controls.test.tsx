@@ -25,9 +25,9 @@ describe("Kpi", () => {
     expect(screen.queryByText(/▲|▼/, { selector: ".delta-neutral" })).toBeNull();
   });
 
-  it("asterisco con su explicación", () => {
+  it("cifra parcial: etiqueta «parcial» visible con su explicación", () => {
     render(<Kpi label="Gasto total" value="$5.00" asterisk="No incluye modelos sin precio" />);
-    const mark = screen.getByText("*");
+    const mark = screen.getByText("parcial");
     expect(mark.getAttribute("title")).toBe("No incluye modelos sin precio");
   });
 });

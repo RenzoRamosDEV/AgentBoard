@@ -57,7 +57,7 @@ export function sessionColumns(): Column<SessionRow>[] {
       ),
     },
     { key: "branch", label: t("Rama"), sortValue: sortable((r) => r.branch ?? ""), render: (r) => r.branch ?? "—" },
-    { key: "model", label: t("Modelo"), sortValue: sortable((r) => r.model ?? ""), render: (r) => (r.model ? modelName(r.model) : "—") },
+    { key: "model", label: t("Modelo"), sortValue: sortable((r) => r.model ?? ""), render: (r) => (r.model ? <span title={r.model}>{modelName(r.model)}</span> : "—") },
     { key: "duration", label: t("Duración"), align: "right", sortValue: sortable((r) => r.endedAt - r.startedAt), render: (r) => fmt.duration(r.endedAt - r.startedAt) },
     { key: "turns", label: t("Turnos"), align: "right", sortValue: sortable((r) => r.turns), render: (r) => fmt.int(r.turns) },
     { key: "compactions", label: t("Compact."), align: "right", sortValue: sortable((r) => r.compactions), render: (r) => fmt.int(r.compactions) },

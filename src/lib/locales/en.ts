@@ -425,6 +425,7 @@ export default {
   "Conectar con GitHub": "Connect with GitHub",
   "Escribe este código en GitHub para autorizar AgentBoard:": "Enter this code on GitHub to authorize AgentBoard:",
   "Copiar": "Copy",
+  "parcial": "partial",
   "Copiado": "Copied",
   "Abrir GitHub": "Open GitHub",
   "Caduca en": "Expires in",

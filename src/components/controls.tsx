@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { agentStyle } from "../lib/agents";
 import type { Delta } from "../lib/delta";
+import { t } from "../lib/i18n";
 
 export function Kpi(p: {
   label: ReactNode;
@@ -11,7 +12,7 @@ export function Kpi(p: {
   highlight?: boolean;
   /** 28 px (Resumen) en vez de 24. */
   large?: boolean;
-  /** Explicación del asterisco junto a la cifra. */
+  /** Cifra parcial: se marca con «parcial» junto al valor y esto lo explica en el tooltip. */
   asterisk?: string;
 }) {
   return (
@@ -20,8 +21,8 @@ export function Kpi(p: {
       <span className="kpi-row">
         <span className={`kpi-value ${p.large ? "kpi-value-lg" : ""} ${p.highlight ? "kpi-value-accent" : ""}`}>{p.value}</span>
         {p.asterisk && (
-          <span className="kpi-asterisk" title={p.asterisk} aria-label={p.asterisk}>
-            *
+          <span className="kpi-partial" title={p.asterisk}>
+            {t("parcial")}
           </span>
         )}
         {p.delta && <span className={`delta delta-${p.delta.tone}`}>{p.delta.text}</span>}

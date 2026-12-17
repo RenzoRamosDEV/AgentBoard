@@ -259,10 +259,11 @@ function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
  */
 function CopySummary({ d, period }: { d: Data; period: Period }) {
   const scope = useScopeText();
-  const [state, setState] = useState<"idle" | "copied" | "error">("idle");
+  const [state, setState] = useState<"idle" | "busy" | "copied" | "error">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
+    setState("busy");
     let next: typeof state = "copied";
     try {
       const { models } = await loadDashboard(invoke, d.filter, null, monthStart().getTime(), ["models"]);
@@ -277,7 +278,7 @@ function CopySummary({ d, period }: { d: Data; period: Period }) {
     timer.current = setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
   };
   return (
-    <button type="button" className="btn btn-sm" onClick={() => void copy()}>
+    <button type="button" className="btn btn-sm" disabled={state === "busy"} onClick={() => void copy()}>
       {state === "copied" ? t("Resumen copiado") : state === "error" ? t("No se pudo copiar el resumen") : t("Copiar resumen")}
     </button>
   );

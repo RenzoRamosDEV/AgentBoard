@@ -53,10 +53,10 @@ describe("Resumen", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
       expect(await screen.findByRole("button", { name: "Resumen copiado" })).toBeTruthy();
       const md = writeText.mock.calls[0][0] as string;
-      expect(md).toContain("## Gasto en IA · ");
-      expect(md).toContain("- **Gasto total:** $56.00*");
-      expect(md).toContain("### Proyectos de más gasto");
-      expect(md).toContain("### Modelos de más gasto");
+      expect(md).toContain("**Gasto en IA · ");
+      expect(md).toContain("- **Gasto total:** $56.00\\*");
+      expect(md).toContain("**Proyectos de más gasto**\n1. ");
+      expect(md).toContain("**Modelos de más gasto**\n1. ");
     });
 
     it("si el portapapeles falla lo avisa", async () => {

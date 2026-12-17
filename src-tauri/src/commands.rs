@@ -729,13 +729,19 @@ pub async fn set_settings(
     state.ingest.set_retention(saved.retention());
     if previous.tray_shows_today != saved.tray_shows_today {
         // El tooltip enseña (o deja de enseñar) el gasto de hoy sin esperar al siguiente escaneo.
+        // Los ajustes ya están guardados: si no se puede refrescar ahora, lo hará el siguiente
+        // escaneo, y el guardado no se da por fallido.
         let (alerts, tray) = (state.alerts.clone(), state.tray.clone());
-        let readers = current(&state.readers).map_err(|e| e.to_string())?;
-        run_blocking(move || {
-            alerts.refresh_tooltip(&readers, &tray);
-            Ok(())
-        })
-        .await?;
+        if let Ok(readers) = current(&state.readers) {
+            let refreshed = run_blocking(move || {
+                alerts.refresh_tooltip(&readers, &tray);
+                Ok(())
+            })
+            .await;
+            if let Err(e) = refreshed {
+                tracing::debug!("tooltip de la bandeja: {e}");
+            }
+        }
     }
     if let Some(mode) = cache_mode_change(
         previous.memory_only,

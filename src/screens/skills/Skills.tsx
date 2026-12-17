@@ -65,7 +65,7 @@ export function Skills(_: ScreenProps) {
             <Kpi label={t("Subagentes lanzados")} value={fmt.int(sum(subagents, (r) => r.calls))} />
             <Kpi label={t("Coste en subagentes")} value={fmt.usd(subCost)} sub={share(subCost)} />
           </div>
-          <div className="row">
+          <div className="row row-wide">
             <Table title={t("Skills")} rows={skills} empty={t("Sin skills en el periodo")} />
             <Table title={t("Subagentes")} rows={subagents} empty={t("Sin subagentes en el periodo")} />
           </div>

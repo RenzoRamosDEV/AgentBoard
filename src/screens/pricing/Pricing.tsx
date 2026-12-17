@@ -74,7 +74,7 @@ function Groups({ rows }: { rows: PriceRow[] }) {
               <span className="card-title">{BRAND_NAMES[brand] === "Otros" ? t("Otros") : BRAND_NAMES[brand]}</span>
               <span className="card-subtitle">{t("{n} modelos · {c} llamadas · {x}", { n: own.length, c: fmt.int(calls), x: fmt.usd(cost) })}</span>
             </summary>
-            <DataTable rows={own} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={980} />
+            <DataTable rows={own} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={900} />
           </details>
         );
       })}
@@ -206,7 +206,7 @@ export function Pricing({ nav, settings }: ScreenProps) {
         <>
           {missing.length > 0 && (
             <Card title={t("Requiere atención")} subtitle={t("Modelos sin precio conocido: sus llamadas no suman al total")}>
-              <DataTable rows={missing} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={980} />
+              <DataTable rows={missing} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={900} />
             </Card>
           )}
           <div className="price-toolbar">

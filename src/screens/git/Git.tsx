@@ -83,10 +83,10 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
         </div>
       </Card>
       <Card title={t("Ramas")}>
-        <DataTable rows={g.branches} columns={branchColumns()} rowKey={(r) => `${r.projectKey}|${r.branch}`} defaultSort={{ key: "last", desc: true }} minWidth={980} />
+        <DataTable rows={g.branches} columns={branchColumns()} rowKey={(r) => `${r.projectKey}|${r.branch}`} defaultSort={{ key: "last", desc: true }} minWidth={900} />
       </Card>
       <Card title={t("Últimos commits")}>
-        <DataTable rows={g.commitsLatest} columns={commitColumns(Date.now())} rowKey={(r) => r.hash} minWidth={980} />
+        <DataTable rows={g.commitsLatest} columns={commitColumns(Date.now())} rowKey={(r) => r.hash} minWidth={900} />
       </Card>
     </>
   );

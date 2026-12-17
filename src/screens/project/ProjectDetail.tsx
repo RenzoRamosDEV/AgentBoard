@@ -80,7 +80,7 @@ function Sessions({ projectKey, onOpen }: { projectKey: string; onOpen: (id: str
           columns={sessionColumns()}
           rowKey={(r) => r.id}
           onRowClick={(r) => onOpen(r.id)}
-          minWidth={1000}
+          minWidth={900}
           server={{
             offset: d.offset,
             total: d.total,

@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type AgentRow, type BreakdownRow, type Filter, type Summary, type TodayLiveData } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
@@ -5,23 +6,25 @@ import { budgetStatus } from "../../lib/budget";
 import { signedDelta } from "../../lib/delta";
 import { filterStore } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
+import { markdownSummary } from "../../lib/markdownSummary";
 import { msg, t } from "../../lib/i18n";
-import { PERIODS, type Period } from "../../lib/period";
+import { monthStart, PERIODS, type Period } from "../../lib/period";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets, stackSeries, type Bucket } from "../../lib/series";
 import { todayRanges } from "../../lib/today";
-import type { DashboardPart } from "../../lib/useData";
+import { loadDashboard, type DashboardPart } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi, Monogram } from "../../components/controls";
 import { HBars, ProgressBar, Sparkline, StackedArea } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
-import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+import { Partial, partialAsterisk, periodText, ScreenHeader, useDashboard, useScopeText } from "../common";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["summary", "agents", "hourly", "dailyByAgent", "month", "projects", "prev"] as const;
 type Data = DashboardPart<(typeof SECTIONS)[number]>;
 
+const COPY_FEEDBACK_MS = 2_000;
 const LIVE_TICK_MS = 30_000;
 /** Consulta de «Hoy en vivo»; se renombra al cambiar la forma del dato, para no leer el anterior de la caché. */
 const LIVE_QUERY = "today_live_scoped";
@@ -250,6 +253,36 @@ function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
   );
 }
 
+/**
+ * «Copiar resumen»: Markdown del filtro con el que se cargó lo que se ve (no el que haya ahora),
+ * con los modelos pedidos al pulsar para no cargarlos en cada visita al Resumen.
+ */
+function CopySummary({ d, period }: { d: Data; period: Period }) {
+  const scope = useScopeText();
+  const [state, setState] = useState<"idle" | "copied" | "error">("idle");
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    let next: typeof state = "copied";
+    try {
+      const { models } = await loadDashboard(invoke, d.filter, null, monthStart().getTime(), ["models"]);
+      const days = PERIODS.find((p) => p.kind === period.kind)?.days;
+      const text = markdownSummary({ period: periodText(period), scope, summary: d.summary, prev: d.prev?.summary ?? null, days, projects: d.projects, models });
+      await navigator.clipboard.writeText(text);
+    } catch {
+      next = "error";
+    }
+    setState(next);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
+  };
+  return (
+    <button type="button" className="btn btn-sm" onClick={() => void copy()}>
+      {state === "copied" ? t("Resumen copiado") : state === "error" ? t("No se pudo copiar el resumen") : t("Copiar resumen")}
+    </button>
+  );
+}
+
 export function Overview({ nav, settings }: ScreenProps) {
   const dash = useDashboard(SECTIONS);
   const { snap, retry, filter, period, agents } = dash;
@@ -260,7 +293,7 @@ export function Overview({ nav, settings }: ScreenProps) {
     <div className="overview-layout">
       <GithubPanel openSettings={nav.openSettings} />
       <div className="overview-main">
-        <ScreenHeader id="overview" />
+        <ScreenHeader id="overview" actions={d && !idleToday ? <CopySummary d={d} period={period} /> : undefined} />
         <Partial unpriced={d?.summary.unpricedModels} nav={nav} />
         {snap.error && !d ? (
           <Card>

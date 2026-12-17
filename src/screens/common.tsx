@@ -33,14 +33,21 @@ export function scopeText(hiddenAgents: number, agents: number, hiddenProjects: 
   return `${a} · ${p}`;
 }
 
-/** Título, pregunta y, a la derecha, el rango del periodo y el ámbito del filtro (o `meta`). */
-export function ScreenHeader({ id, meta, actions }: { id: ScreenId; meta?: ReactNode; actions?: ReactNode }) {
-  const info = screenInfo(id);
-  const { agents, projects, period } = useFilter();
+/** Texto del ámbito del filtro activo («Todos los agentes · 2 proyectos»). */
+export function useScopeText(): string {
+  const { agents, projects } = useFilter();
   const hiddenAgents = useFilterState((s) => s.hiddenAgents);
   const hiddenProjects = useFilterState((s) => s.hiddenProjects);
   const ha = agents.filter((a) => hiddenAgents.has(a.id)).length;
   const hp = projects.filter((p) => hiddenProjects.has(p.id)).length;
+  return scopeText(ha, agents.length, hp, projects.length);
+}
+
+/** Título, pregunta y, a la derecha, el rango del periodo y el ámbito del filtro (o `meta`). */
+export function ScreenHeader({ id, meta, actions }: { id: ScreenId; meta?: ReactNode; actions?: ReactNode }) {
+  const info = screenInfo(id);
+  const { period } = useFilter();
+  const scope = useScopeText();
   return (
     <header className="screen-head">
       <div className="screen-titles">
@@ -53,7 +60,7 @@ export function ScreenHeader({ id, meta, actions }: { id: ScreenId; meta?: React
           {meta ?? (
             <>
               <div>{periodText(period)}</div>
-              <div>{scopeText(ha, agents.length, hp, projects.length)}</div>
+              <div>{scope}</div>
             </>
           )}
         </div>

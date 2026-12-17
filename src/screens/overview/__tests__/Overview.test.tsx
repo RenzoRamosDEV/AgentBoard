@@ -41,6 +41,41 @@ describe("Resumen", () => {
     expect(screen.getByText(/Ahorro gracias a la caché/)).toBeTruthy();
   });
 
+  describe("copiar resumen", () => {
+    const withClipboard = (writeText: (t: string) => Promise<void>) =>
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    it("copia el resumen en Markdown con proyectos y modelos y lo confirma", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      withClipboard(writeText);
+      backend();
+      renderScreen(Overview);
+      fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
+      expect(await screen.findByRole("button", { name: "Resumen copiado" })).toBeTruthy();
+      const md = writeText.mock.calls[0][0] as string;
+      expect(md).toContain("## Gasto en IA · ");
+      expect(md).toContain("- **Gasto total:** $56.00*");
+      expect(md).toContain("### Proyectos de más gasto");
+      expect(md).toContain("### Modelos de más gasto");
+    });
+
+    it("si el portapapeles falla lo avisa", async () => {
+      withClipboard(vi.fn().mockRejectedValue(new Error("denegado")));
+      backend();
+      renderScreen(Overview);
+      fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
+      expect(await screen.findByRole("button", { name: "No se pudo copiar el resumen" })).toBeTruthy();
+    });
+
+    it("sin actividad hoy no se ofrece", async () => {
+      backend({ get_dashboard_snapshot: snapshotWith((s) => { s.summary = { ...(s.summary as object), calls: 0 }; }) });
+      filterStore.setPeriod({ kind: "today" });
+      renderScreen(Overview);
+      await screen.findByText("Todavía no hay actividad hoy");
+      expect(screen.queryByRole("button", { name: "Copiar resumen" })).toBeNull();
+    });
+  });
+
   describe("línea inferior de las KPI", () => {
     const summary = { costUsd: 50, burnRateUsdH: 2.5, sessions: 40, calls: 2000, inputTokens: 413e6, outputTokens: 6.8e6, cacheHit: 0.9, cacheSavingsUsd: 612.32, cacheRead: 0, cacheWrite: 0, firstTs: 1, lastTs: 2, unpricedModels: [] };
     const withSummary = (prevCost: number | null) =>

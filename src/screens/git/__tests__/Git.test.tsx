@@ -200,12 +200,13 @@ describe("Git", () => {
     expect(note.getAttribute("title")).toBe("roto: no es un repo");
   });
 
-  it("repos sin leer por falta de tiempo con la lista en el tooltip", async () => {
+  it("repos aún sin leer: «Leyendo n repositorios más…» con la lista en el tooltip, sin aviso", async () => {
     backend({ get_git_overview: () => ({ ...full(), unread: ["lento", "enorme"] }) });
     renderScreen(Git, { settings: WITH_USER });
-    const note = await screen.findByText("Resultados parciales: 2 repositorios sin leer por falta de tiempo");
+    const note = await screen.findByText("Leyendo 2 repositorios más…");
     expect(note.getAttribute("title")).toBe("lento\nenorme");
-    expect(note.className).toContain("warn-text");
+    expect(note.className).toContain("faint");
+    expect(screen.queryByText(/Resultados parciales/)).toBeNull();
   });
 
   it("con repos sin leer vuelve a pedir el informe hasta completarlo", async () => {
@@ -217,8 +218,26 @@ describe("Git", () => {
       },
     });
     renderScreen(Git, { settings: WITH_USER });
-    await screen.findByText("Resultados parciales: 1 repositorios sin leer por falta de tiempo");
-    await waitFor(() => expect(screen.queryByText(/Resultados parciales/)).toBeNull(), { timeout: 4000 });
+    await screen.findByText("Leyendo 1 repositorios más…");
+    await waitFor(() => expect(screen.queryByText(/Leyendo 1 repositorios/)).toBeNull(), { timeout: 4000 });
+    expect(calls).toBe(2);
+    expect(screen.queryByText(/Resultados parciales/)).toBeNull();
+  });
+
+  it("si una pasada falla deja de reintentar y avisa de que los resultados son parciales", async () => {
+    let calls = 0;
+    backend({
+      get_git_overview: () => {
+        calls += 1;
+        if (calls > 1) throw new Error("git colgado");
+        return { ...full(), unread: ["lento", "enorme"] };
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    const note = await screen.findByText("Resultados parciales: 2 repositorios sin leer por falta de tiempo", undefined, { timeout: 4000 });
+    expect(note.getAttribute("title")).toBe("lento\nenorme");
+    expect(note.className).toContain("warn-text");
+    expect(screen.queryByText(/Leyendo/)).toBeNull();
     expect(calls).toBe(2);
   });
 

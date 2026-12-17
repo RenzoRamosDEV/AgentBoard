@@ -394,8 +394,9 @@ impl Reader for crate::db::ReadPool {
 /// la suma no lo tendría.
 pub const REPORT_BUDGET: Duration = Duration::from_secs(20);
 
-/// Plazo de la pantalla Git: devuelve enseguida lo leído y deja el resto en `unread`. Los repos
-/// leídos quedan en la caché, así que la pantalla vuelve a pedir el informe y cada vez trae más.
+/// Plazo de la pantalla Git: al vencer no se empieza ningún repo más y los pendientes salen en
+/// `unread` (los que ya se están leyendo terminan antes de responder). Lo leído queda en la
+/// caché, así que la pantalla vuelve a pedir el informe y cada pasada trae más.
 pub const SCREEN_BUDGET: Duration = Duration::from_secs(4);
 
 /// Plazo del informe sobre un reloj inyectado.

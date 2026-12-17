@@ -1,5 +1,6 @@
 export default {
   "Actualizar precios": "Atualizar preços",
+  "Leyendo {n} repositorios más…": "Lendo mais {n} repositórios…",
   "Actualizando…": "Atualizando…",
   Periodo: "Período",
   Agentes: "Agentes",

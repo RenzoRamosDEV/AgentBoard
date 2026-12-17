@@ -110,21 +110,25 @@ function GitData() {
   }, [fresh, shape]);
   // Con el plazo corto de la pantalla, los repos grandes llegan en pasadas: mientras queden
   // repos sin leer se vuelve a pedir (lo ya leído está en caché) hasta un máximo de pasadas.
-  const passes = useRef(0);
+  const passes = useRef({ key, n: 0 });
+  if (passes.current.key !== key) passes.current = { key, n: 0 };
   useEffect(() => {
     if (!fresh?.unread?.length) {
-      passes.current = 0;
+      passes.current.n = 0;
       return;
     }
-    if (passes.current >= MAX_PASSES) return;
+    if (passes.current.n >= MAX_PASSES) return;
     const id = setTimeout(() => {
-      passes.current += 1;
+      passes.current.n += 1;
       retryQuery("get_git_overview", key);
     }, PASS_DELAY_MS);
     return () => clearTimeout(id);
   }, [fresh, key]);
   const g = fresh ?? (snap.error ? undefined : (stored ?? undefined));
   const updating = !fresh && g !== undefined;
+  // Mientras queden pasadas, los repos sin leer se están leyendo: no es un resultado parcial.
+  const unread = g?.unread?.length ?? 0;
+  const reading = unread > 0 && !snap.error && passes.current.n < MAX_PASSES;
   const canWiden = period.kind !== "90d" && period.kind !== "all";
   return (
     <>
@@ -139,9 +143,14 @@ function GitData() {
                 {t("{n} repositorios no se pudieron leer", { n: g.skipped.length })}
               </div>
             )}
-            {g?.unread && g.unread.length > 0 && (
-              <div className="warn-text" title={g.unread.join("\n")}>
-                {t("Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: g.unread.length })}
+            {reading && (
+              <div className="faint" title={g?.unread?.join("\n")}>
+                {t("Leyendo {n} repositorios más…", { n: unread })}
+              </div>
+            )}
+            {unread > 0 && !reading && (
+              <div className="warn-text" title={g?.unread?.join("\n")}>
+                {t("Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: unread })}
               </div>
             )}
           </>

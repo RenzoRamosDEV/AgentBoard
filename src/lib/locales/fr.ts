@@ -1,5 +1,6 @@
 export default {
   "Actualizar precios": "Mettre à jour les prix",
+  "Leyendo {n} repositorios más…": "Lecture de {n} dépôts supplémentaires…",
   "Actualizando…": "Mise à jour…",
   Periodo: "Période",
   Agentes: "Agents",

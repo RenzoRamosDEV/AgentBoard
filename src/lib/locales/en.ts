@@ -1,5 +1,6 @@
 export default {
   "Actualizar precios": "Update prices",
+  "Leyendo {n} repositorios más…": "Reading {n} more repositories…",
   "Actualizando…": "Updating…",
   // Panel lateral
   Periodo: "Period",

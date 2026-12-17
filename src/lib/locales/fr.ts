@@ -446,6 +446,7 @@ export default {
   "La versión del archivo no es compatible.": "La version du fichier n'est pas prise en charge.",
   "El archivo no contiene ajustes que importar.": "Le fichier ne contient aucun réglage à importer.",
   "El valor de «{campo}» no es válido.": "La valeur de « {campo} » n'est pas valide.",
+  "No se pudieron guardar los ajustes: {error}": "Impossible d'enregistrer les réglages : {error}",
   "Copiado": "Copié",
   "Abrir GitHub": "Ouvrir GitHub",
   "Caduca en": "Expire dans",

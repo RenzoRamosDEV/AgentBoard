@@ -7,6 +7,8 @@ import { Dialog, Switch } from "../../components/controls";
 
 const FILE_NAME = "agentboard-ajustes.json";
 const FEEDBACK_MS = 2_000;
+/** Margen antes de revocar la URL de la descarga: revocarla al momento la cancela en algunos WebView. */
+const REVOKE_MS = 10_000;
 
 const yesNo = (v: boolean) => (v ? t("Sí") : t("No"));
 const usdOrNone = (v: number | null) => (v === null ? t("Sin presupuesto") : fmt.usd(v));
@@ -29,7 +31,7 @@ function previewRows(patch: SettingsPatch, includeProjects: boolean): [string, s
 }
 
 /** Exportar los ajustes a un archivo (o al portapapeles) e importarlos con vista previa. */
-export function SettingsTransfer({ settings, save }: { settings: S; save: (p: SettingsPatch) => void }) {
+export function SettingsTransfer({ settings, save }: { settings: S; save: (p: SettingsPatch) => Promise<unknown> }) {
   const [withProjects, setWithProjects] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -59,7 +61,7 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
     a.href = url;
     a.download = FILE_NAME;
     a.click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), REVOKE_MS);
   };
   const review = (source: string) => {
     const parsed = parseSettings(source);
@@ -68,12 +70,16 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
     setIncludeProjects(false);
     setPatch(parsed.patch);
   };
-  const apply = () => {
+  const apply = async () => {
     if (!patch) return;
-    save(resolvePatch(patch, settings.budgets, includeProjects));
     setPatch(null);
-    setText("");
-    say(t("Ajustes importados"));
+    try {
+      await save(resolvePatch(patch, settings.budgets, includeProjects));
+      setText("");
+      say(t("Ajustes importados"));
+    } catch (e) {
+      setError(t("No se pudieron guardar los ajustes: {error}", { error: String(e) }));
+    }
   };
 
   return (
@@ -141,7 +147,7 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
               <button type="button" className="btn" onClick={() => setPatch(null)}>
                 {t("Cancelar")}
               </button>
-              <button type="button" className="btn btn-primary" onClick={apply}>
+              <button type="button" className="btn btn-primary" onClick={() => void apply()}>
                 {t("Importar")}
               </button>
             </div>

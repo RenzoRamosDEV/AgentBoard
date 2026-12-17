@@ -447,6 +447,16 @@ describe("Ajustes", () => {
       await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ budgets: [projectBudget] }));
     });
 
+    it("si el guardado falla lo dice y no da la importación por hecha", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      saveSettings.mockRejectedValueOnce("disco lleno");
+      paste(file({ language: "en" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Importar" }));
+      expect((await box().findByRole("alert")).textContent).toBe("No se pudieron guardar los ajustes: disco lleno");
+      expect(box().queryByText("Ajustes importados")).toBeNull();
+    });
+
     it("cancelar la vista previa no guarda nada", async () => {
       backend();
       const { saveSettings } = renderScreen(Settings, { settings: saved });

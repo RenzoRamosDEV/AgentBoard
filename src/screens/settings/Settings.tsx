@@ -239,7 +239,7 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
             <Budget settings={settings} save={save} />
           </Section>
           <Section id="copia" title="Copia de ajustes">
-            <SettingsTransfer settings={settings} save={save} />
+            <SettingsTransfer settings={settings} save={saveSettings} />
           </Section>
           <Section id="acerca" title="Acerca de">
             <About />

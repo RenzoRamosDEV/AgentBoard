@@ -29,6 +29,8 @@ pub struct AppState {
     pub login: Arc<LoginSlot>,
     /// Estado de las fuentes de datos y del vigilante.
     pub sources: Arc<crate::sources::SourcesMonitor>,
+    /// Icono de la bandeja, para actualizar su tooltip al guardar ajustes.
+    pub tray: tauri::tray::TrayIcon,
 }
 
 /// El conjunto de lectores vigente.
@@ -725,6 +727,16 @@ pub async fn set_settings(
     // Ajustes en memoria de los avisos y la bandeja; con ellos se vuelven a permitir los avisos.
     state.alerts.set_settings(saved.clone());
     state.ingest.set_retention(saved.retention());
+    if previous.tray_shows_today != saved.tray_shows_today {
+        // El tooltip enseña (o deja de enseñar) el gasto de hoy sin esperar al siguiente escaneo.
+        let (alerts, tray) = (state.alerts.clone(), state.tray.clone());
+        let readers = current(&state.readers).map_err(|e| e.to_string())?;
+        run_blocking(move || {
+            alerts.refresh_tooltip(&readers, &tray);
+            Ok(())
+        })
+        .await?;
+    }
     if let Some(mode) = cache_mode_change(
         previous.memory_only,
         saved.memory_only,

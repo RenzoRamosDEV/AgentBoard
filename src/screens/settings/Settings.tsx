@@ -170,6 +170,8 @@ function Budget({ settings, save }: { settings: S; save: (p: Partial<S>) => void
         <UsdField label={t("Presupuesto diario (USD)")} value={settings.dailyBudget} onSave={(dailyBudget) => save({ dailyBudget })} />
       </div>
       <Switch label={t("Avisar al llegar al 80%")} checked={settings.alertAt80} onChange={(alertAt80) => save({ alertAt80 })} />
+      <Switch label={t("Mostrar el gasto de hoy en la bandeja")} checked={settings.trayShowsToday} onChange={(trayShowsToday) => save({ trayShowsToday })} />
+      <p className="note">{t("Se añade al texto que aparece al pasar el ratón sobre el icono de la bandeja.")}</p>
     </div>
   );
 }

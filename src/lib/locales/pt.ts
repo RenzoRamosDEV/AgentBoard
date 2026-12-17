@@ -417,6 +417,8 @@ export default {
   "Conectar con GitHub": "Conectar com o GitHub",
   "Escribe este código en GitHub para autorizar AgentBoard:": "Digite este código no GitHub para autorizar o AgentBoard:",
   "Copiar": "Copiar",
+  "Mostrar el gasto de hoy en la bandeja": "Mostrar o gasto de hoje na bandeja",
+  "Se añade al texto que aparece al pasar el ratón sobre el icono de la bandeja.": "É adicionado ao texto que aparece ao passar o rato sobre o ícone da bandeja.",
   "Copiado": "Copiado",
   "Abrir GitHub": "Abrir o GitHub",
   "Caduca en": "Expira em",

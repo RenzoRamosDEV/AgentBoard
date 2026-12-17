@@ -1,19 +1,27 @@
 /** Escalas y geometría de los gráficos SVG, sin DOM. */
 
-const NICE = [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+/** Pasos «redondos» del eje (× 10ⁿ). */
+const STEPS = [1, 2, 5];
+/** Como mucho, tramos del eje. */
+const MAX_INTERVALS = 5;
 
-/** El menor valor «redondo» (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8 o 10 × 10ⁿ) mayor o igual que `v`; 1 sin datos. */
-export function niceMax(v: number): number {
-  if (!(v > 0)) return 1;
-  const mag = 10 ** Math.floor(Math.log10(v));
-  const f = v / mag;
-  // Tolerancia para que 1, 10, 100… no salten al escalón siguiente por redondeo.
-  const step = NICE.find((s) => s >= f - 1e-9) ?? 10;
-  return step * mag;
+/**
+ * Escala del eje para valores hasta `v`: el menor paso redondo (1, 2 o 5 × 10ⁿ; con
+ * `integer`, solo enteros) con el que caben en 5 tramos, el máximo como múltiplo del paso y las
+ * marcas de 0 a ese máximo. Así se ven `$0 · $5 · $10 · $15` y no `$3.75` o `$11.25`, y en
+ * ejes de conteo `0 · 1 · 2 · 3`, sin decimales que redondeados repitan o salten números.
+ */
+export function axisScale(v: number, { integer = false }: { integer?: boolean } = {}): { max: number; ticks: number[] } {
+  const value = v > 0 ? v : 1;
+  const mag = 10 ** Math.floor(Math.log10(value / MAX_INTERVALS));
+  const candidates = [mag, mag * 10].flatMap((m) => STEPS.map((s) => s * m));
+  const step =
+    candidates.find((s) => (!integer || (s >= 1 && Number.isInteger(s))) && Math.ceil(value / s - 1e-9) <= MAX_INTERVALS) ??
+    (integer ? Math.max(1, Math.ceil(value / MAX_INTERVALS)) : value / MAX_INTERVALS);
+  const intervals = Math.max(1, Math.ceil(value / step - 1e-9));
+  const round = (x: number) => Number(x.toFixed(10));
+  return { max: round(step * intervals), ticks: Array.from({ length: intervals + 1 }, (_, i) => round(step * i)) };
 }
-
-/** Marcas del eje: 0 y cuatro tramos iguales hasta `max`. */
-export const ticks = (max: number, n = 4) => Array.from({ length: n + 1 }, (_, i) => (max * i) / n);
 
 /** Separación entre barras según cuántas hay. */
 export const barGap = (n: number) => (n <= 40 ? 3 : n <= 100 ? 2 : 1);

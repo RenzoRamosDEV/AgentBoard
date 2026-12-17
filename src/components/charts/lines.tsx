@@ -1,4 +1,4 @@
-import { barGap, niceMax, slotBar, sparkPaths, ticks } from "../../lib/chart";
+import { axisScale, barGap, slotBar, sparkPaths } from "../../lib/chart";
 import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, topRoundedPath, useHoverKey, useWidth } from "./frame";
 
 const fmtDefault = (v: number) => v.toFixed(2);
@@ -9,7 +9,7 @@ export function AreaLine(p: { values: number[]; labels: string[]; ariaLabel: str
   const [hover, setHover] = useHoverKey(p.labels);
   const height = p.height ?? 220;
   const format = p.format ?? fmtDefault;
-  const max = niceMax(Math.max(0, ...p.values));
+  const { max, ticks } = axisScale(Math.max(0, ...p.values));
   const plotW = Math.max(10, width - AXIS_LEFT);
   const plotH = height - AXIS_BOTTOM;
   const n = p.values.length;
@@ -20,7 +20,7 @@ export function AreaLine(p: { values: number[]; labels: string[]; ariaLabel: str
   return (
     <div className="chart" ref={ref}>
       <svg role="img" aria-label={p.ariaLabel} width="100%" height={height} viewBox={`0 0 ${width} ${height}`} className="chart-svg" onMouseLeave={() => setHover(null)}>
-        {ticks(max).map((v) => (
+        {ticks.map((v) => (
           <g key={v} className="grid">
             <line x1={AXIS_LEFT} x2={width} y1={y(v)} y2={y(v)} />
             <text x={AXIS_LEFT - 8} y={y(v)} dy="0.32em" textAnchor="end" className="axis-text">
@@ -73,8 +73,9 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
   const n = Math.max(1, p.labels.length);
   const slot = plotW / n;
   const bar = slotBar(slot, Math.min(barGap(n), slot / 3));
-  const maxBar = niceMax(Math.max(0, ...p.bars));
-  const maxLine = niceMax(Math.max(0, ...p.line));
+  // Las barras son conteos (commits): marcas enteras.
+  const { max: maxBar, ticks: barTicks } = axisScale(Math.max(0, ...p.bars), { integer: true });
+  const { max: maxLine, ticks: lineTicks } = axisScale(Math.max(0, ...p.line));
   const yb = (v: number) => top + plotH - (v / maxBar) * plotH;
   const yl = (v: number) => top + plotH - (v / maxLine) * plotH;
   const cx = (i: number) => AXIS_LEFT + i * slot + slot / 2;
@@ -85,7 +86,7 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
           <text x={0} y={10} className="axis-text axis-unit">
             {p.barLabel}
           </text>
-          {ticks(maxBar).map((v) => (
+          {barTicks.map((v) => (
             <g key={v} className="grid">
               <line x1={AXIS_LEFT} x2={width - right} y1={yb(v)} y2={yb(v)} />
               <text x={AXIS_LEFT - 8} y={yb(v)} dy="0.32em" textAnchor="end" className="axis-text">
@@ -98,7 +99,7 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
           <text x={width} y={10} textAnchor="end" className="axis-text axis-unit axis-accent">
             {p.lineLabel}
           </text>
-          {ticks(maxLine).map((v) => (
+          {lineTicks.map((v) => (
             <text key={v} x={width - right + 8} y={yl(v)} dy="0.32em" className="axis-text axis-accent">
               {lineFormat(v)}
             </text>

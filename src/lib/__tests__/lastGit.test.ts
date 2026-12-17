@@ -25,7 +25,6 @@ const overview = (commits: number): GitOverview => ({
   mergedBranches: 0,
   abandonedBranches: 0,
   costPerCommitUsd: null,
-  costPerMergedBranchUsd: null,
   daily: [],
   branches: [],
   commitsLatest: [],

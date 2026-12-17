@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Git } from "../Git";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
@@ -27,7 +27,6 @@ const empty: GitOverview = {
   mergedBranches: 0,
   abandonedBranches: 0,
   costPerCommitUsd: null,
-  costPerMergedBranchUsd: null,
   daily: [],
   branches: [],
   commitsLatest: [],
@@ -35,7 +34,7 @@ const empty: GitOverview = {
 };
 const full = (): GitOverview => ({
   ...(createMockHandler()("get_git_overview", {}) as GitOverview),
-  costPerMergedBranchUsd: null,
+  costPerCommitUsd: null,
   commitsLatest: [
     { hash: "a1", shortHash: "a1b2c3d", subject: "feat: algo", branch: "main", projectKey: "/w", project: "agentboard", ts: NOW - 3_600_000, costUsd: 1.25 },
     { hash: "b2", shortHash: "b2c3d4e", subject: "fix: otra", branch: "dev", projectKey: "/w", project: "agentboard", ts: NOW - 26 * 3_600_000, costUsd: null },
@@ -107,8 +106,8 @@ describe("Git", () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });
     const kpi = (label: string) => screen.getByText(label, { selector: ".kpi-label" }).closest(".kpi")!;
-    await screen.findByText("Coste medio por rama fusionada", { selector: ".kpi-label" });
-    expect(kpi("Coste medio por rama fusionada").querySelector(".kpi-value")!.textContent).toBe("—");
+    await screen.findByText("Coste medio por commit", { selector: ".kpi-label" });
+    expect(kpi("Coste medio por commit").querySelector(".kpi-value")!.textContent).toBe("—");
     expect(screen.getByText(/repositorios locales/)).toBeTruthy();
     expect(screen.getByRole("img", { name: "Commits por día y gasto en IA" })).toBeTruthy();
   });
@@ -207,6 +206,20 @@ describe("Git", () => {
     const note = await screen.findByText("Resultados parciales: 2 repositorios sin leer por falta de tiempo");
     expect(note.getAttribute("title")).toBe("lento\nenorme");
     expect(note.className).toContain("warn-text");
+  });
+
+  it("con repos sin leer vuelve a pedir el informe hasta completarlo", async () => {
+    let calls = 0;
+    backend({
+      get_git_overview: () => {
+        calls += 1;
+        return { ...full(), unread: calls === 1 ? ["enorme"] : [] };
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Resultados parciales: 1 repositorios sin leer por falta de tiempo");
+    await waitFor(() => expect(screen.queryByText(/Resultados parciales/)).toBeNull(), { timeout: 4000 });
+    expect(calls).toBe(2);
   });
 
   it("sin repos pendientes no hay aviso de resultados parciales", async () => {

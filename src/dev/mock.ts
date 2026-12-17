@@ -120,7 +120,7 @@ function mockGitOverview() {
   });
   return {
     gitAvailable: true, repos: 4, commits: daily.reduce((a, d) => a + d.commits, 0), commitsPerDay: 2.4,
-    activeBranches: 3, mergedBranches: 5, abandonedBranches: 1, costPerCommitUsd: 1.42, costPerMergedBranchUsd: 18.6,
+    activeBranches: 3, mergedBranches: 5, abandonedBranches: 1, costPerCommitUsd: 1.42,
     daily,
     branches: [
       branch("AgentBoard", "feat/v2-sesiones", 14, 38.6, 6, 0, "active"),

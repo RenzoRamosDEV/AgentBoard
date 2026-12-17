@@ -13,7 +13,7 @@ const SEP: char = '\x1f';
 pub(super) const BATCH: usize = 200;
 const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
 /// Filas de `commitsLatest`.
-pub(super) const LATEST: usize = 50;
+pub(super) const LATEST: usize = 15;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 /// Ramas locales y `origin/HEAD` (con la rama a la que apunta) en un solo proceso.

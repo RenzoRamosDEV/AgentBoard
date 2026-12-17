@@ -407,7 +407,10 @@ fn la_cache_sirve_a_los_periodos_que_empiezan_despues_de_lo_leido_y_relee_con_lo
         assert_eq!(git.calls().len(), before, "{days} días");
     }
     fast(&w, &git, &from(365), 2, Some(&cache));
-    assert!(git.calls().len() > before, "365 días empiezan antes de lo leído");
+    assert!(
+        git.calls().len() > before,
+        "365 días empiezan antes de lo leído"
+    );
 }
 
 #[test]

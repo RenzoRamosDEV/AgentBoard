@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type SessionDetail as Detail, type SessionRow, type TurnRow } from "../../lib/api";
 import { activityLabel, fmt, modelName } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { retryQuery, useQuery } from "../../lib/query";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Monogram } from "../../components/controls";
@@ -60,7 +60,7 @@ const turnColumns = (): Column<TurnRow>[] => [
     render: (r) => (
       <span className="mono">
         {r.tools.map(([tool, n]) => `${tool} ×${n}`).join(", ") || "—"}
-        {r.toolErrors > 0 && <span className="text-error"> · {t("{n} errores", { n: r.toolErrors })}</span>}
+        {r.toolErrors > 0 && <span className="text-error"> · {tn(r.toolErrors, "{n} error", "{n} errores")}</span>}
       </span>
     ),
   },

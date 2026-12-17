@@ -3,7 +3,7 @@ import type { ContributionDay } from "../../lib/api";
 import { dayLabels, monthLabels, weeks as buildWeeks } from "../../lib/calendar";
 import { contribLevel } from "../../lib/chart";
 import { fmt } from "../../lib/format";
-import { t, type Lang } from "../../lib/i18n";
+import { t, tn, type Lang } from "../../lib/i18n";
 import { HeatLegend } from "./HeatLegend";
 
 const MOVES: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 7, ArrowLeft: -7 };
@@ -20,7 +20,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
   const refs = useRef<(HTMLSpanElement | null)[]>([]);
   const label = (i: number) => {
     const c = cells[i];
-    return c.count === null ? "" : t("{n} contribuciones el {fecha}", { n: fmt.int(c.count), fecha: fmt.date(localDate(c.date)) });
+    return c.count === null ? "" : tn(c.count, "{n} contribución el {fecha}", "{n} contribuciones el {fecha}", { n: fmt.int(c.count), fecha: fmt.date(localDate(c.date)) });
   };
   const onKey = (e: KeyboardEvent, i: number) => {
     const d = MOVES[e.key];

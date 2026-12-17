@@ -85,6 +85,18 @@ export function t(key: string, vars?: Record<string, string | number>): string {
   return s;
 }
 
+const pluralRules: Partial<Record<Lang, Intl.PluralRules>> = {};
+
+/**
+ * `t` con singular y plural: elige `one` u `other` según `count` y las reglas del idioma activo
+ * (en francés el 0 también va en singular) y sustituye `{n}` por `count`, salvo que `vars` traiga
+ * su propio `n` ya formateado (p. ej. `fmt.int(count)`). Las dos formas son claves en español.
+ */
+export function tn(count: number, one: string, other: string, vars?: Record<string, string | number>): string {
+  const rules = (pluralRules[current] ??= new Intl.PluralRules(LOCALES[current]));
+  return t(rules.select(count) === "one" ? one : other, { n: count, ...vars });
+}
+
 export const LangContext = createContext<Lang>("es");
 
 /** `t` que fuerza el rerender al cambiar el idioma (el contexto solo sirve como señal). */

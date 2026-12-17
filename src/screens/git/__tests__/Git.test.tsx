@@ -153,7 +153,7 @@ describe("Git", () => {
   it("repos omitidos con la lista en el tooltip", async () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });
-    const note = await screen.findByText("1 repositorios no se pudieron leer");
+    const note = await screen.findByText("1 repositorio no se pudo leer");
     expect(note.getAttribute("title")).toBe("roto: no es un repo");
   });
 
@@ -168,7 +168,7 @@ describe("Git", () => {
   it("sin repos pendientes no hay aviso de resultados parciales", async () => {
     backend({ get_git_overview: () => ({ ...full(), unread: [] }) });
     renderScreen(Git, { settings: WITH_USER });
-    await screen.findByText("1 repositorios no se pudieron leer");
+    await screen.findByText("1 repositorio no se pudo leer");
     expect(screen.queryByText(/Resultados parciales/)).toBeNull();
   });
 

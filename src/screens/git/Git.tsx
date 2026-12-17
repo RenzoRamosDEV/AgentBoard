@@ -1,7 +1,7 @@
 import { api, type BranchStatus, type GitBranchRow, type GitCommitRow, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
-import { msg, t } from "../../lib/i18n";
+import { msg, t, tn } from "../../lib/i18n";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets } from "../../lib/series";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
@@ -104,15 +104,15 @@ function GitData() {
         id="git"
         meta={
           <>
-            <div>{`${periodText(period)}${g ? ` · ${t("{n} repositorios locales", { n: g.repos })}` : ""}`}</div>
+            <div>{`${periodText(period)}${g ? ` · ${tn(g.repos, "{n} repositorio local", "{n} repositorios locales")}` : ""}`}</div>
             {g && g.skipped.length > 0 && (
               <div className="warn-text" title={g.skipped.map((s) => `${s.project}: ${s.reason}`).join("\n")}>
-                {t("{n} repositorios no se pudieron leer", { n: g.skipped.length })}
+                {tn(g.skipped.length, "{n} repositorio no se pudo leer", "{n} repositorios no se pudieron leer")}
               </div>
             )}
             {g?.unread && g.unread.length > 0 && (
               <div className="warn-text" title={g.unread.join("\n")}>
-                {t("Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: g.unread.length })}
+                {tn(g.unread.length, "Resultados parciales: {n} repositorio sin leer por falta de tiempo", "Resultados parciales: {n} repositorios sin leer por falta de tiempo")}
               </div>
             )}
           </>

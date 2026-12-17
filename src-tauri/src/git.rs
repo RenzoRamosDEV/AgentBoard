@@ -643,11 +643,11 @@ pub(crate) fn readable_fake(root: &str) -> FakeGit {
     repo::fake::readable(FakeGit::default(), root)
 }
 
-/// `readable_fake` que además responde al `log` del periodo de `filter`.
+/// `readable_fake` que además responde al `log` de cualquier periodo: con caché se lee una
+/// ventana más ancha que la del filtro.
 #[cfg(test)]
-pub(crate) fn readable_fake_for(root: &str, filter: &Filter) -> FakeGit {
-    let log = repo::log_args(filter);
-    readable_fake(root).with(root, &repo::fake::strs(&log), Ok(String::new()))
+pub(crate) fn readable_fake_for(root: &str, _filter: &Filter) -> FakeGit {
+    readable_fake(root).with_prefix(root, &["log", "--branches"], Ok(String::new()))
 }
 
 #[cfg(test)]

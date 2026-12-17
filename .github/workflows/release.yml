@@ -138,7 +138,7 @@ jobs:
           bash scripts/build-mcp-sidecar.sh ${{ matrix.sidecar }}
       # Firma los paquetes del updater (.sig) con la clave privada del secret; sin ella falla la build.
       # Su latest.json no se usa: apuntaría a los nombres de antes del renombrado. Lo genera `publish`.
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

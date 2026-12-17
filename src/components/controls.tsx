@@ -15,7 +15,7 @@ export function Kpi(p: {
   asterisk?: string;
 }) {
   return (
-    <div className="kpi">
+    <div className={`kpi ${p.highlight ? "kpi-money" : ""}`}>
       <span className="kpi-label">{p.label}</span>
       <span className="kpi-row">
         <span className={`kpi-value ${p.large ? "kpi-value-lg" : ""} ${p.highlight ? "kpi-value-accent" : ""}`}>{p.value}</span>

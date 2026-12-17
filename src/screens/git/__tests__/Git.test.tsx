@@ -136,7 +136,7 @@ describe("Git", () => {
     renderScreen(Git, { settings: WITH_USER });
     const card = (await screen.findByRole("heading", { name: "Ramas" })).closest("section")!;
     expect(within(card).getAllByText("Fusionada")[0].className).toContain("chip-success");
-    expect(within(card).getAllByText("Activa")[0].className).toContain("chip-accent");
+    expect(within(card).getAllByText("Activa")[0].className).toContain("chip-info");
     expect(within(card).getAllByText("Abandonada")[0].className).toContain("chip-neutral");
   });
 

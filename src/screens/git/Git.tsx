@@ -14,7 +14,7 @@ import type { ScreenProps } from "../../app/App";
 import { periodText, ScreenHeader } from "../common";
 
 const STATUS: Record<BranchStatus, { label: string; tone: Tone }> = {
-  active: { label: msg("Activa"), tone: "accent" },
+  active: { label: msg("Activa"), tone: "info" },
   merged: { label: msg("Fusionada"), tone: "success" },
   abandoned: { label: msg("Abandonada"), tone: "neutral" },
 };

@@ -955,7 +955,7 @@ fn ventanas_de_coste_en_sus_limites() {
 }
 
 #[test]
-fn como_mucho_50_commits_por_fecha_y_hash_con_una_sola_lectura_de_padres() {
+fn el_informe_muestra_50_commits_y_lee_las_fechas_de_todos_los_padres_en_una_sola_lectura() {
     let w = World::new();
     let root = w.root("atlas");
     w.active_project(1, "atlas", &root);
@@ -976,7 +976,8 @@ fn como_mucho_50_commits_por_fecha_y_hash_con_una_sola_lectura_de_padres() {
     assert_eq!(o.commits_latest[0].short_hash, &hashes[58][..7]);
     let lookups = parent_lookups(&git);
     assert_eq!(lookups.len(), 1);
-    assert_eq!(lookups[0].len(), PARENTS.len() + 50);
+    // Los padres de los 60 commits, no solo de los 50 mostrados: sirven a cualquier subperiodo.
+    assert_eq!(lookups[0].len(), PARENTS.len() + 60);
 }
 
 #[test]

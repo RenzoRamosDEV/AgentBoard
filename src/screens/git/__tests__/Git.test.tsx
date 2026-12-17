@@ -131,6 +131,50 @@ describe("Git", () => {
     await vi.waitFor(() => expect(requests).toBe(1));
   });
 
+  it("al abrir la app pinta el último resumen guardado mientras pide el actual y lo avisa", async () => {
+    backend({ get_git_overview: full });
+    const first = renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Commits del periodo", { selector: ".kpi-label" });
+    first.unmount();
+    queryStore.clear();
+    expect(localStorage.getItem("agentboard.git.last")).toBeTruthy();
+    let requests = 0;
+    backend({
+      get_git_overview: () => {
+        requests++;
+        return new Promise(() => {});
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText("Commits del periodo", { selector: ".kpi-label" })).toBeTruthy();
+    expect(screen.getByText("Actualizando…")).toBeTruthy();
+    await vi.waitFor(() => expect(requests).toBe(1));
+  });
+
+  it("si falla la petición no se queda con el resumen guardado: ofrece reintentar", async () => {
+    backend({ get_git_overview: full });
+    const first = renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Commits del periodo", { selector: ".kpi-label" });
+    first.unmount();
+    queryStore.clear();
+    backend({
+      get_git_overview: () => {
+        throw "boom";
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText(/boom/)).toBeTruthy();
+    expect(screen.queryByText("Actualizando…")).toBeNull();
+  });
+
+  it("un resumen guardado dañado se ignora", async () => {
+    localStorage.setItem("agentboard.git.last", "{ no es json");
+    backend({ get_git_overview: () => new Promise(() => {}) });
+    const { container } = renderScreen(Git, { settings: WITH_USER });
+    await Promise.resolve();
+    expect(container.querySelector(".skeleton")).toBeTruthy();
+  });
+
   it("ramas con chips de estado", async () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });

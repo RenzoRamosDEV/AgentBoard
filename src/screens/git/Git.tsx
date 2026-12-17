@@ -1,8 +1,10 @@
+import { useEffect, useMemo } from "react";
 import { api, type BranchStatus, type GitBranchRow, type GitCommitRow, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
 import { msg, t } from "../../lib/i18n";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
+import { lastGitKey, loadLastGit, saveLastGit } from "../../lib/lastGit";
 import { buckets } from "../../lib/series";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Kpi, type Tone } from "../../components/controls";
@@ -96,7 +98,16 @@ function GitData() {
   const { filter, period } = useFilter();
   const key = filterKey(filter);
   const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter));
-  const g = snap.data;
+  // Al abrir la app la caché de consultas está vacía y leer los repos tarda: mientras llega la
+  // respuesta se pinta el último resumen recibido para esta misma petición.
+  const shape = lastGitKey(period, filter);
+  const stored = useMemo(() => loadLastGit(shape), [shape]);
+  const fresh = snap.data;
+  useEffect(() => {
+    if (fresh) saveLastGit(shape, fresh);
+  }, [fresh, shape]);
+  const g = fresh ?? (snap.error ? undefined : (stored ?? undefined));
+  const updating = !fresh && g !== undefined;
   const canWiden = period.kind !== "90d" && period.kind !== "all";
   return (
     <>
@@ -105,6 +116,7 @@ function GitData() {
         meta={
           <>
             <div>{`${periodText(period)}${g ? ` · ${t("{n} repositorios locales", { n: g.repos })}` : ""}`}</div>
+            {updating && <div className="faint">{t("Actualizando…")}</div>}
             {g && g.skipped.length > 0 && (
               <div className="warn-text" title={g.skipped.map((s) => `${s.project}: ${s.reason}`).join("\n")}>
                 {t("{n} repositorios no se pudieron leer", { n: g.skipped.length })}

@@ -13,6 +13,7 @@ import { ScreenHeader } from "../common";
 import type { ThemeId } from "../../lib/accent";
 import { Appearance } from "./Appearance";
 import { GithubAccountSection } from "./GithubAccountSection";
+import { SettingsTransfer } from "./SettingsTransfer";
 import { SourcesStatusSection } from "./SourcesStatusSection";
 
 const SECTIONS = [
@@ -22,6 +23,7 @@ const SECTIONS = [
   { id: "fuentes", title: msg("Estado de las fuentes") },
   { id: "github", title: msg("Cuenta de GitHub") },
   { id: "presupuesto", title: msg("Presupuesto") },
+  { id: "copia", title: msg("Copia de ajustes") },
   { id: "acerca", title: msg("Acerca de") },
 ];
 
@@ -235,6 +237,9 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
           </Section>
           <Section id="presupuesto" title="Presupuesto">
             <Budget settings={settings} save={save} />
+          </Section>
+          <Section id="copia" title="Copia de ajustes">
+            <SettingsTransfer settings={settings} save={save} />
           </Section>
           <Section id="acerca" title="Acerca de">
             <About />

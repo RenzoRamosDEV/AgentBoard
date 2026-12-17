@@ -22,11 +22,11 @@ afterEach(() => {
 const section = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
 
 describe("Ajustes", () => {
-  it("índice con las siete secciones", () => {
+  it("índice con las ocho secciones", () => {
     backend();
     renderScreen(Settings, { settings: saved });
     const index = screen.getByRole("navigation", { name: "Secciones de ajustes" });
-    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Acerca de"]);
+    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Copia de ajustes", "Acerca de"]);
   });
 
   describe("Apariencia: tema", () => {
@@ -379,6 +379,81 @@ describe("Ajustes", () => {
       const { saveSettings } = renderScreen(Settings, { settings: saved });
       fireEvent.click(within(section("Presupuesto")).getByRole("switch", { name: "Avisar al llegar al 80%" }));
       await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ alertAt80: false }));
+    });
+  });
+
+  describe("Copia de ajustes", () => {
+    const file = (settings: Record<string, unknown>) => JSON.stringify({ format: "agentboard-settings", version: 1, settings });
+    const box = () => within(section("Copia de ajustes"));
+    const paste = (text: string) => {
+      fireEvent.change(box().getByLabelText("Contenido del archivo de ajustes"), { target: { value: text } });
+      fireEvent.click(box().getByRole("button", { name: "Revisar" }));
+    };
+
+    it("copia un JSON sin GitHub, caché ni presupuestos por proyecto", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      backend();
+      renderScreen(Settings, { settings: { ...saved, githubUser: "octocat", githubEmails: ["yo@x.com"] } });
+      fireEvent.click(box().getByRole("button", { name: "Copiar ajustes" }));
+      expect(await box().findByText("Ajustes copiados")).toBeTruthy();
+      const out = JSON.parse(writeText.mock.calls[0][0] as string);
+      expect(out.format).toBe("agentboard-settings");
+      expect(out.settings.monthlyBudget).toBe(250);
+      expect(out.settings.budgets).toEqual([]);
+      expect(JSON.stringify(out)).not.toMatch(/octocat|yo@x.com|memoryOnly|keepHistory/);
+    });
+
+    it("con el interruptor incluye los presupuestos por proyecto", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      backend();
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(box().getByRole("switch", { name: /Incluir presupuestos por proyecto/ }));
+      fireEvent.click(box().getByRole("button", { name: "Copiar ajustes" }));
+      await box().findByText("Ajustes copiados");
+      expect(JSON.parse(writeText.mock.calls[0][0] as string).settings.budgets).toEqual(saved.budgets);
+    });
+
+    it("un archivo inválido muestra el error y no abre la vista previa ni guarda", () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      paste(file({ language: "de" }));
+      expect(box().getByRole("alert").textContent).toBe("El valor de «language» no es válido.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("vista previa y aplicación: conserva los presupuestos por proyecto de este equipo", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      paste(file({ language: "en", monthlyBudget: 90, budgets: [{ kind: "project", key: "/otro/p", label: "p", monthly: 5 }, { kind: "agent", key: "codex", label: "Codex", monthly: 20 }] }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      expect(within(dialog).getByText("$90.00")).toBeTruthy();
+      expect(saveSettings).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Importar" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ language: "en", monthlyBudget: 90, budgets: [saved.budgets[0], { kind: "agent", key: "codex", label: "Codex", monthly: 20 }] }));
+      expect(await box().findByText("Ajustes importados")).toBeTruthy();
+    });
+
+    it("con el interruptor aplica también los presupuestos por proyecto del archivo", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const projectBudget = { kind: "project", key: "/otro/p", label: "p", monthly: 5 };
+      paste(file({ budgets: [projectBudget] }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      fireEvent.click(within(dialog).getByRole("switch", { name: /Aplicar también los presupuestos por proyecto/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Importar" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ budgets: [projectBudget] }));
+    });
+
+    it("cancelar la vista previa no guarda nada", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      paste(file({ language: "en" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(saveSettings).not.toHaveBeenCalled();
     });
   });
 

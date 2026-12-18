@@ -241,6 +241,55 @@ describe("Git", () => {
     expect(calls).toBe(2);
   });
 
+  describe("pasadas para completar los repos sin leer", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(NOW);
+    });
+    const pass = () => act(() => vi.advanceTimersByTimeAsync(1500));
+    const overviewCalls = (calls: { cmd: string }[]) => calls.filter((c) => c.cmd === "get_git_overview").length;
+
+    it("tras 20 pasadas sin completar deja de pedir y avisa de resultados parciales", async () => {
+      const calls = backend({ get_git_overview: () => ({ ...full(), unread: ["enorme"] }) });
+      renderScreen(Git, { settings: WITH_USER });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      for (let i = 0; i < 19; i++) await pass();
+      expect(overviewCalls(calls)).toBe(20);
+      expect(screen.getByText("Leyendo 1 repositorio más…")).toBeTruthy();
+      await pass();
+      expect(overviewCalls(calls)).toBe(21);
+      expect(screen.getByText("Resultados parciales: 1 repositorio sin leer por falta de tiempo")).toBeTruthy();
+      expect(screen.queryByText(/Leyendo/)).toBeNull();
+      for (let i = 0; i < 3; i++) await pass();
+      expect(overviewCalls(calls)).toBe(21);
+    });
+
+    it("al desmontar la pantalla no queda ninguna pasada pendiente", async () => {
+      const calls = backend({ get_git_overview: () => ({ ...full(), unread: ["enorme"] }) });
+      const { unmount } = renderScreen(Git, { settings: WITH_USER });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("Leyendo 1 repositorio más…")).toBeTruthy();
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      for (let i = 0; i < 3; i++) await pass();
+      expect(overviewCalls(calls)).toBe(1);
+    });
+
+    it("al cambiar de periodo el recuento de pasadas vuelve a empezar", async () => {
+      const calls = backend({ get_git_overview: () => ({ ...full(), unread: ["enorme"] }) });
+      renderScreen(Git, { settings: WITH_USER });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      for (let i = 0; i < 20; i++) await pass();
+      expect(screen.getByText(/Resultados parciales/)).toBeTruthy();
+      act(() => filterStore.setPeriod({ kind: "7d" }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("Leyendo 1 repositorio más…")).toBeTruthy();
+      const before = overviewCalls(calls);
+      await pass();
+      expect(overviewCalls(calls)).toBe(before + 1);
+    });
+  });
+
   it("los recuentos de repos llevan separador de miles", async () => {
     const many = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
     backend({

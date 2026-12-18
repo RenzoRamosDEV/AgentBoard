@@ -9,10 +9,19 @@ describe("modelName", () => {
     expect(modelName("claude-fable-5-1")).toBe("Fable 5.1");
     expect(modelName("claude-haiku-4-5")).toBe("Haiku 4.5");
   });
-  it("deja intactos los demás", () => {
-    expect(modelName("gpt-5-codex")).toBe("gpt-5-codex");
-    expect(modelName("gemini-2.5-pro")).toBe("gemini-2.5-pro");
+  it("pone nombre legible a otras familias conocidas", () => {
+    expect(modelName("gpt-5-codex")).toBe("GPT-5 Codex");
+    expect(modelName("gpt-4.1-mini")).toBe("GPT-4.1 Mini");
+    expect(modelName("gemini-2.5-pro")).toBe("Gemini 2.5 Pro");
+    expect(modelName("gemini-3.1-pro-preview")).toBe("Gemini 3.1 Pro Preview");
+    expect(modelName("deepseek-v3")).toBe("DeepSeek V3");
+    expect(modelName("glm-5.2")).toBe("GLM 5.2");
+  });
+  it("deja intactos los desconocidos", () => {
     expect(modelName("big-pickle")).toBe("big-pickle");
+    expect(modelName("modelo-local")).toBe("modelo-local");
+    expect(modelName("openai/gpt-5")).toBe("openai/gpt-5");
+    expect(modelName("gpt")).toBe("gpt");
   });
 });
 

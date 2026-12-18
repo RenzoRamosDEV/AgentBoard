@@ -221,7 +221,7 @@
 .kpi-value { font-size: var(--fs-kpi); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
 .kpi-value-lg { font-size: var(--fs-kpi-lg); }
 .kpi-value-accent { color: var(--accent); }
-.kpi-asterisk { color: var(--warning); font-weight: 600; cursor: help; }
+.kpi-partial { align-self: center; padding: 1px 6px; border-radius: 999px; font-size: var(--fs-label); font-weight: 500; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); cursor: help; }
 .kpi-sub { font-size: var(--fs-label); color: var(--text-label); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .kpi-sub .delta { display: inline-flex; align-items: center; gap: 3px; }
 .kpi-sub-strong { color: var(--text-secondary); }
@@ -664,8 +664,9 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 @media (max-width: 900px) { .settings { grid-template-columns: 1fr; } .settings-index { position: static; flex-direction: row; flex-wrap: wrap; } }
 .overview-layout { display: flex; flex-direction: column; gap: var(--space-4); }
 .overview-main, .gh-panel { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-@media (min-width: 1280px) {
-  .overview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+/* El panel de GitHub va al lado solo con sitio de sobra: el coste es lo principal del Resumen. */
+@media (min-width: 1440px) {
+  .overview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
   .overview-main { grid-column: 1; grid-row: 1; }
   .gh-panel { grid-column: 2; grid-row: 1; position: sticky; top: 72px; }
 }

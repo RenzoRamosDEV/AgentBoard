@@ -27,7 +27,7 @@ function Facts({ s }: { s: SessionRow }) {
     ],
     [t("Proyecto"), s.project ?? t("(sin proyecto)")],
     [t("Rama"), s.branch ?? "—"],
-    [t("Modelo"), s.model ? modelName(s.model) : "—"],
+    [t("Modelo"), s.model ? <span title={s.model}>{modelName(s.model)}</span> : "—"],
     [t("Inicio · fin"), `${fmt.dateTime(s.startedAt)} · ${fmt.time(s.endedAt)}`],
     [t("Duración"), fmt.duration(s.endedAt - s.startedAt)],
     [t("Coste"), <span className="accent" key="c">{fmt.usd(s.costUsd)}</span>],

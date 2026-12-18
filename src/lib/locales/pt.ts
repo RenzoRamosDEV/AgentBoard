@@ -414,6 +414,7 @@ export default {
   "Conectar con GitHub": "Conectar com o GitHub",
   "Escribe este código en GitHub para autorizar AgentBoard:": "Digite este código no GitHub para autorizar o AgentBoard:",
   "Copiar": "Copiar",
+  "parcial": "parcial",
   "Local · {n} archivo": "Local · {n} arquivo",
   "{n} contribución el {fecha}": "{n} contribuição em {fecha}",
   "Cifras parciales: el total no incluye {llamadas} de {modelos}, que no tiene precio conocido.": "Valores parciais: o total não inclui {llamadas} de {modelos}, que não tem preço conhecido.",

@@ -65,7 +65,7 @@ describe("Gasto diario", () => {
     const legend = async () => [...(await screen.findByRole("img", { name: "Coste por día" })).closest(".card")!.querySelectorAll(".legend-item")].map((x) => x.textContent);
     expect(await legend()).toContain("Claude Code");
     fireEvent.click(screen.getByRole("radio", { name: "Modelo" }));
-    expect(await legend()).toContain("gpt-5-codex");
+    expect(await legend()).toContain("GPT-5 Codex");
   });
 
   it("coste por día como áreas apiladas, sin barras", async () => {

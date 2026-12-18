@@ -86,8 +86,8 @@ export function Partial({ unpriced, nav }: { unpriced: string[] | undefined; nav
   return info ? <PartialNotice calls={info.calls} models={info.models} onReview={() => nav.go("pricing")} /> : null;
 }
 
-/** Explicación del asterisco del gasto total con modelos sin precio. */
-export const partialAsterisk = (unpriced: string[] | undefined) => (unpriced?.length ? t("No incluye las llamadas de modelos sin precio conocido") : undefined);
+/** Explicación de la etiqueta «parcial» del gasto total con modelos sin precio. */
+export const partialNote = (unpriced: string[] | undefined) => (unpriced?.length ? t("No incluye las llamadas de modelos sin precio conocido") : undefined);
 
 /** Barra apilada de los 6 modelos de más gasto y el resto, con su lista. */
 export function ModelsShare({ rows, footer }: { rows: BreakdownRow[]; footer: (total: number) => string }) {

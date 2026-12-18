@@ -16,7 +16,7 @@ import { Kpi, Monogram } from "../../components/controls";
 import { HBars, ProgressBar, Sparkline, StackedArea } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
-import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+import { Partial, partialNote, ScreenHeader, useDashboard } from "../common";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["summary", "agents", "hourly", "dailyByAgent", "month", "projects", "prev"] as const;
@@ -63,7 +63,7 @@ function Kpis({ d, prev, period }: { d: Summary; prev: Summary | null; period: P
   const activeHours = d.burnRateUsdH > 0 ? d.costUsd / d.burnRateUsdH : 0;
   return (
     <div className="kpis kpis-3">
-      <Kpi large highlight label={t("Gasto total")} value={fmt.usd(d.costUsd)} asterisk={partialAsterisk(d.unpricedModels)} sub={<SpendVsPrevious cur={d.costUsd} prev={prev} period={period} />} />
+      <Kpi large highlight label={t("Gasto total")} value={fmt.usd(d.costUsd)} partial={partialNote(d.unpricedModels)} sub={<SpendVsPrevious cur={d.costUsd} prev={prev} period={period} />} />
       <Kpi large label={t("Ritmo de gasto")} value={<>{fmt.usd(d.burnRateUsdH)}{unit(" /h")}</>} sub={t("{n} h activas", { n: activeHours.toFixed(1) })} />
       <Kpi large label={t("Sesiones")} value={fmt.int(d.sessions)} sub={t("{x} de media por sesión", { x: fmt.usd(perSession) })} />
       <Kpi label={t("Llamadas al modelo")} value={fmt.int(d.calls)} sub={t("{x} de media por llamada", { x: fmt.usd3(perCall) })} />

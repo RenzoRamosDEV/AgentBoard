@@ -25,10 +25,25 @@ describe("Kpi", () => {
     expect(screen.queryByText(/▲|▼/, { selector: ".delta-neutral" })).toBeNull();
   });
 
-  it("cifra parcial: etiqueta «parcial» visible con su explicación", () => {
-    render(<Kpi label="Gasto total" value="$5.00" asterisk="No incluye modelos sin precio" />);
-    const mark = screen.getByText("parcial");
-    expect(mark.getAttribute("title")).toBe("No incluye modelos sin precio");
+  it("cifra parcial: etiqueta «parcial» visible, explicación en el tooltip y para el lector de pantalla", () => {
+    const { container } = render(<Kpi label="Gasto total" value="$5.00" partial="No incluye modelos sin precio" />);
+    const badge = container.querySelector(".kpi-partial")!;
+    expect(badge.getAttribute("title")).toBe("No incluye modelos sin precio");
+    // Lo que anuncia el lector de pantalla: todo el texto de la etiqueta.
+    expect(badge.textContent).toBe("parcial: No incluye modelos sin precio");
+    // Lo que se ve: el texto fuera de lo oculto visualmente.
+    const hidden = badge.querySelector(".sr-only")!;
+    expect(hidden.textContent).toBe(": No incluye modelos sin precio");
+    expect(badge.textContent!.replace(hidden.textContent!, "")).toBe("parcial");
+  });
+
+  it.each([
+    ["sin la prop", undefined],
+    ["con cadena vacía", ""],
+  ])("cifra completa (%s): sin etiqueta «parcial»", (_caso, partial) => {
+    const { container } = render(<Kpi label="Gasto total" value="$5.00" partial={partial} />);
+    expect(container.querySelector(".kpi-partial")).toBeNull();
+    expect(container.textContent).not.toContain("parcial");
   });
 });
 

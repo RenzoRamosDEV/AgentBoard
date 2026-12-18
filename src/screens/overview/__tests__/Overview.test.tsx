@@ -30,14 +30,14 @@ describe("Resumen", () => {
     expect(nav.openSettings).toHaveBeenCalledWith("github");
   });
 
-  it("seis KPIs en orden con el gasto en acento y asterisco por modelos sin precio", async () => {
+  it("seis KPIs en orden con el gasto en acento y etiqueta «parcial» por modelos sin precio", async () => {
     backend();
     renderScreen(Overview);
     const kpis = await screen.findAllByText(/^(Gasto total|Ritmo de gasto|Sesiones|Llamadas al modelo|Tokens|Acierto de caché)$/, { selector: ".kpi-label" });
     expect(kpis.map((k) => k.textContent)).toEqual(["Gasto total", "Ritmo de gasto", "Sesiones", "Llamadas al modelo", "Tokens", "Acierto de caché"]);
     const total = kpis[0].closest(".kpi")!;
     expect(total.querySelector(".kpi-value-accent")!.textContent).toBe("$56.00");
-    expect(total.querySelector(".kpi-partial")?.textContent).toBe("parcial");
+    expect(total.querySelector(".kpi-partial")?.textContent).toBe("parcial: No incluye las llamadas de modelos sin precio conocido");
     expect(screen.getByText(/Ahorro gracias a la caché/)).toBeTruthy();
   });
 

@@ -12,17 +12,19 @@ export function Kpi(p: {
   highlight?: boolean;
   /** 28 px (Resumen) en vez de 24. */
   large?: boolean;
-  /** Cifra parcial: se marca con «parcial» junto al valor y esto lo explica en el tooltip. */
-  asterisk?: string;
+  /** Cifra parcial: se marca con «parcial» junto al valor y esto lo explica en el tooltip y al lector de pantalla. */
+  partial?: string;
 }) {
   return (
     <div className="kpi">
       <span className="kpi-label">{p.label}</span>
       <span className="kpi-row">
         <span className={`kpi-value ${p.large ? "kpi-value-lg" : ""} ${p.highlight ? "kpi-value-accent" : ""}`}>{p.value}</span>
-        {p.asterisk && (
-          <span className="kpi-partial" title={p.asterisk}>
+        {p.partial && (
+          <span className="kpi-partial" title={p.partial}>
             {t("parcial")}
+            {/* El title no lo anuncian todos los lectores de pantalla. */}
+            <span className="sr-only">: {p.partial}</span>
           </span>
         )}
         {p.delta && <span className={`delta delta-${p.delta.tone}`}>{p.delta.text}</span>}

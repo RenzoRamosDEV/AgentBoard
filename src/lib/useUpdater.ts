@@ -15,5 +15,5 @@ export function useUpdater() {
   useEffect(() => {
     if (updatesEnabled(import.meta.env.DEV, window)) void updater.start();
   }, []);
-  return { state, install: updater.install, dismiss: updater.dismiss };
+  return { state, install: updater.install, dismiss: updater.dismiss, retry: updater.retry };
 }

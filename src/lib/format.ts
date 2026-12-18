@@ -101,8 +101,24 @@ export const paletteColor = (index: number) => `var(--palette-${(index % 8) + 1}
 export const activityLabel = (key: string) => ACTIVITIES[key]?.label ?? key;
 export const activityColor = (key: string) => ACTIVITIES[key]?.color ?? "var(--act-general)";
 
-/** `claude-opus-5-5` → `Opus 5.5`; otros modelos tal cual. */
+/** Familias de otros proveedores y cómo se escriben. */
+const FAMILIES: Record<string, string> = { gpt: "GPT", gemini: "Gemini", deepseek: "DeepSeek", glm: "GLM", grok: "Grok", qwen: "Qwen", kimi: "Kimi", mistral: "Mistral", codestral: "Codestral", llama: "Llama" };
+
+/** Palabra de un identificador de modelo: versiones (`v3`, `k2`) en mayúscula y el resto capitalizado. */
+const word = (w: string) => (/^[a-z]\d/.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1));
+
+/**
+ * Nombre legible de un modelo: `claude-opus-5-5` → `Opus 5.5`, `gpt-5-codex` → `GPT-5 Codex`,
+ * `gemini-2.5-pro` → `Gemini 2.5 Pro`, `deepseek-v3` → `DeepSeek V3`. Lo que no reconoce, tal cual.
+ */
 export function modelName(id: string): string {
+  const other = id.match(/^([a-z]+)-(.+)$/);
+  if (other && FAMILIES[other[1]] && /^[a-z0-9.-]+$/.test(other[2])) {
+    const [first, ...rest] = other[2].split("-");
+    // OpenAI escribe la versión unida con guion: GPT-5, GPT-4.1.
+    const head = other[1] === "gpt" && /^\d/.test(first) ? `GPT-${first}` : `${FAMILIES[other[1]]} ${word(first)}`;
+    return [head, ...rest.map(word)].join(" ");
+  }
   const m = id.match(/^claude-(?:(\d+)-(\d+)-)?([a-z]+)(?:-(\d+))?(?:-(\d+))?$/);
   if (!m) return id;
   const [, oldMajor, oldMinor, family, major, minor] = m;

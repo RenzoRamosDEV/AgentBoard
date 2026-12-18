@@ -40,6 +40,44 @@ describe("axisScale", () => {
     expect(axisScale(0, { integer: true })).toEqual({ max: 1, ticks: [0, 1] });
     expect(axisScale(-3).max).toBe(1);
   });
+
+  describe("con un número fijo de tramos", () => {
+    it.each([
+      // múltiplo exacto: el paso justo
+      [15, 3, [0, 5, 10, 15]],
+      // un pelo por encima del múltiplo: el siguiente paso redondo
+      [15.01, 3, [0, 10, 20, 30]],
+      [4, 4, [0, 1, 2, 3, 4]],
+      [4.2, 4, [0, 2, 4, 6, 8]],
+      // un solo tramo
+      [7, 1, [0, 10]],
+      // valores diminutos
+      [0.003, 3, [0, 0.001, 0.002, 0.003]],
+      // sin datos: como si el valor fuera 1
+      [0, 2, [0, 0.5, 1]],
+      [-3, 2, [0, 0.5, 1]],
+    ])("axisScale(%s, { intervals: %s }) → %j", (v, intervals, ticks) => {
+      expect(axisScale(v, { intervals })).toEqual({ max: ticks[ticks.length - 1], ticks });
+    });
+
+    it("siempre tantos tramos como se piden y el valor dentro del eje", () => {
+      for (const intervals of [1, 2, 3, 5, 6, 7, 10])
+        for (const v of [0.07, 1, 3.3, 9.99, 42, 1234.5]) {
+          const { max, ticks } = axisScale(v, { intervals });
+          expect(ticks).toHaveLength(intervals + 1);
+          expect(max).toBeGreaterThanOrEqual(v);
+        }
+    });
+
+    it("un número de tramos no válido cuenta como un tramo", () => {
+      expect(axisScale(7, { intervals: 0 })).toEqual({ max: 10, ticks: [0, 10] });
+      expect(axisScale(7, { intervals: Number.NaN })).toEqual({ max: 10, ticks: [0, 10] });
+    });
+
+    it("con tramos fraccionarios se queda con la parte entera", () => {
+      expect(axisScale(15, { intervals: 3.9 })).toEqual({ max: 15, ticks: [0, 5, 10, 15] });
+    });
+  });
 });
 
 describe("barGap", () => {

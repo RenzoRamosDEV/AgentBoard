@@ -75,7 +75,8 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
   const bar = slotBar(slot, Math.min(barGap(n), slot / 3));
   // Las barras son conteos (commits): marcas enteras.
   const { max: maxBar, ticks: barTicks } = axisScale(Math.max(0, ...p.bars), { integer: true });
-  const { max: maxLine, ticks: lineTicks } = axisScale(Math.max(0, ...p.line));
+  // Mismos tramos que las barras: las etiquetas de la derecha caen sobre la cuadrícula.
+  const { max: maxLine, ticks: lineTicks } = axisScale(Math.max(0, ...p.line), { intervals: barTicks.length - 1 });
   const yb = (v: number) => top + plotH - (v / maxBar) * plotH;
   const yl = (v: number) => top + plotH - (v / maxLine) * plotH;
   const cx = (i: number) => AXIS_LEFT + i * slot + slot / 2;

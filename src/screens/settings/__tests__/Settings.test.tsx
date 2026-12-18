@@ -9,10 +9,25 @@ import { queryStore } from "../../../lib/query";
 import { accentSet } from "../../../lib/accent";
 import { emit } from "@tauri-apps/api/event";
 import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
+import type { UpdaterState } from "../../../lib/updater";
+import { fmt } from "../../../lib/format";
+
+/** Sustituto del hook de actualizaciones: cada prueba fija el estado y comprueba las acciones pulsadas. */
+const updater = vi.hoisted(() => ({
+  state: { status: "idle" } as UpdaterState,
+  install: vi.fn(),
+  dismiss: vi.fn(),
+  retry: vi.fn(),
+}));
+vi.mock("../../../lib/useUpdater", () => ({ useUpdater: () => updater }));
 
 const saved: S = { ...SETTINGS, monthlyBudget: 250, budgets: [{ kind: "project", key: "/w/atlas-api", label: "atlas-api", monthly: 40 }], alertAt100: false, trayShowsToday: true };
 
-beforeEach(() => resetAll());
+beforeEach(() => {
+  resetAll();
+  updater.state = { status: "idle" };
+  vi.clearAllMocks();
+});
 afterEach(() => {
   vi.useRealTimers();
   document.documentElement.removeAttribute("style");
@@ -656,12 +671,85 @@ describe("Ajustes", () => {
   });
 
   describe("Acerca de", () => {
-    it("versión instalada y estado de actualización", async () => {
-      backend({ "plugin:app|version": () => "2.3.1" });
+    const about = async (state: UpdaterState) => {
+      updater.state = state;
+      backend({ "plugin:app|version": () => "2.0.9" });
       renderScreen(Settings, { settings: saved });
       const s = section("Acerca de");
-      expect(await within(s).findByText("Versión 2.3.1")).toBeTruthy();
+      expect(await within(s).findByText("Versión 2.0.9")).toBeTruthy();
+      return s;
+    };
+
+    it("sin comprobar (desarrollo o navegador) no dice nada de actualizaciones", async () => {
+      const s = await about({ status: "idle" });
+      expect(within(s).queryByText("Tienes la última versión")).toBeNull();
+      expect(within(s).queryByRole("button")).toBeNull();
+    });
+
+    it("mientras comprueba: buscando actualizaciones", async () => {
+      const s = await about({ status: "checking" });
+      expect(within(s).getByText("Buscando actualizaciones…")).toBeTruthy();
+      expect(within(s).queryByText("Tienes la última versión")).toBeNull();
+    });
+
+    it("comprobado sin versión nueva: la última versión", async () => {
+      const s = await about({ status: "upToDate" });
       expect(within(s).getByText("Tienes la última versión")).toBeTruthy();
+    });
+
+    it("si falla la comprobación ofrece buscar de nuevo", async () => {
+      const s = await about({ status: "error" });
+      expect(within(s).getByText("No se pudo comprobar si hay actualizaciones")).toBeTruthy();
+      expect(within(s).queryByText("Tienes la última versión")).toBeNull();
+      fireEvent.click(within(s).getByRole("button", { name: "Buscar de nuevo" }));
+      expect(updater.retry).toHaveBeenCalledTimes(1);
+    });
+
+    it("con versión nueva: versión, fecha de publicación y Actualizar a", async () => {
+      const date = "2026-12-01T10:00:00Z";
+      const s = await about({ status: "available", version: "2.0.12", date, dismissed: false });
+      expect(within(s).getByText(`Versión 2.0.12 disponible · publicada el ${fmt.date(Date.parse(date))}`)).toBeTruthy();
+      fireEvent.click(within(s).getByRole("button", { name: "Actualizar a 2.0.12" }));
+      expect(updater.install).toHaveBeenCalledTimes(1);
+    });
+
+    it("la fecha sigue el idioma activo", async () => {
+      await loadLanguage("en");
+      setLang("en");
+      updater.state = { status: "available", version: "2.0.12", date: "2026-12-01T10:00:00Z", dismissed: false };
+      backend({ "plugin:app|version": () => "2.0.9" });
+      renderScreen(Settings, { settings: { ...saved, language: "en" } });
+      const s = screen.getByRole("heading", { level: 2, name: "About" }).closest("section")!;
+      expect(await within(s).findByText(/^Version 2\.0\.12 available · released on .*Dec/)).toBeTruthy();
+      expect(within(s).getByRole("button", { name: "Update to 2.0.12" })).toBeTruthy();
+      setLang("es");
+    });
+
+    it.each([
+      ["sin fecha", undefined],
+      ["con fecha inválida", "no es una fecha"],
+    ])("con versión nueva %s: sin la parte de la fecha", async (_, date) => {
+      const s = await about({ status: "available", version: "2.0.12", date, dismissed: false });
+      expect(within(s).getByText("Versión 2.0.12 disponible")).toBeTruthy();
+      expect(within(s).getByRole("button", { name: "Actualizar a 2.0.12" })).toBeTruthy();
+    });
+
+    it("tras pulsar Más tarde sigue ofreciendo la actualización", async () => {
+      const s = await about({ status: "available", version: "2.0.12", dismissed: true });
+      expect(within(s).getByText("Versión 2.0.12 disponible")).toBeTruthy();
+      expect(within(s).queryByText("Tienes la última versión")).toBeNull();
+      fireEvent.click(within(s).getByRole("button", { name: "Actualizar a 2.0.12" }));
+      expect(updater.install).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [{ status: "downloading", version: "2.0.12", progress: null }, "Descargando…"],
+      [{ status: "downloading", version: "2.0.12", progress: 1 }, "Descargando… 1%"],
+      [{ status: "downloading", version: "2.0.12", progress: 100 }, "Descargando… 100%"],
+      [{ status: "restarting", version: "2.0.12" }, "Reiniciando…"],
+    ] as [UpdaterState, string][])("instalando %o → «%s»", async (state, text) => {
+      const s = await about(state);
+      expect(within(s).getByText(text)).toBeTruthy();
     });
   });
 });

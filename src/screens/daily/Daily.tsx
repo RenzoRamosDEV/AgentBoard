@@ -12,7 +12,7 @@ import { Kpi, Segmented, Switch } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import { StackedArea } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
-import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+import { Partial, partialNote, ScreenHeader, useDashboard } from "../common";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["summary", "daily", "dailyByAgent", "dailyByModel"] as const;
@@ -97,7 +97,7 @@ function Content({ d, filter, dailyBudget, unpriced }: { d: Data; filter: { from
   return (
     <>
       <div className="kpis">
-        <Kpi highlight label={t("Total del periodo")} value={fmt.usd(stats.total)} asterisk={partialAsterisk(unpriced)} />
+        <Kpi highlight label={t("Total del periodo")} value={fmt.usd(stats.total)} partial={partialNote(unpriced)} />
         <Kpi label={t("Media diaria")} value={fmt.usd(stats.mean)} sub={t("Mediana: {x}", { x: fmt.usd(stats.median) })} />
         <Kpi label={t("Día más caro")} value={max ? fmt.usd(cost(max)) : "—"} sub={max ? fmt.day(max.ts) : undefined} />
         <Kpi

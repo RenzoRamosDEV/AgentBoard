@@ -193,6 +193,8 @@
 .card-subtitle { margin: 2px 0 0; font-size: var(--fs-label); color: var(--text-label); }
 .card-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .card-danger { --card-edge: var(--error); }
+/* Solo la tarjeta del gasto principal lleva el borde de acento: el ámbar señala dinero. */
+.kpi-money { --card-edge: var(--accent); }
 
 .empty-state, .error-state {
   display: flex;
@@ -221,7 +223,7 @@
 .kpi-value { font-size: var(--fs-kpi); font-weight: 600; letter-spacing: -0.02em; line-height: 1.15; }
 .kpi-value-lg { font-size: var(--fs-kpi-lg); }
 .kpi-value-accent { color: var(--accent); }
-.kpi-asterisk { color: var(--warning); font-weight: 600; cursor: help; }
+.kpi-partial { align-self: center; padding: 1px 6px; border-radius: 999px; font-size: var(--fs-label); font-weight: 500; color: var(--warning); background: color-mix(in srgb, var(--warning) 14%, transparent); cursor: help; }
 .kpi-sub { font-size: var(--fs-label); color: var(--text-label); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .kpi-sub .delta { display: inline-flex; align-items: center; gap: 3px; }
 .kpi-sub-strong { color: var(--text-secondary); }
@@ -477,7 +479,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .nav-on .nav-icon { color: var(--accent); }
 .nav-icon { position: relative; display: inline-flex; }
 .nav-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nav-new { font-size: var(--fs-label); font-weight: 500; line-height: 16px; padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--accent-muted); color: var(--accent); }
+.nav-new { font-size: var(--fs-label); font-weight: 500; line-height: 16px; padding: 0 6px; border-radius: var(--radius-pill); border: 1px solid var(--border-strong); color: var(--text-secondary); }
 .sidebar-collapsed .nav-item { justify-content: center; padding: 0; }
 .update-dot { position: absolute; top: -2px; right: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .sidebar-bottom { display: flex; flex-direction: column; gap: 10px; }
@@ -551,6 +553,8 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .crumbs [aria-current] { color: var(--text-primary); }
 .row { display: flex; gap: 20px; flex-wrap: wrap; }
 .row > * { flex: 1 1 320px; }
+/* Tarjetas con tabla: lado a lado solo si cada una cabe sin scroll horizontal. */
+.row-wide > * { flex-basis: 560px; }
 .note { font-size: var(--fs-label); color: var(--text-label); margin: 0; }
 
 /* ---------- Pantallas ---------- */
@@ -596,7 +600,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .agent-spark { display: block; width: 100%; height: 40px; }
 .facts.agent-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--border); padding-top: 12px; font-variant-numeric: tabular-nums; }
 .facts.agent-facts dd { font-size: 13.5px; font-weight: 400; }
-.agent-models { display: inline-block; max-width: 240px; vertical-align: bottom; font-size: var(--fs-label); }
+.agent-models { display: inline-block; max-width: 200px; vertical-align: bottom; font-size: var(--fs-label); }
 .agent-excluded { flex: 1; min-height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; text-align: center; border: 1px dashed var(--border-strong); border-radius: var(--radius-card); padding: 12px; }
 .facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin: 0; }
 .facts dt { font-size: var(--fs-label); color: var(--text-label); }
@@ -662,8 +666,9 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 @media (max-width: 900px) { .settings { grid-template-columns: 1fr; } .settings-index { position: static; flex-direction: row; flex-wrap: wrap; } }
 .overview-layout { display: flex; flex-direction: column; gap: var(--space-4); }
 .overview-main, .gh-panel { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-@media (min-width: 1280px) {
-  .overview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 400px; align-items: start; }
+/* El panel de GitHub va al lado solo con sitio de sobra: el coste es lo principal del Resumen. */
+@media (min-width: 1440px) {
+  .overview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
   .overview-main { grid-column: 1; grid-row: 1; }
   .gh-panel { grid-column: 2; grid-row: 1; position: sticky; top: 72px; }
 }

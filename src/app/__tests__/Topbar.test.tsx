@@ -88,6 +88,24 @@ describe("filtros de agentes y proyectos", () => {
     expect(screen.getByRole("button", { name: /2 proyectos/ })).toBeTruthy();
   });
 
+  it.each([
+    [0, "0 agentes", "0 proyectos"],
+    [1, "1 agente", "1 proyecto"],
+    [2, "2 agentes", "2 proyectos"],
+  ])("con %i visibles el resumen usa singular o plural", (visible, agentsText, projectsText) => {
+    const hiddenAgents = new Set(agents.slice(visible).map((a) => a.id));
+    const hiddenProjects = new Set(projects.slice(visible).map((x) => x.id));
+    const { container } = render(<TopbarView {...props({ hiddenAgents, hiddenProjects })} />);
+    expect(container.querySelector(".filter-agents button")?.textContent).toBe(agentsText);
+    expect(container.querySelector(".filter-projects button")?.textContent).toBe(projectsText);
+  });
+
+  it("con nada oculto el resumen dice «Todos los …»", () => {
+    const { container } = render(<TopbarView {...props()} />);
+    expect(container.querySelector(".filter-agents button")?.textContent).toBe("Todos los agentes");
+    expect(container.querySelector(".filter-projects button")?.textContent).toBe("Todos los proyectos");
+  });
+
   it("menú con casillas y «Seleccionar todos»", () => {
     const p = props({ hiddenAgents: new Set(["codex"]) });
     render(<TopbarView {...p} />);

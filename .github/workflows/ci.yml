@@ -22,7 +22,7 @@ jobs:
   frontend:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -52,7 +52,7 @@ jobs:
             || '["ubuntu-22.04", "windows-latest"]'
           ) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dependencias del sistema (WebKitGTK)
         if: runner.os == 'Linux'
         run: |
@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Dependencias del sistema (WebKitGTK)
         run: |
           sudo apt-get update
@@ -128,7 +128,7 @@ jobs:
           --profile bench-fast
       - name: Publicar la línea base candidata
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: perf-baseline
           path: src-tauri/target/baseline-candidate.json

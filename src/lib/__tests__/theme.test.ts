@@ -56,8 +56,6 @@ describe("applyAccent en modo arcoíris", () => {
     },
     hidden: () => false,
     onVisibility: () => () => undefined,
-    onReducedMotion: () => () => undefined,
-    reducedMotion: () => false,
   });
   beforeEach(() => {
     vi.useFakeTimers();
@@ -76,8 +74,8 @@ describe("applyAccent en modo arcoíris", () => {
     expect(root.props.get("--accent")).toBe(accentSet(rainbowHex(0)).accent);
     expect(root.props.get("--accent-ink")).toBe(accentSet(rainbowHex(0)).ink);
     expect(storage.m.get(ACCENT_KEY)).toBe(RAINBOW);
-    vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 3);
-    expect(root.props.get("--accent")).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 3)).accent);
+    vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 4);
+    expect(root.props.get("--accent")).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 4)).accent);
   });
 
   it("elegir otro color deja el modo arcoíris", () => {
@@ -133,15 +131,13 @@ describe("applyAccent según el tema", () => {
       },
       hidden: () => false,
       onVisibility: () => () => undefined,
-      onReducedMotion: () => () => undefined,
-      reducedMotion: () => false,
     };
     const root = fakeRoot();
     const set = applyAccent(RAINBOW, root, null, "piedra", env);
     expect(set).toMatchObject({ raw: RAINBOW });
     expect(root.props.get("--accent")).toBe(accentSet(rainbowHex(0), "piedra").accent);
-    vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 3);
-    expect(root.props.get("--accent")).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 3), "piedra").accent);
+    vi.advanceTimersByTime(RAINBOW_CYCLE_MS / 4);
+    expect(root.props.get("--accent")).toBe(accentSet(rainbowHex(RAINBOW_CYCLE_MS / 4), "piedra").accent);
     applyAccent("#57c785", root, null, "oscuro");
     vi.useRealTimers();
   });

@@ -40,6 +40,23 @@ describe("DualAxis", () => {
   });
 });
 
+describe("DualAxis comparte la cuadrícula entre sus dos ejes", () => {
+  it.each([
+    // 5 commits → 5 tramos enteros; el gasto (4) por sí solo pediría 4
+    [[3, 5], [1.5, 4]],
+    [[2], [0.37]],
+    [[0, 0], [0, 0]],
+    [[12, 40], [3.2, 87]],
+  ])("barras %j y línea %j: mismas marcas y cada etiqueta derecha sobre una línea de la cuadrícula", (barsV, lineV) => {
+    const { container } = render(<DualAxis labels={barsV.map(String)} bars={barsV} line={lineV} ariaLabel="g" barLabel="Commits" lineLabel="Gasto" />);
+    const left = [...container.querySelectorAll(".axis-left .grid text")];
+    const right = [...container.querySelectorAll(".axis-right text:not(.axis-unit)")];
+    const gridYs = new Set([...container.querySelectorAll(".axis-left .grid line")].map((l) => l.getAttribute("y1")));
+    expect(right).toHaveLength(left.length);
+    right.forEach((t) => expect(gridYs).toContain(t.getAttribute("y")));
+  });
+});
+
 describe("DualAxis con pocos días", () => {
   /** Inicio y ancho de cada barra a partir de su trazado `M{x},…H{x+w-r}…`. */
   const barBoxes = (container: HTMLElement) =>

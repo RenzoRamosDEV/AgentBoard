@@ -77,7 +77,7 @@ describe("Sidebar", () => {
   it("aviso de versión con actualizar y más tarde", () => {
     const onInstall = vi.fn();
     const onDismiss = vi.fn();
-    render(<Sidebar {...base} update={{ status: "available", version: "2.4.0" }} onInstall={onInstall} onDismiss={onDismiss} />);
+    render(<Sidebar {...base} update={{ status: "available", version: "2.4.0", dismissed: false }} onInstall={onInstall} onDismiss={onDismiss} />);
     expect(screen.getByText("Versión 2.4.0 disponible")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Actualizar y reiniciar" }));
     fireEvent.click(screen.getByRole("button", { name: "Más tarde" }));
@@ -85,15 +85,37 @@ describe("Sidebar", () => {
     expect(onDismiss).toHaveBeenCalled();
   });
 
-  it("progreso de la instalación y después reiniciando", () => {
-    const { rerender } = render(<Sidebar {...base} update={{ status: "downloading", version: "2.4.0", progress: 0.42 }} />);
-    expect(screen.getByText("Descargando… 42%")).toBeTruthy();
-    rerender(<Sidebar {...base} update={{ status: "downloading", version: "2.4.0", progress: 1 }} />);
-    expect(screen.getByText("Reiniciando…")).toBeTruthy();
+  it.each([
+    [null, "Descargando…"],
+    [0, "Descargando… 0%"],
+    [1, "Descargando… 1%"],
+    [42, "Descargando… 42%"],
+    [100, "Descargando… 100%"],
+  ])("progreso %s (porcentaje 0–100) → «%s»", (progress, text) => {
+    render(<Sidebar {...base} update={{ status: "downloading", version: "2.4.0", progress }} />);
+    expect(screen.getByRole("status").textContent).toBe(text);
+  });
+
+  it("reiniciando solo cuando la descarga ha terminado", () => {
+    render(<Sidebar {...base} update={{ status: "restarting", version: "2.4.0" }} />);
+    expect(screen.getByRole("status").textContent).toBe("Reiniciando…");
+  });
+
+  it.each([
+    ["sin comprobar", { status: "idle" }],
+    ["buscando", { status: "checking" }],
+    ["al día", { status: "upToDate" }],
+    ["error al comprobar", { status: "error" }],
+    ["versión aplazada con Más tarde", { status: "available", version: "2.4.0", dismissed: true }],
+  ] as [string, UpdaterState][])("%s: sin aviso ni punto", (_, update) => {
+    const { rerender } = render(<Sidebar {...base} update={update} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    rerender(<Sidebar {...base} collapsed update={update} />);
+    expect(screen.queryByTestId("update-dot")).toBeNull();
   });
 
   it("plegada con versión nueva: solo un punto sobre Ajustes", () => {
-    render(<Sidebar {...base} collapsed update={{ status: "available", version: "2.4.0" }} />);
+    render(<Sidebar {...base} collapsed update={{ status: "available", version: "2.4.0", dismissed: false }} />);
     expect(screen.queryByText("Versión 2.4.0 disponible")).toBeNull();
     expect(within(screen.getByRole("button", { name: /Ajustes/ })).getByTestId("update-dot")).toBeTruthy();
   });

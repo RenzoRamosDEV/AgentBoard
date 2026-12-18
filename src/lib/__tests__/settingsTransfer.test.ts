@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Settings } from "../api";
-import { exportSettings, hasProjectBudgets, parseSettings, resolvePatch } from "../settingsTransfer";
+import { exportSettings, hasProjectBudgets, MAX_FILE_CHARS, parseSettings, resolvePatch } from "../settingsTransfer";
 
 const settings: Settings = {
   language: "es", monthlyBudget: 250, dailyBudget: null,
@@ -53,6 +53,24 @@ describe("parseSettings", () => {
 
   it("acepta null en los presupuestos, el arcoíris y los campos que falten", () => {
     expect(parseSettings(file({ monthlyBudget: null, accent: "rainbow" }))).toEqual({ ok: true, patch: { language: "en", monthlyBudget: null, accent: "rainbow" } });
+  });
+
+  it("rechaza los archivos de más de MAX_FILE_CHARS caracteres sin leerlos", () => {
+    const pad = (n: number) => file() + " ".repeat(n - file().length);
+    expect(parseSettings(pad(MAX_FILE_CHARS)).ok).toBe(true);
+    expect(parseSettings(pad(MAX_FILE_CHARS + 1))).toEqual({ ok: false, error: "El archivo es demasiado grande." });
+  });
+
+  it("valores límite: hex de 3 o con letras fuera de rango, importes infinitos y presupuestos mal formados", () => {
+    for (const bad of [{ accent: "#fff" }, { accent: "#12345g" }, { accent: "RAINBOW" }, { monthlyBudget: 0 }, { budgets: {} }, { budgets: [{ kind: "agent", key: "", label: "l", monthly: 1 }] }, { budgets: [null] }])
+      expect(parseSettings(file(bad)).ok, JSON.stringify(bad)).toBe(false);
+    expect(parseSettings('{"format":"agentboard-settings","version":1,"settings":{"monthlyBudget":1e309}}').ok).toBe(false);
+  });
+
+  it("las claves __proto__ ni contaminan el prototipo ni cuelan ajustes", () => {
+    const text = '{"format":"agentboard-settings","version":1,"settings":{"language":"en","__proto__":{"theme":"oscuro","polluted":true}}}';
+    expect(parseSettings(text)).toEqual({ ok: true, patch: { language: "en" } });
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
   it("sin ningún ajuste conocido no hay nada que importar", () => {

@@ -5,9 +5,12 @@
  */
 import type { Language, ScopedBudget, Settings, SettingsPatch } from "./api";
 import type { ThemeId } from "./accent";
+import { isRainbow } from "./rainbow";
 
 export const FORMAT = "agentboard-settings";
 export const VERSION = 1;
+/** Igual que el límite del backend al guardar la copia: un archivo de ajustes real ocupa unos pocos KB. */
+export const MAX_FILE_CHARS = 1_048_576;
 
 const LANGUAGES: Language[] = ["system", "es", "en", "pt", "fr"];
 const THEMES: ThemeId[] = ["piedra", "oscuro"];
@@ -57,6 +60,7 @@ function budgetOf(x: unknown): ScopedBudget | null {
  * los que falten se dejan como están; un campo conocido con un valor inválido rechaza el archivo.
  */
 export function parseSettings(text: string): Parsed {
+  if (text.length > MAX_FILE_CHARS) return bad("El archivo es demasiado grande.");
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -76,7 +80,7 @@ export function parseSettings(text: string): Parsed {
   try {
     check("language", LANGUAGES.includes(s.language as Language), () => (patch.language = s.language as Language));
     check("theme", THEMES.includes(s.theme as ThemeId), () => (patch.theme = s.theme as ThemeId));
-    check("accent", typeof s.accent === "string" && (s.accent === "rainbow" || /^#[0-9a-fA-F]{6}$/.test(s.accent)), () => (patch.accent = s.accent as string));
+    check("accent", typeof s.accent === "string" && (isRainbow(s.accent) || /^#[0-9a-fA-F]{6}$/.test(s.accent)), () => (patch.accent = s.accent as string));
     check("monthlyBudget", isNullableUsd(s.monthlyBudget), () => (patch.monthlyBudget = s.monthlyBudget as number | null));
     check("dailyBudget", isNullableUsd(s.dailyBudget), () => (patch.dailyBudget = s.dailyBudget as number | null));
     for (const flag of ["alertAt80", "alertAt100", "trayShowsToday"] as const)

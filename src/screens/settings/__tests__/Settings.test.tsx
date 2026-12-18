@@ -11,6 +11,7 @@ import { emit } from "@tauri-apps/api/event";
 import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
 import type { UpdaterState } from "../../../lib/updater";
 import { fmt } from "../../../lib/format";
+import { MAX_FILE_CHARS } from "../../../lib/settingsTransfer";
 
 /** Sustituto del hook de actualizaciones: cada prueba fija el estado y comprueba las acciones pulsadas. */
 const updater = vi.hoisted(() => ({
@@ -470,6 +471,53 @@ describe("Ajustes", () => {
       fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Importar" }));
       expect((await box().findByRole("alert")).textContent).toBe("No se pudieron guardar los ajustes: disco lleno");
       expect(box().queryByText("Ajustes importados")).toBeNull();
+    });
+
+    it("la vista previa nombra el arcoíris en vez de mostrar su valor interno", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      paste(file({ accent: RAINBOW }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      expect(within(dialog).getByText("Arcoíris")).toBeTruthy();
+      expect(within(dialog).queryByText(RAINBOW)).toBeNull();
+    });
+
+    it("la vista previa muestra un acento hex tal cual", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      paste(file({ accent: "#12ab34" }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      expect(within(dialog).getByText("#12ab34")).toBeTruthy();
+      expect(within(dialog).queryByText("Arcoíris")).toBeNull();
+    });
+
+    it("rechaza un archivo demasiado grande sin llegar a leerlo", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const text = vi.fn().mockResolvedValue(file({ language: "en" }));
+      const big = { name: "enorme.json", size: MAX_FILE_CHARS + 1, text };
+      fireEvent.change(box().getByLabelText("Elegir archivo…"), { target: { files: [big] } });
+      expect((await box().findByRole("alert")).textContent).toBe("El archivo es demasiado grande.");
+      expect(text).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("«Descargar archivo» lo guarda en Descargas desde el backend y dice dónde", async () => {
+      const calls = backend({ export_settings_file: () => "/home/yo/Descargas/agentboard-ajustes.json" });
+      renderScreen(Settings, { settings: { ...saved, githubUser: "octocat" } });
+      fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
+      expect(await box().findByText("Guardado en /home/yo/Descargas/agentboard-ajustes.json")).toBeTruthy();
+      const call = calls.find((c) => c.cmd === "export_settings_file")!;
+      const out = JSON.parse(call.args.contents as string);
+      expect(out.format).toBe("agentboard-settings");
+      expect(call.args.contents).not.toContain("octocat");
+    });
+
+    it("si no se puede guardar el archivo lo dice", async () => {
+      backend({ export_settings_file: () => { throw "sin permiso"; } });
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
+      expect((await box().findByRole("alert")).textContent).toBe("No se pudo guardar el archivo: sin permiso");
     });
 
     it("cancelar la vista previa no guarda nada", async () => {

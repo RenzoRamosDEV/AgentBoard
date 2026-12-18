@@ -1,14 +1,12 @@
 import { useRef, useState } from "react";
-import type { Settings as S, SettingsPatch } from "../../lib/api";
+import { api, type Settings as S, type SettingsPatch } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { LANGS, t } from "../../lib/i18n";
-import { exportSettings, hasProjectBudgets, parseSettings, resolvePatch } from "../../lib/settingsTransfer";
+import { isRainbow } from "../../lib/rainbow";
+import { exportSettings, hasProjectBudgets, MAX_FILE_CHARS, parseSettings, resolvePatch } from "../../lib/settingsTransfer";
 import { Dialog, Switch } from "../../components/controls";
 
-const FILE_NAME = "agentboard-ajustes.json";
 const FEEDBACK_MS = 2_000;
-/** Margen antes de revocar la URL de la descarga: revocarla al momento la cancela en algunos WebView. */
-const REVOKE_MS = 10_000;
 
 const yesNo = (v: boolean) => (v ? t("Sí") : t("No"));
 const usdOrNone = (v: number | null) => (v === null ? t("Sin presupuesto") : fmt.usd(v));
@@ -18,7 +16,7 @@ function previewRows(patch: SettingsPatch, includeProjects: boolean): [string, s
   const rows: [string, string | undefined][] = [
     [t("Idioma"), patch.language ? LANGS.find((l) => l.value === patch.language)?.label : undefined],
     [t("Tema"), patch.theme ? (patch.theme === "piedra" ? t("Gris piedra") : t("Oscuro")) : undefined],
-    [t("Color de acento"), patch.accent],
+    [t("Color de acento"), patch.accent && (isRainbow(patch.accent) ? t("Arcoíris") : patch.accent)],
     [t("Presupuesto mensual (USD)"), patch.monthlyBudget !== undefined ? usdOrNone(patch.monthlyBudget) : undefined],
     [t("Presupuesto diario (USD)"), patch.dailyBudget !== undefined ? usdOrNone(patch.dailyBudget) : undefined],
     [t("Avisar al llegar al 80%"), patch.alertAt80 !== undefined ? yesNo(patch.alertAt80) : undefined],
@@ -55,13 +53,14 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
       say(t("No se pudo copiar"));
     }
   };
-  const download = () => {
-    const url = URL.createObjectURL(new Blob([json()], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = FILE_NAME;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), REVOKE_MS);
+  // Un enlace `download` no descarga nada en el WebView de macOS (ni en WebKitGTK) sin un
+  // gestor de descargas en Tauri: el archivo lo escribe el backend.
+  const download = async () => {
+    try {
+      say(t("Guardado en {ruta}", { ruta: await api.exportSettingsFile(json()) }));
+    } catch (e) {
+      setError(t("No se pudo guardar el archivo: {error}", { error: String(e) }));
+    }
   };
   const review = (source: string) => {
     const parsed = parseSettings(source);
@@ -90,7 +89,7 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
         <button type="button" className="btn" onClick={() => void copy()}>
           {t("Copiar ajustes")}
         </button>
-        <button type="button" className="btn" onClick={download}>
+        <button type="button" className="btn" onClick={() => void download()}>
           {t("Descargar archivo")}
         </button>
         {notice && (
@@ -114,7 +113,8 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
             onChange={(e) => {
               const file = e.target.files?.[0];
               e.target.value = "";
-              if (file) void file.text().then((content) => { setText(content); review(content); }, () => setError(t("No se pudo leer el archivo.")));
+              if (file && file.size > MAX_FILE_CHARS) setError(t("El archivo es demasiado grande."));
+              else if (file) void file.text().then((content) => { setText(content); review(content); }, () => setError(t("No se pudo leer el archivo.")));
             }}
           />
         </div>

@@ -3,9 +3,10 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { api, REBUILD_STATUS, type AgentRow, type DataInfo, type RebuildStatus, type Settings as S, type SettingsPatch } from "../../lib/api";
 import { fmt } from "../../lib/format";
-import { LANGS, msg, resolveLang, t, type Lang } from "../../lib/i18n";
+import { LANGS, msg, resolveLang, t, tn, type Lang } from "../../lib/i18n";
 import { useQuery } from "../../lib/query";
 import { useUpdater } from "../../lib/useUpdater";
+import { installingText, isInstalling } from "../../lib/updaterText";
 import { Card } from "../../components/Card";
 import { Dialog, Segmented, Switch } from "../../components/controls";
 import type { ScreenProps } from "../../app/App";
@@ -119,7 +120,7 @@ function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }
         </div>
       )}
       <Dialog open={confirm} title={t("Reconstruir la caché")} onClose={() => setConfirm(false)}>
-        <p>{t("Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
+        <p>{tn(info.data?.watchedFiles ?? 0, "Se volverá a leer {n} archivo de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", "Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
         {settings.keepHistory && <p>{t("Tienes activado «Conservar el historial»: se perderá lo conservado de logs que ya no existen.")}</p>}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={() => setConfirm(false)}>
@@ -176,22 +177,55 @@ function Budget({ settings, save }: { settings: S; save: (p: Partial<S>) => void
   );
 }
 
+/** Fecha de publicación con el formato del idioma activo; null si falta o no es válida. */
+function releaseDate(date: string | undefined): string | null {
+  const ts = date === undefined ? NaN : Date.parse(date);
+  return Number.isFinite(ts) ? fmt.date(ts) : null;
+}
+
+function UpdateStatus() {
+  const { state, install, retry } = useUpdater();
+  if (isInstalling(state)) return <span className="muted">{installingText(state)}</span>;
+  switch (state.status) {
+    case "checking":
+      return <span className="muted">{t("Buscando actualizaciones…")}</span>;
+    case "upToDate":
+      return <span className="muted">{t("Tienes la última versión")}</span>;
+    case "error":
+      return (
+        <div className="settings-row">
+          <span>{t("No se pudo comprobar si hay actualizaciones")}</span>
+          <button type="button" className="btn btn-sm" onClick={retry}>
+            {t("Buscar de nuevo")}
+          </button>
+        </div>
+      );
+    case "available": {
+      const published = releaseDate(state.date);
+      return (
+        <div className="settings-row">
+          <span>
+            {published
+              ? t("Versión {v} disponible · publicada el {fecha}", { v: state.version, fecha: published })
+              : t("Versión {v} disponible", { v: state.version })}
+          </span>
+          <button type="button" className="btn btn-primary btn-sm" onClick={install}>
+            {t("Actualizar a {v}", { v: state.version })}
+          </button>
+        </div>
+      );
+    }
+    default:
+      return null;
+  }
+}
+
 function About() {
   const version = useQuery<string>("app_version", "", () => getVersion());
-  const { state, install } = useUpdater();
   return (
     <div className="settings-stack">
       <span>{version.data ? t("Versión {v}", { v: version.data }) : "…"}</span>
-      {state.status === "idle" && <span className="muted">{t("Tienes la última versión")}</span>}
-      {state.status === "available" && (
-        <div className="settings-row">
-          <span>{t("Versión {v} disponible", { v: state.version })}</span>
-          <button type="button" className="btn btn-primary btn-sm" onClick={install}>
-            {t("Actualizar y reiniciar")}
-          </button>
-        </div>
-      )}
-      {state.status === "downloading" && <span className="muted">{state.progress !== null && state.progress >= 1 ? t("Reiniciando…") : t("Descargando…")}</span>}
+      <UpdateStatus />
     </div>
   );
 }

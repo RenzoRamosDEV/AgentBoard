@@ -30,7 +30,8 @@ describe("textos de la cabecera", () => {
   });
   it("ámbito del filtro", () => {
     expect(scopeText(0, 5, 0, 3)).toBe("Todos los agentes · Todos los proyectos");
-    expect(scopeText(1, 5, 2, 3)).toBe("4 agentes · 1 proyectos");
+    expect(scopeText(1, 5, 2, 3)).toBe("4 agentes · 1 proyecto");
+    expect(scopeText(4, 5, 1, 3)).toBe("1 agente · 2 proyectos");
   });
 });
 

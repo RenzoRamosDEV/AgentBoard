@@ -42,7 +42,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       release_id: ${{ steps.r.outputs.id }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Calcular versión
@@ -107,7 +107,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       VERSION: ${{ needs.prepare.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -138,14 +138,14 @@ jobs:
           bash scripts/build-mcp-sidecar.sh ${{ matrix.sidecar }}
       # Firma los paquetes del updater (.sig) con la clave privada del secret; sin ella falla la build.
       # Su latest.json no se usa: apuntaría a los nombres de antes del renombrado. Lo genera `publish`.
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
-          includeUpdaterJson: false
+          uploadUpdaterJson: false
           args: ${{ matrix.args }} --config src-tauri/tauri.mcp.conf.json
 
       # Además, el MCP suelto para quien solo quiera registrarlo en su agente.
@@ -178,7 +178,7 @@ jobs:
       contents: write
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22

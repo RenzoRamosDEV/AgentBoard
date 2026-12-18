@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { agentStyle } from "../lib/agents";
 import type { Delta } from "../lib/delta";
+import { t } from "../lib/i18n";
 
 export function Kpi(p: {
   label: ReactNode;
@@ -11,17 +12,19 @@ export function Kpi(p: {
   highlight?: boolean;
   /** 28 px (Resumen) en vez de 24. */
   large?: boolean;
-  /** Explicación del asterisco junto a la cifra. */
-  asterisk?: string;
+  /** Cifra parcial: se marca con «parcial» junto al valor y esto lo explica en el tooltip y al lector de pantalla. */
+  partial?: string;
 }) {
   return (
-    <div className="kpi">
+    <div className={`kpi ${p.highlight ? "kpi-money" : ""}`}>
       <span className="kpi-label">{p.label}</span>
       <span className="kpi-row">
         <span className={`kpi-value ${p.large ? "kpi-value-lg" : ""} ${p.highlight ? "kpi-value-accent" : ""}`}>{p.value}</span>
-        {p.asterisk && (
-          <span className="kpi-asterisk" title={p.asterisk} aria-label={p.asterisk}>
-            *
+        {p.partial && (
+          <span className="kpi-partial" title={p.partial}>
+            {t("parcial")}
+            {/* El title no lo anuncian todos los lectores de pantalla. */}
+            <span className="sr-only">: {p.partial}</span>
           </span>
         )}
         {p.delta && <span className={`delta delta-${p.delta.tone}`}>{p.delta.text}</span>}

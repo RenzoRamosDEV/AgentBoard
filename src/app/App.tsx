@@ -142,6 +142,12 @@ export function AppShell({
     });
   }, [listen, storage]);
 
+  // Cada pantalla empieza arriba: sin esto se abría a la altura de la anterior y una pantalla
+  // corta podía verse en blanco. Las secciones de Ajustes hacen su propio `scrollIntoView`.
+  useLayoutEffect(() => {
+    if (!view.section) (document.scrollingElement ?? document.documentElement).scrollTop = 0;
+  }, [view]);
+
   const nav = useMemo<Nav>(
     () => ({
       go: (screen) => {

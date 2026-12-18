@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, type SessionDetail as Detail, type SessionRow, type TurnRow } from "../../lib/api";
 import { activityLabel, fmt, modelName } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { retryQuery, useQuery } from "../../lib/query";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip, Monogram } from "../../components/controls";
@@ -27,7 +27,7 @@ function Facts({ s }: { s: SessionRow }) {
     ],
     [t("Proyecto"), s.project ?? t("(sin proyecto)")],
     [t("Rama"), s.branch ?? "—"],
-    [t("Modelo"), s.model ? modelName(s.model) : "—"],
+    [t("Modelo"), s.model ? <span title={s.model}>{modelName(s.model)}</span> : "—"],
     [t("Inicio · fin"), `${fmt.dateTime(s.startedAt)} · ${fmt.time(s.endedAt)}`],
     [t("Duración"), fmt.duration(s.endedAt - s.startedAt)],
     [t("Coste"), <span className="accent" key="c">{fmt.usd(s.costUsd)}</span>],
@@ -60,7 +60,7 @@ const turnColumns = (): Column<TurnRow>[] => [
     render: (r) => (
       <span className="mono">
         {r.tools.map(([tool, n]) => `${tool} ×${n}`).join(", ") || "—"}
-        {r.toolErrors > 0 && <span className="text-error"> · {t("{n} errores", { n: r.toolErrors })}</span>}
+        {r.toolErrors > 0 && <span className="text-error"> · {tn(r.toolErrors, "{n} error", "{n} errores")}</span>}
       </span>
     ),
   },
@@ -72,7 +72,7 @@ function Turns({ id }: { id: string }) {
   const snap = useQuery("list_session_turns", key, () => api.sessionTurns(id, { limit: PAGE, offset }));
   return (
     <Card title={t("Turnos")} snap={snap} retry={() => retryQuery("list_session_turns", key)} isEmpty={(d) => d.total === 0} empty={{ title: t("Sin turnos"), text: t("Esta sesión no tiene turnos registrados.") }}>
-      {(d) => <DataTable rows={d.rows} columns={turnColumns()} rowKey={(r) => r.id} minWidth={980} server={{ offset: d.offset, total: d.total, onPage: setOffset, sort: { key: "n", desc: false }, onSort: () => undefined }} />}
+      {(d) => <DataTable rows={d.rows} columns={turnColumns()} rowKey={(r) => r.id} minWidth={900} server={{ offset: d.offset, total: d.total, onPage: setOffset, sort: { key: "n", desc: false }, onSort: () => undefined }} />}
     </Card>
   );
 }
@@ -114,7 +114,7 @@ function Content({ d, nav }: { d: Detail; nav: ScreenProps["nav"] }) {
       <Turns id={s.id} />
       {subagents.length > 0 && (
         <Card title={t("Subagentes lanzados en esta sesión")}>
-          <DataTable rows={subagents} columns={sessionColumns()} rowKey={(r) => r.id} onRowClick={(r) => nav.openSession(r.id)} defaultSort={{ key: "started", desc: false }} minWidth={1000} />
+          <DataTable rows={subagents} columns={sessionColumns()} rowKey={(r) => r.id} onRowClick={(r) => nav.openSession(r.id)} defaultSort={{ key: "started", desc: false }} minWidth={900} />
         </Card>
       )}
     </>

@@ -84,7 +84,7 @@ describe("Por agente", () => {
     expect(table.textContent).toContain("Mismas métricas, una fila por agente");
     const lastCell = (name: RegExp) => [...within(table).getByRole("rowheader", { name }).closest("tr")!.querySelectorAll("td")].at(-1)!.textContent;
     await waitFor(() => expect(lastCell(/Claude Code/)).toBe("Opus 5.5, Sonnet 5"));
-    expect(lastCell(/Codex CLI/)).toBe("gpt-5-codex");
+    expect(lastCell(/Codex CLI/)).toBe("GPT-5 Codex");
     expect(calls.filter((c) => c.cmd === "get_agent_groups").map((c) => c.args.group)).toEqual(["model"]);
     const codex = within(table).getByRole("rowheader", { name: /Codex CLI/ }).closest("tr")!;
     expect(codex.textContent).toContain("$0.68");
@@ -119,7 +119,7 @@ describe("Por agente", () => {
       cachedAs("models_per_agent", { "claude-code": 2, codex: 1 });
       renderScreen(Agents);
       const cell = await modelsCell(/Codex CLI/);
-      await waitFor(() => expect(cell()).toBe("gpt-5-codex"));
+      await waitFor(() => expect(cell()).toBe("GPT-5 Codex"));
     });
 
     it.each([

@@ -13,7 +13,7 @@ const SEP: char = '\x1f';
 pub(super) const BATCH: usize = 200;
 const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
 /// Filas de `commitsLatest`.
-pub(super) const LATEST: usize = 50;
+pub(super) const LATEST: usize = 15;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 /// Ramas locales y `origin/HEAD` (con la rama a la que apunta) en un solo proceso.
@@ -124,23 +124,23 @@ pub(super) fn newest_first(a: &Commit, b: &Commit) -> Ordering {
     b.ts.cmp(&a.ts).then_with(|| a.hash.cmp(&b.hash))
 }
 
-/// Fechas de los primeros padres desconocidos de los últimos commits con rama, los únicos cuyo
-/// coste puede mostrarse.
+/// Fechas de los primeros padres desconocidos de los commits con rama: sirven para la ventana de
+/// coste de cualquier subperiodo de lo leído. Los padres ya listados por `log` no se piden, así
+/// que solo faltan los del borde de la ventana.
 fn read_parent_dates(
     git: &dyn GitCli,
     root: &Path,
     commits: &[Commit],
     known: &mut HashMap<String, i64>,
 ) -> Result<(), GitError> {
-    let mut latest: Vec<&Commit> = commits.iter().filter(|c| c.branch.is_some()).collect();
-    latest.sort_by(|a, b| newest_first(a, b));
     let mut missing: Vec<&str> = Vec::new();
-    for parent in latest
+    let mut seen = HashSet::new();
+    for parent in commits
         .iter()
-        .take(LATEST)
+        .filter(|c| c.branch.is_some())
         .filter_map(|c| c.first_parent.as_deref())
     {
-        if !known.contains_key(parent) && !missing.contains(&parent) {
+        if !known.contains_key(parent) && seen.insert(parent) {
             missing.push(parent);
         }
     }
@@ -159,7 +159,27 @@ fn read_parent_dates(
     Ok(())
 }
 
+/// Margen con el que se lee un repo para la caché: cubre también los periodos predefinidos más
+/// largos (de 30 a 90 días) sin volver a lanzar git.
+const WIDEN_MS: i64 = 75 * 86_400_000;
+
+/// Filtro con el que se lee un repo para la caché: desde antes que `filter` y sin fin; el periodo
+/// exacto se aplica después, en memoria, con `Repo::within`.
+pub(super) fn widened(filter: &Filter) -> Filter {
+    Filter {
+        from: filter.from.map(|from| from.saturating_sub(WIDEN_MS)),
+        to: None,
+        ..filter.clone()
+    }
+}
+
 impl Repo {
+    /// Los mismos datos con solo los commits del periodo exacto de `filter`.
+    pub(super) fn within(mut self, filter: &Filter) -> Self {
+        self.commits.retain(|c| in_period(c.ts, filter));
+        self
+    }
+
     /// Fusionada si es ancestro de la rama por defecto; si no, abandonada si su punta tiene más
     /// de 30 días.
     pub(super) fn status(&self, branch: &LocalBranch, now: i64) -> BranchStatus {
@@ -249,14 +269,18 @@ pub(super) fn log_args(filter: &Filter) -> Vec<String> {
     args
 }
 
+/// `from` incluido, `to` excluido, como en `Filter`.
+fn in_period(ts: i64, filter: &Filter) -> bool {
+    filter.from.is_none_or(|from| ts >= from) && filter.to.is_none_or(|to| ts < to)
+}
+
 /// Commits del periodo exacto de los autores `own`, sin duplicados.
 fn own_commits(commits: Vec<Commit>, own: &HashSet<String>, filter: &Filter) -> Vec<Commit> {
     let mut seen = HashSet::new();
     commits
         .into_iter()
         .filter(|c| own.contains(&c.email.to_lowercase()))
-        .filter(|c| filter.from.is_none_or(|from| c.ts >= from))
-        .filter(|c| filter.to.is_none_or(|to| c.ts < to))
+        .filter(|c| in_period(c.ts, filter))
         .filter(|c| seen.insert(c.hash.clone()))
         .collect()
 }

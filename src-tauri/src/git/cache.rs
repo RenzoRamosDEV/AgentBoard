@@ -2,7 +2,6 @@
 //! el informe, comprobado con metadatos de archivos y sin lanzar `git`.
 
 use super::repo::Repo;
-use crate::queries::Filter;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -13,25 +12,40 @@ const CAPACITY: usize = 256;
 /// Fecha de modificación y tamaño de cada archivo vigilado; `None` si no existe.
 type Fingerprint = Vec<(PathBuf, Option<(SystemTime, u64)>)>;
 
-/// Repo (por su carpeta raíz según git) y filtro con que se leyó.
+/// Repo (por su carpeta raíz según git) y emails propios con que se leyó. El periodo no forma
+/// parte de la clave: cada entrada recuerda desde cuándo se leyó (`Stored::since`) y sirve a
+/// cualquier periodo que empiece después, recortado en memoria.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Key {
     toplevel: String,
-    from: Option<i64>,
-    to: Option<i64>,
     own: Vec<String>,
 }
 
 impl Key {
-    pub(super) fn new(toplevel: &str, filter: &Filter, own: &HashSet<String>) -> Self {
+    pub(super) fn new(toplevel: &str, own: &HashSet<String>) -> Self {
         let mut own: Vec<String> = own.iter().cloned().collect();
         own.sort();
         Self {
             toplevel: toplevel.to_string(),
-            from: filter.from,
-            to: filter.to,
             own,
         }
+    }
+}
+
+/// Lo guardado de un repo: huella de sus refs, desde cuándo se leyeron sus commits (`None` =
+/// todo el historial) y los datos.
+struct Stored {
+    fingerprint: Fingerprint,
+    since: Option<i64>,
+    repo: Repo,
+}
+
+/// Una lectura desde `since` sirve para un periodo que empieza en `from` si no empieza antes.
+fn covers(since: Option<i64>, from: Option<i64>) -> bool {
+    match (since, from) {
+        (None, _) => true,
+        (Some(since), Some(from)) => from >= since,
+        (Some(_), None) => false,
     }
 }
 
@@ -44,7 +58,7 @@ struct Alias {
 pub struct RepoCache {
     capacity: usize,
     toplevels: Mutex<HashMap<String, Alias>>,
-    repos: Mutex<HashMap<Key, (Fingerprint, Repo)>>,
+    repos: Mutex<HashMap<Key, Stored>>,
 }
 
 impl Default for RepoCache {
@@ -95,20 +109,30 @@ impl RepoCache {
         bounded_insert(&mut toplevels, self.capacity, root.to_string(), alias);
     }
 
-    /// Datos guardados para `key` si las refs del repo no han cambiado desde que se leyó.
-    pub(super) fn repo(&self, key: &Key) -> Option<Repo> {
-        let saved = self.repos.lock().unwrap().get(key)?.0.clone();
-        if fingerprint(Path::new(&key.toplevel))? != saved {
-            return None;
-        }
-        Some(self.repos.lock().unwrap().get(key)?.1.clone())
+    /// Datos guardados para `key` si las refs del repo no han cambiado desde que se leyó y la
+    /// lectura cubre un periodo que empieza en `from`.
+    pub(super) fn repo(&self, key: &Key, from: Option<i64>) -> Option<Repo> {
+        let (saved, repo) = {
+            let repos = self.repos.lock().unwrap();
+            let stored = repos.get(key)?;
+            if !covers(stored.since, from) {
+                return None;
+            }
+            (stored.fingerprint.clone(), stored.repo.clone())
+        };
+        (fingerprint(Path::new(&key.toplevel))? == saved).then_some(repo)
     }
 
-    /// Guarda `repo` con la huella tomada antes de leerlo, para que un cambio durante la lectura
-    /// invalide la entrada.
-    pub(super) fn put(&self, key: Key, fingerprint: Fingerprint, repo: Repo) {
+    /// Guarda `repo`, leído desde `since`, con la huella tomada antes de leerlo, para que un
+    /// cambio durante la lectura invalide la entrada.
+    pub(super) fn put(&self, key: Key, since: Option<i64>, fingerprint: Fingerprint, repo: Repo) {
         let mut repos = self.repos.lock().unwrap();
-        bounded_insert(&mut repos, self.capacity, key, (fingerprint, repo));
+        let stored = Stored {
+            fingerprint,
+            since,
+            repo,
+        };
+        bounded_insert(&mut repos, self.capacity, key, stored);
     }
 }
 

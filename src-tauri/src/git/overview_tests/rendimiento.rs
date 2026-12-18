@@ -358,7 +358,7 @@ fn un_cambio_en_una_rama_anidada_existente_vuelve_a_lanzar_git() {
 }
 
 #[test]
-fn otro_periodo_u_otros_emails_no_usan_la_cache_del_anterior() {
+fn otro_periodo_dentro_de_lo_leido_usa_la_cache_y_otros_emails_no() {
     let week = Filter {
         from: Some(NOW - 7 * DAY),
         ..Filter::default()
@@ -367,24 +367,50 @@ fn otro_periodo_u_otros_emails_no_usan_la_cache_del_anterior() {
         to: Some(NOW + DAY),
         ..Filter::default()
     };
-    let (w, root, _, git, cache) = cached_repo();
-    let git = git
-        .with(&root, &strs(&log_args(&week)), Ok(String::new()))
-        .with(&root, &strs(&log_args(&until)), Ok(String::new()));
-    for (filter, emails) in [
-        (&week, &[OWN][..]),
-        (&until, &[OWN]),
-        (&Filter::default(), &["otro@x.com"]),
-    ] {
+    let (w, _, _, git, cache) = cached_repo();
+    for filter in [&week, &until] {
         let before = git.calls().len();
-        let o = fast_with(&w, &git, filter, emails, 2, Some(&cache), &unlimited());
-        assert!(git.calls().len() > before, "{filter:?} {emails:?}");
-        let emails: Vec<String> = emails.iter().map(|e| e.to_string()).collect();
+        let o = fast(&w, &git, filter, 2, Some(&cache));
+        assert_eq!(git.calls().len(), before, "{filter:?}");
+        let own = vec![OWN.to_string()];
         assert_eq!(
             o,
-            overview(&w.conn, &git, filter, &emails, "UTC", NOW).unwrap()
+            overview(&w.conn, &git, filter, &own, "UTC", NOW).unwrap()
         );
     }
+    let before = git.calls().len();
+    fast_with(
+        &w,
+        &git,
+        &Filter::default(),
+        &["otro@x.com"],
+        2,
+        Some(&cache),
+        &unlimited(),
+    );
+    assert!(git.calls().len() > before);
+}
+
+#[test]
+fn la_cache_sirve_a_los_periodos_que_empiezan_despues_de_lo_leido_y_relee_con_los_anteriores() {
+    let (w, _, _, git, _) = cached_repo();
+    let cache = RepoCache::default();
+    let from = |days: i64| Filter {
+        from: Some(NOW - days * DAY),
+        ..Filter::default()
+    };
+    fast(&w, &git, &from(7), 2, Some(&cache));
+    let before = git.calls().len();
+    // La lectura de 7 días se amplía 75: 30 y 60 días caben en ella.
+    for days in [7, 30, 60] {
+        fast(&w, &git, &from(days), 2, Some(&cache));
+        assert_eq!(git.calls().len(), before, "{days} días");
+    }
+    fast(&w, &git, &from(365), 2, Some(&cache));
+    assert!(
+        git.calls().len() > before,
+        "365 días empiezan antes de lo leído"
+    );
 }
 
 #[test]
@@ -521,67 +547,6 @@ fn los_mismos_emails_en_otro_orden_usan_la_cache() {
     emails.reverse();
     fast_with(&w, &git, &filter, &emails, 2, Some(&cache), &unlimited());
     assert_eq!(git.calls().len(), before);
-}
-
-/// Texto de las sentencias que ejecuta `conn` mientras corre `f`.
-fn statements<T>(conn: &Connection, f: impl FnOnce() -> T) -> (T, Vec<String>) {
-    use rusqlite::ffi;
-    use std::os::raw::{c_char, c_int, c_uint, c_void};
-    use std::sync::Mutex;
-    unsafe extern "C" fn on_statement(
-        _: c_uint,
-        ctx: *mut c_void,
-        _: *mut c_void,
-        sql: *mut c_void,
-    ) -> c_int {
-        let sql = std::ffi::CStr::from_ptr(sql as *const c_char);
-        (*(ctx as *const Mutex<Vec<String>>))
-            .lock()
-            .unwrap()
-            .push(sql.to_string_lossy().into_owned());
-        0
-    }
-    let seen = Mutex::new(Vec::new());
-    let ctx = &seen as *const Mutex<Vec<String>> as *mut c_void;
-    unsafe {
-        ffi::sqlite3_trace_v2(
-            conn.handle(),
-            ffi::SQLITE_TRACE_STMT as c_uint,
-            Some(on_statement),
-            ctx,
-        );
-    }
-    let out = f();
-    unsafe {
-        ffi::sqlite3_trace_v2(conn.handle(), 0, None, std::ptr::null_mut());
-    }
-    (out, seen.into_inner().unwrap())
-}
-
-fn plan(conn: &Connection, sql: &str) -> Vec<String> {
-    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
-    let nulls = vec![rusqlite::types::Value::Null; stmt.parameter_count()];
-    stmt.query_map(rusqlite::params_from_iter(nulls), |r| r.get::<_, String>(3))
-        .unwrap()
-        .map(Result::unwrap)
-        .collect()
-}
-
-#[test]
-fn el_coste_de_las_ramas_fusionadas_busca_las_llamadas_por_sesion_y_no_por_fecha() {
-    let (w, git) = golden_world();
-    let (o, sqls) = statements(&w.conn, || w.overview(&git, &Filter::default()));
-    assert_eq!(o.cost_per_merged_branch_usd, Some(3.5));
-    let merged = sqls
-        .iter()
-        .find(|s| s.trim_start().starts_with("WITH m("))
-        .expect("consulta de ramas fusionadas");
-    let plan = plan(&w.conn, merged);
-    assert!(
-        plan.iter()
-            .any(|step| step.contains("calls USING") && step.contains("session_id=?")),
-        "{plan:?}"
-    );
 }
 
 #[test]

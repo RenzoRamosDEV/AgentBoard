@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { Git } from "../Git";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
@@ -27,7 +27,6 @@ const empty: GitOverview = {
   mergedBranches: 0,
   abandonedBranches: 0,
   costPerCommitUsd: null,
-  costPerMergedBranchUsd: null,
   daily: [],
   branches: [],
   commitsLatest: [],
@@ -35,7 +34,7 @@ const empty: GitOverview = {
 };
 const full = (): GitOverview => ({
   ...(createMockHandler()("get_git_overview", {}) as GitOverview),
-  costPerMergedBranchUsd: null,
+  costPerCommitUsd: null,
   commitsLatest: [
     { hash: "a1", shortHash: "a1b2c3d", subject: "feat: algo", branch: "main", projectKey: "/w", project: "agentboard", ts: NOW - 3_600_000, costUsd: 1.25 },
     { hash: "b2", shortHash: "b2c3d4e", subject: "fix: otra", branch: "dev", projectKey: "/w", project: "agentboard", ts: NOW - 26 * 3_600_000, costUsd: null },
@@ -107,8 +106,8 @@ describe("Git", () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });
     const kpi = (label: string) => screen.getByText(label, { selector: ".kpi-label" }).closest(".kpi")!;
-    await screen.findByText("Coste medio por rama fusionada", { selector: ".kpi-label" });
-    expect(kpi("Coste medio por rama fusionada").querySelector(".kpi-value")!.textContent).toBe("—");
+    await screen.findByText("Coste medio por commit", { selector: ".kpi-label" });
+    expect(kpi("Coste medio por commit").querySelector(".kpi-value")!.textContent).toBe("—");
     expect(screen.getByText(/repositorios locales/)).toBeTruthy();
     expect(screen.getByRole("img", { name: "Commits por día y gasto en IA" })).toBeTruthy();
   });
@@ -129,6 +128,50 @@ describe("Git", () => {
     renderScreen(Git, { settings: WITH_USER });
     expect(screen.getByText("Commits del periodo", { selector: ".kpi-label" })).toBeTruthy();
     await vi.waitFor(() => expect(requests).toBe(1));
+  });
+
+  it("al abrir la app pinta el último resumen guardado mientras pide el actual y lo avisa", async () => {
+    backend({ get_git_overview: full });
+    const first = renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Commits del periodo", { selector: ".kpi-label" });
+    first.unmount();
+    queryStore.clear();
+    expect(localStorage.getItem("agentboard.git.last")).toBeTruthy();
+    let requests = 0;
+    backend({
+      get_git_overview: () => {
+        requests++;
+        return new Promise(() => {});
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText("Commits del periodo", { selector: ".kpi-label" })).toBeTruthy();
+    expect(screen.getByText("Actualizando…")).toBeTruthy();
+    await vi.waitFor(() => expect(requests).toBe(1));
+  });
+
+  it("si falla la petición no se queda con el resumen guardado: ofrece reintentar", async () => {
+    backend({ get_git_overview: full });
+    const first = renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Commits del periodo", { selector: ".kpi-label" });
+    first.unmount();
+    queryStore.clear();
+    backend({
+      get_git_overview: () => {
+        throw "boom";
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText(/boom/)).toBeTruthy();
+    expect(screen.queryByText("Actualizando…")).toBeNull();
+  });
+
+  it("un resumen guardado dañado se ignora", async () => {
+    localStorage.setItem("agentboard.git.last", "{ no es json");
+    backend({ get_git_overview: () => new Promise(() => {}) });
+    const { container } = renderScreen(Git, { settings: WITH_USER });
+    await Promise.resolve();
+    expect(container.querySelector(".skeleton")).toBeTruthy();
   });
 
   it("ramas con chips de estado", async () => {
@@ -157,12 +200,94 @@ describe("Git", () => {
     expect(note.getAttribute("title")).toBe("roto: no es un repo");
   });
 
-  it("repos sin leer por falta de tiempo con la lista en el tooltip", async () => {
+  it("repos aún sin leer: «Leyendo n repositorios más…» con la lista en el tooltip, sin aviso", async () => {
     backend({ get_git_overview: () => ({ ...full(), unread: ["lento", "enorme"] }) });
     renderScreen(Git, { settings: WITH_USER });
-    const note = await screen.findByText("Resultados parciales: 2 repositorios sin leer por falta de tiempo");
+    const note = await screen.findByText("Leyendo 2 repositorios más…");
+    expect(note.getAttribute("title")).toBe("lento\nenorme");
+    expect(note.className).toContain("faint");
+    expect(screen.queryByText(/Resultados parciales/)).toBeNull();
+  });
+
+  it("con repos sin leer vuelve a pedir el informe hasta completarlo", async () => {
+    let calls = 0;
+    backend({
+      get_git_overview: () => {
+        calls += 1;
+        return { ...full(), unread: calls === 1 ? ["enorme"] : [] };
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Leyendo 1 repositorio más…");
+    await waitFor(() => expect(screen.queryByText(/Leyendo 1 repositorio más/)).toBeNull(), { timeout: 4000 });
+    expect(calls).toBe(2);
+    expect(screen.queryByText(/Resultados parciales/)).toBeNull();
+  });
+
+  it("si una pasada falla deja de reintentar y avisa de que los resultados son parciales", async () => {
+    let calls = 0;
+    backend({
+      get_git_overview: () => {
+        calls += 1;
+        if (calls > 1) throw new Error("git colgado");
+        return { ...full(), unread: ["lento", "enorme"] };
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    const note = await screen.findByText("Resultados parciales: 2 repositorios sin leer por falta de tiempo", undefined, { timeout: 4000 });
     expect(note.getAttribute("title")).toBe("lento\nenorme");
     expect(note.className).toContain("warn-text");
+    expect(screen.queryByText(/Leyendo/)).toBeNull();
+    expect(calls).toBe(2);
+  });
+
+  describe("pasadas para completar los repos sin leer", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(NOW);
+    });
+    const pass = () => act(() => vi.advanceTimersByTimeAsync(1500));
+    const overviewCalls = (calls: { cmd: string }[]) => calls.filter((c) => c.cmd === "get_git_overview").length;
+
+    it("tras 20 pasadas sin completar deja de pedir y avisa de resultados parciales", async () => {
+      const calls = backend({ get_git_overview: () => ({ ...full(), unread: ["enorme"] }) });
+      renderScreen(Git, { settings: WITH_USER });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      for (let i = 0; i < 19; i++) await pass();
+      expect(overviewCalls(calls)).toBe(20);
+      expect(screen.getByText("Leyendo 1 repositorio más…")).toBeTruthy();
+      await pass();
+      expect(overviewCalls(calls)).toBe(21);
+      expect(screen.getByText("Resultados parciales: 1 repositorio sin leer por falta de tiempo")).toBeTruthy();
+      expect(screen.queryByText(/Leyendo/)).toBeNull();
+      for (let i = 0; i < 3; i++) await pass();
+      expect(overviewCalls(calls)).toBe(21);
+    });
+
+    it("al desmontar la pantalla no queda ninguna pasada pendiente", async () => {
+      const calls = backend({ get_git_overview: () => ({ ...full(), unread: ["enorme"] }) });
+      const { unmount } = renderScreen(Git, { settings: WITH_USER });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("Leyendo 1 repositorio más…")).toBeTruthy();
+      unmount();
+      expect(vi.getTimerCount()).toBe(0);
+      for (let i = 0; i < 3; i++) await pass();
+      expect(overviewCalls(calls)).toBe(1);
+    });
+
+    it("al cambiar de periodo el recuento de pasadas vuelve a empezar", async () => {
+      const calls = backend({ get_git_overview: () => ({ ...full(), unread: ["enorme"] }) });
+      renderScreen(Git, { settings: WITH_USER });
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      for (let i = 0; i < 20; i++) await pass();
+      expect(screen.getByText(/Resultados parciales/)).toBeTruthy();
+      act(() => filterStore.setPeriod({ kind: "7d" }));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText("Leyendo 1 repositorio más…")).toBeTruthy();
+      const before = overviewCalls(calls);
+      await pass();
+      expect(overviewCalls(calls)).toBe(before + 1);
+    });
   });
 
   it("los recuentos de repos llevan separador de miles", async () => {
@@ -173,7 +298,7 @@ describe("Git", () => {
     renderScreen(Git, { settings: WITH_USER });
     expect(await screen.findByText(/1,234 repositorios locales/)).toBeTruthy();
     expect(screen.getByText("1,000 repositorios no se pudieron leer")).toBeTruthy();
-    expect(screen.getByText("Resultados parciales: 2,000 repositorios sin leer por falta de tiempo")).toBeTruthy();
+    expect(screen.getByText("Leyendo 2,000 repositorios más…")).toBeTruthy();
   });
 
   it("sin repos pendientes no hay aviso de resultados parciales", async () => {

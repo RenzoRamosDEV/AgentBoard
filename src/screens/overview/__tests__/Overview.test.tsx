@@ -41,6 +41,64 @@ describe("Resumen", () => {
     expect(screen.getByText(/Ahorro gracias a la caché/)).toBeTruthy();
   });
 
+  describe("copiar resumen", () => {
+    const withClipboard = (writeText: (t: string) => Promise<void>) =>
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+
+    it("copia el resumen en Markdown con proyectos y modelos y lo confirma", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      withClipboard(writeText);
+      backend();
+      renderScreen(Overview);
+      fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
+      expect(await screen.findByRole("button", { name: "Resumen copiado" })).toBeTruthy();
+      const md = writeText.mock.calls[0][0] as string;
+      expect(md).toContain("**Gasto en IA · ");
+      expect(md).toContain("- **Gasto total:** $56.00\\*");
+      expect(md).toContain("**Proyectos de más gasto**\n1. ");
+      expect(md).toContain("**Modelos de más gasto**\n1. ");
+    });
+
+    it("escribe en el portapapeles dentro del clic, sin esperar a los modelos (WebKit pierde el gesto)", async () => {
+      const items: { data: Record<string, Promise<Blob>> }[] = [];
+      vi.stubGlobal("ClipboardItem", class { constructor(public data: Record<string, Promise<Blob>>) { items.push(this); } });
+      const write = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { write, writeText: vi.fn() }, configurable: true });
+      backend();
+      renderScreen(Overview);
+      fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
+      expect(write).toHaveBeenCalledTimes(1);
+      const blob = await items[0].data["text/plain"];
+      expect(await blob.text()).toContain("**Modelos de más gasto**\n1. ");
+      expect(await screen.findByRole("button", { name: "Resumen copiado" })).toBeTruthy();
+      vi.unstubAllGlobals();
+    });
+
+    it("anuncia el resultado en una región viva", async () => {
+      withClipboard(vi.fn().mockResolvedValue(undefined));
+      backend();
+      renderScreen(Overview);
+      fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
+      expect(await screen.findByText("Resumen copiado", { selector: "[role=status]" })).toBeTruthy();
+    });
+
+    it("si el portapapeles falla lo avisa", async () => {
+      withClipboard(vi.fn().mockRejectedValue(new Error("denegado")));
+      backend();
+      renderScreen(Overview);
+      fireEvent.click(await screen.findByRole("button", { name: "Copiar resumen" }));
+      expect(await screen.findByRole("button", { name: "No se pudo copiar el resumen" })).toBeTruthy();
+    });
+
+    it("sin actividad hoy no se ofrece", async () => {
+      backend({ get_dashboard_snapshot: snapshotWith((s) => { s.summary = { ...(s.summary as object), calls: 0 }; }) });
+      filterStore.setPeriod({ kind: "today" });
+      renderScreen(Overview);
+      await screen.findByText("Todavía no hay actividad hoy");
+      expect(screen.queryByRole("button", { name: "Copiar resumen" })).toBeNull();
+    });
+  });
+
   it("el reparto por agente no muestra agentes sin gasto", async () => {
     backend({ get_dashboard_snapshot: snapshotWith((s) => {
       s.agents = [

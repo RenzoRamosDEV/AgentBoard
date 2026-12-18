@@ -4,7 +4,7 @@ import { budgetStatus } from "../../lib/budget";
 import { barWidth } from "../../lib/chart";
 import { useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
-import { msg, t } from "../../lib/i18n";
+import { msg, t, tn } from "../../lib/i18n";
 import { BRANDS, brandOf, compareModels, type Brand } from "../../lib/modelBrand";
 import { filterKey, queryStore, retryQuery, useQuery } from "../../lib/query";
 import type { DashboardPart } from "../../lib/useData";
@@ -72,7 +72,7 @@ function Groups({ rows }: { rows: PriceRow[] }) {
           <details key={brand} className="card price-group" open={calls > 0}>
             <summary className="card-head">
               <span className="card-title">{BRAND_NAMES[brand] === "Otros" ? t("Otros") : BRAND_NAMES[brand]}</span>
-              <span className="card-subtitle">{t("{n} modelos · {c} llamadas · {x}", { n: own.length, c: fmt.int(calls), x: fmt.usd(cost) })}</span>
+              <span className="card-subtitle">{`${tn(own.length, "{n} modelo", "{n} modelos")} · ${tn(calls, "{n} llamada", "{n} llamadas", { n: fmt.int(calls) })} · ${fmt.usd(cost)}`}</span>
             </summary>
             <DataTable rows={own} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={980} />
           </details>
@@ -129,7 +129,7 @@ function Budgets({ d, monthly, daily, nav }: { d: Data; monthly: number | null; 
             </div>
             <ProgressBar value={todaySpent} max={daily} label={t("Presupuesto diario")} tone={todaySpent > daily ? "error" : todaySpent >= daily * 0.8 ? "warning" : "accent"} />
             <p className="note">{t("Proyección al cierre del día: {x}", { x: fmt.usd(dayFraction > 0 ? todaySpent / dayFraction : todaySpent) })}</p>
-            <p className={daysOver ? "note text-error" : "note"}>{t("{n} días sobre el límite este mes", { n: daysOver })}</p>
+            <p className={daysOver ? "note text-error" : "note"}>{tn(daysOver, "{n} día sobre el límite este mes", "{n} días sobre el límite este mes", { n: fmt.int(daysOver) })}</p>
           </div>
         ) : (
           none

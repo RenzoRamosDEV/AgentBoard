@@ -1,6 +1,6 @@
 import type { PriceRow } from "../lib/api";
 import { fmt } from "../lib/format";
-import { t } from "../lib/i18n";
+import { t, tn } from "../lib/i18n";
 
 /** Llamadas que no suman al total por ser de modelos sin precio; `null` si no hay. */
 export function partialInfo(unpriced: string[], prices: PriceRow[] | undefined): { calls: number; models: string[] } | null {
@@ -16,12 +16,14 @@ const WarnIcon = () => (
   </svg>
 );
 
+const SEPARATOR = ", ";
+
 export function PartialNotice({ calls, models, onReview }: { calls: number; models: string[]; onReview: () => void }) {
   return (
     <div role="status" className="partial-notice">
       <WarnIcon />
       <span>
-        {t("Cifras parciales: el total no incluye {n} llamadas de {modelos}, que no tiene precio conocido.", { n: fmt.int(calls), modelos: models.join(", ") })}{" "}
+        {tn(models.length, "Cifras parciales: el total no incluye {llamadas} de {modelos}, que no tiene precio conocido.", "Cifras parciales: el total no incluye {llamadas} de {modelos}, que no tienen precio conocido.", { llamadas: tn(calls, "{n} llamada", "{n} llamadas", { n: fmt.int(calls) }), modelos: models.join(SEPARATOR) })}{" "}
         <button type="button" className="link" onClick={onReview}>
           {t("Revisar precios")}
         </button>

@@ -1,6 +1,6 @@
 import type { BreakdownRow, PriceRow } from "../../lib/api";
 import { fmt, modelName } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import type { DashboardPart } from "../../lib/useData";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Chip } from "../../components/controls";
@@ -67,7 +67,7 @@ function Content({ d, prices }: { d: Data; prices: PriceRow[] | undefined }) {
             {withData.map((m) => (
               <div key={m.model} className="quality-row">
                 <span className="mono ellipsis">{modelName(m.model)}</span>
-                <span className="muted">{t("{n} turnos de edición", { n: fmt.int(m.editTurns) })}</span>
+                <span className="muted">{tn(m.editTurns, "{n} turno de edición", "{n} turnos de edición", { n: fmt.int(m.editTurns) })}</span>
                 {m.oneShot == null ? (
                   <span className="faint">{t("sin datos suficientes")}</span>
                 ) : (

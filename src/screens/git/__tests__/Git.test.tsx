@@ -153,7 +153,7 @@ describe("Git", () => {
   it("repos omitidos con la lista en el tooltip", async () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });
-    const note = await screen.findByText("1 repositorios no se pudieron leer");
+    const note = await screen.findByText("1 repositorio no se pudo leer");
     expect(note.getAttribute("title")).toBe("roto: no es un repo");
   });
 
@@ -165,10 +165,21 @@ describe("Git", () => {
     expect(note.className).toContain("warn-text");
   });
 
+  it("los recuentos de repos llevan separador de miles", async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+    backend({
+      get_git_overview: () => ({ ...full(), repos: 1234, skipped: many(1000).map((project) => ({ project, reason: "x" })), unread: many(2000) }),
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText(/1,234 repositorios locales/)).toBeTruthy();
+    expect(screen.getByText("1,000 repositorios no se pudieron leer")).toBeTruthy();
+    expect(screen.getByText("Resultados parciales: 2,000 repositorios sin leer por falta de tiempo")).toBeTruthy();
+  });
+
   it("sin repos pendientes no hay aviso de resultados parciales", async () => {
     backend({ get_git_overview: () => ({ ...full(), unread: [] }) });
     renderScreen(Git, { settings: WITH_USER });
-    await screen.findByText("1 repositorios no se pudieron leer");
+    await screen.findByText("1 repositorio no se pudo leer");
     expect(screen.queryByText(/Resultados parciales/)).toBeNull();
   });
 

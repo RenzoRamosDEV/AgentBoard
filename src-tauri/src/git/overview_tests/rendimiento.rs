@@ -358,7 +358,7 @@ fn un_cambio_en_una_rama_anidada_existente_vuelve_a_lanzar_git() {
 }
 
 #[test]
-fn otro_periodo_u_otros_emails_no_usan_la_cache_del_anterior() {
+fn otro_periodo_dentro_de_lo_leido_usa_la_cache_y_otros_emails_no() {
     let week = Filter {
         from: Some(NOW - 7 * DAY),
         ..Filter::default()
@@ -367,24 +367,50 @@ fn otro_periodo_u_otros_emails_no_usan_la_cache_del_anterior() {
         to: Some(NOW + DAY),
         ..Filter::default()
     };
-    let (w, root, _, git, cache) = cached_repo();
-    let git = git
-        .with(&root, &strs(&log_args(&week)), Ok(String::new()))
-        .with(&root, &strs(&log_args(&until)), Ok(String::new()));
-    for (filter, emails) in [
-        (&week, &[OWN][..]),
-        (&until, &[OWN]),
-        (&Filter::default(), &["otro@x.com"]),
-    ] {
+    let (w, _, _, git, cache) = cached_repo();
+    for filter in [&week, &until] {
         let before = git.calls().len();
-        let o = fast_with(&w, &git, filter, emails, 2, Some(&cache), &unlimited());
-        assert!(git.calls().len() > before, "{filter:?} {emails:?}");
-        let emails: Vec<String> = emails.iter().map(|e| e.to_string()).collect();
+        let o = fast(&w, &git, filter, 2, Some(&cache));
+        assert_eq!(git.calls().len(), before, "{filter:?}");
+        let own = vec![OWN.to_string()];
         assert_eq!(
             o,
-            overview(&w.conn, &git, filter, &emails, "UTC", NOW).unwrap()
+            overview(&w.conn, &git, filter, &own, "UTC", NOW).unwrap()
         );
     }
+    let before = git.calls().len();
+    fast_with(
+        &w,
+        &git,
+        &Filter::default(),
+        &["otro@x.com"],
+        2,
+        Some(&cache),
+        &unlimited(),
+    );
+    assert!(git.calls().len() > before);
+}
+
+#[test]
+fn la_cache_sirve_a_los_periodos_que_empiezan_despues_de_lo_leido_y_relee_con_los_anteriores() {
+    let (w, _, _, git, _) = cached_repo();
+    let cache = RepoCache::default();
+    let from = |days: i64| Filter {
+        from: Some(NOW - days * DAY),
+        ..Filter::default()
+    };
+    fast(&w, &git, &from(7), 2, Some(&cache));
+    let before = git.calls().len();
+    // La lectura de 7 días se amplía 75: 30 y 60 días caben en ella.
+    for days in [7, 30, 60] {
+        fast(&w, &git, &from(days), 2, Some(&cache));
+        assert_eq!(git.calls().len(), before, "{days} días");
+    }
+    fast(&w, &git, &from(365), 2, Some(&cache));
+    assert!(
+        git.calls().len() > before,
+        "365 días empiezan antes de lo leído"
+    );
 }
 
 #[test]

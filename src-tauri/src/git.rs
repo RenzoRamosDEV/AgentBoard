@@ -297,26 +297,35 @@ impl Shared<'_> {
         if !self.claim(&toplevel) {
             return Outcome::Known(toplevel);
         }
-        let key = cache::Key::new(&toplevel, self.filter, self.own);
-        if let Some(repo) = self.cache.and_then(|c| c.repo(&key)) {
-            return Outcome::Read(toplevel, repo);
+        let Some(cache) = self.cache else {
+            return match repo::read(self.git, Path::new(root), self.filter, self.own) {
+                Ok(repo) => Outcome::Read(toplevel, repo),
+                Err(e) => self.fail(&toplevel, e),
+            };
+        };
+        // Con caché se lee una ventana más ancha que el periodo, sin fin, y se recorta en
+        // memoria: cambiar de periodo no vuelve a lanzar git.
+        let key = cache::Key::new(&toplevel, self.own);
+        if let Some(repo) = cache.repo(&key, self.filter.from) {
+            return Outcome::Read(toplevel, repo.within(self.filter));
         }
-        let fingerprint = self
-            .cache
-            .and_then(|_| cache::fingerprint(Path::new(&toplevel)));
-        match repo::read(self.git, Path::new(root), self.filter, self.own) {
+        let fingerprint = cache::fingerprint(Path::new(&toplevel));
+        let wide = repo::widened(self.filter);
+        match repo::read(self.git, Path::new(root), &wide, self.own) {
             Ok(repo) => {
-                if let (Some(cache), Some(fingerprint)) = (self.cache, fingerprint) {
-                    cache.put(key, fingerprint, repo.clone());
+                if let Some(fingerprint) = fingerprint {
+                    cache.put(key, wide.from, fingerprint, repo.clone());
                 }
-                Outcome::Read(toplevel, repo)
+                Outcome::Read(toplevel, repo.within(self.filter))
             }
-            Err(e) => {
-                // Otra carpeta del mismo repo puede volver a intentarlo, como en serie.
-                self.claimed.lock().unwrap().remove(&toplevel);
-                Outcome::Failed(e)
-            }
+            Err(e) => self.fail(&toplevel, e),
         }
+    }
+
+    fn fail(&self, toplevel: &str, e: GitError) -> Outcome {
+        // Otra carpeta del mismo repo puede volver a intentarlo, como en serie.
+        self.claimed.lock().unwrap().remove(toplevel);
+        Outcome::Failed(e)
     }
 }
 
@@ -634,11 +643,11 @@ pub(crate) fn readable_fake(root: &str) -> FakeGit {
     repo::fake::readable(FakeGit::default(), root)
 }
 
-/// `readable_fake` que además responde al `log` del periodo de `filter`.
+/// `readable_fake` que además responde al `log` de cualquier periodo: con caché se lee una
+/// ventana más ancha que la del filtro.
 #[cfg(test)]
-pub(crate) fn readable_fake_for(root: &str, filter: &Filter) -> FakeGit {
-    let log = repo::log_args(filter);
-    readable_fake(root).with(root, &repo::fake::strs(&log), Ok(String::new()))
+pub(crate) fn readable_fake_for(root: &str, _filter: &Filter) -> FakeGit {
+    readable_fake(root).with_prefix(root, &["log", "--branches"], Ok(String::new()))
 }
 
 #[cfg(test)]

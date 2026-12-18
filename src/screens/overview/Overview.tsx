@@ -265,12 +265,14 @@ function CopySummary({ d, period }: { d: Data; period: Period }) {
   useEffect(() => () => clearTimeout(timer.current), []);
   const copy = async () => {
     setState("busy");
-    let next: typeof state = "copied";
-    try {
+    const text = (async () => {
       const { models } = await loadDashboard(invoke, d.filter, null, monthStart().getTime(), ["models"]);
       const days = PERIODS.find((p) => p.kind === period.kind)?.days;
-      const text = markdownSummary({ period: periodText(period), scope, summary: d.summary, prev: d.prev?.summary ?? null, days, projects: d.projects, models });
-      await navigator.clipboard.writeText(text);
+      return markdownSummary({ period: periodText(period), scope, summary: d.summary, prev: d.prev?.summary ?? null, days, projects: d.projects, models });
+    })();
+    let next: typeof state = "copied";
+    try {
+      await writeToClipboard(text);
     } catch {
       next = "error";
     }
@@ -278,11 +280,25 @@ function CopySummary({ d, period }: { d: Data; period: Period }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setState("idle"), COPY_FEEDBACK_MS);
   };
+  const feedback = state === "copied" ? t("Resumen copiado") : state === "error" ? t("No se pudo copiar el resumen") : "";
   return (
-    <button type="button" className="btn btn-sm" disabled={state === "busy"} onClick={() => void copy()}>
-      {state === "copied" ? t("Resumen copiado") : state === "error" ? t("No se pudo copiar el resumen") : t("Copiar resumen")}
-    </button>
+    <>
+      <button type="button" className="btn btn-sm" disabled={state === "busy"} onClick={() => void copy()}>
+        {feedback || t("Copiar resumen")}
+      </button>
+      <span role="status" className="sr-only">{feedback}</span>
+    </>
   );
+}
+
+/**
+ * WebKit (macOS, Linux) solo deja escribir en el portapapeles durante el clic: con `ClipboardItem`
+ * se escribe ya y el texto llega cuando esté listo; sin él, se espera al texto.
+ */
+async function writeToClipboard(text: Promise<string>) {
+  if (typeof ClipboardItem === "undefined") return navigator.clipboard.writeText(await text);
+  const blob = text.then((s) => new Blob([s], { type: "text/plain" }));
+  return navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
 }
 
 export function Overview({ nav, settings }: ScreenProps) {

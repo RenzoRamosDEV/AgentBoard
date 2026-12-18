@@ -21,9 +21,9 @@ export interface MarkdownInput {
 
 /**
  * Nombre en una línea de Markdown: sin saltos de línea y con los caracteres que darían formato
- * (`*`, `_`, `` ` ``, `[`, `]`, `<`, `>`, `#`, `|`, `\`) escapados.
+ * (`*`, `_`, `~`, `` ` ``, `[`, `]`, `<`, `>`, `#`, `|`, `\`) escapados.
  */
-export const inline = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ").replace(/[\\`*_[\]<>#|]/g, "\\$&");
+export const inline = (text: string) => text.replace(/\s*[\r\n]+\s*/g, " ").replace(/[\\`*_~[\]<>#|]/g, "\\$&");
 
 /**
  * Lista numerada con los primeros por gasto y, si hay más, una línea «Resto (n)». Listas y no

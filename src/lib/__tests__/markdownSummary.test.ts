@@ -58,4 +58,8 @@ describe("markdownSummary", () => {
     expect(inline("a|b\\c\nd *e* _f_ [g](h) <i> #j `k`")).toBe("a\\|b\\\\c d \\*e\\* \\_f\\_ \\[g\\](h) \\<i\\> \\#j \\`k\\`");
     expect(markdownSummary({ ...base, projects: [row("x_y\nz", 1)] })).toContain("1. x\\_y z — $1.00");
   });
+
+  it("escapa la virgulilla, que tacha en GitHub y en Slack", () => {
+    expect(inline("~a~")).toBe("\\~a\\~");
+  });
 });

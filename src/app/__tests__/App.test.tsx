@@ -81,6 +81,16 @@ describe("App", () => {
     expect(storage.m.get("agentboard.screen")).toBe("pricing");
   });
 
+  it("cada pantalla se abre arriba, no a la altura de la anterior", async () => {
+    mount(memStorage({ "agentboard.screen": "git" }));
+    await screen.findByTestId("screen");
+    const page = document.scrollingElement ?? document.documentElement;
+    page.scrollTop = 900;
+    fireEvent.click(screen.getByRole("button", { name: "Precios" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("pricing");
+    expect(page.scrollTop).toBe(0);
+  });
+
   it("detalle de proyecto y de sesión con migas", async () => {
     mount(memStorage({ language: "es" }));
     fireEvent.click(await screen.findByRole("button", { name: "abrir proyecto" }));

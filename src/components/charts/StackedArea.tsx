@@ -1,5 +1,5 @@
 import { useId, useState, type KeyboardEvent } from "react";
-import { niceMax, stackedAreaPaths, stackedMax, ticks } from "../../lib/chart";
+import { axisScale, stackedAreaPaths, stackedMax } from "../../lib/chart";
 import { t } from "../../lib/i18n";
 import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, useHoverKey, useWidth } from "./frame";
 
@@ -52,7 +52,7 @@ export function StackedArea(p: {
   const axis = p.axisFormat ?? format;
   const keys = p.bars[0]?.segments ?? [];
   const series = keys.map((key) => p.bars.map((b) => b.segments.find((s) => s.key === key.key)?.value ?? 0));
-  const max = niceMax(Math.max(stackedMax(series), ...(p.lines ?? []).flatMap((l) => l.values), p.threshold?.value ?? 0));
+  const { max, ticks } = axisScale(Math.max(stackedMax(series), ...(p.lines ?? []).flatMap((l) => l.values), p.threshold?.value ?? 0));
   const plotW = Math.max(10, width - AXIS_LEFT);
   const plotH = height - AXIS_BOTTOM;
   const n = p.bars.length;
@@ -97,7 +97,7 @@ export function StackedArea(p: {
   return (
     <div className="chart" ref={ref} {...keyboard}>
       <svg role="img" aria-label={p.ariaLabel} width="100%" height={height} viewBox={`0 0 ${width} ${height}`} className="chart-svg" onMouseLeave={() => setHover(null)}>
-        {ticks(max).map((v) => (
+        {ticks.map((v) => (
           <g key={v} className="grid">
             <line x1={AXIS_LEFT} x2={width} y1={y(v)} y2={y(v)} />
             <text x={AXIS_LEFT - 8} y={y(v)} dy="0.32em" textAnchor="end" className="axis-text">

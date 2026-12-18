@@ -4,6 +4,7 @@ import { fmt } from "../lib/format";
 import { t, tn } from "../lib/i18n";
 import { NAV_GROUPS, type ScreenId } from "../lib/nav";
 import type { UpdaterState } from "../lib/updater";
+import { installingText, isInstalling } from "../lib/updaterText";
 
 const COLLAPSED_KEY = "agentboard.sidebar";
 
@@ -37,16 +38,18 @@ export const Logo = () => (
   </span>
 );
 
+/** El aviso lateral se ve con una versión nueva sin aplazar y mientras se instala. */
+const showsNotice = (u: UpdaterState) => (u.status === "available" && !u.dismissed) || isInstalling(u);
+
 function UpdateNotice({ update, onInstall, onDismiss }: { update: UpdaterState; onInstall: () => void; onDismiss: () => void }) {
-  if (update.status === "idle") return null;
-  if (update.status === "downloading") {
-    const done = update.progress !== null && update.progress >= 1;
+  if (isInstalling(update)) {
     return (
       <div className="update-notice" role="status">
-        <span>{done ? t("Reiniciando…") : update.progress === null ? t("Descargando…") : t("Descargando… {pct}", { pct: `${Math.round(update.progress * 100)}%` })}</span>
+        <span>{installingText(update)}</span>
       </div>
     );
   }
+  if (update.status !== "available" || update.dismissed) return null;
   return (
     <div className="update-notice" role="status">
       <span className="update-title">{t("Versión {v} disponible", { v: update.version })}</span>
@@ -73,7 +76,7 @@ export const Sidebar = memo(function Sidebar(p: {
   onInstall: () => void;
   onDismiss: () => void;
 }) {
-  const hasUpdate = p.update.status !== "idle";
+  const hasUpdate = showsNotice(p.update);
   return (
     <aside className={`sidebar ${p.collapsed ? "sidebar-collapsed" : ""}`}>
       <div className="logo">

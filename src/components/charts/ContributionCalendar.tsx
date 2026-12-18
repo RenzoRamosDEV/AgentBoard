@@ -66,7 +66,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
                     tabIndex={future ? undefined : i === active ? 0 : -1}
                     data-level={future ? undefined : contribLevel(c.count!)}
                     className={`cal-cell ${future ? "cal-future" : ""}`}
-                    style={future ? undefined : { background: `var(--heat-${contribLevel(c.count!)})` }}
+                    style={future ? undefined : { background: `var(--contrib-${contribLevel(c.count!)})` }}
                     title={label(i) || undefined}
                     onFocus={() => {
                       if (future) return;
@@ -85,7 +85,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
         <span aria-live="polite" className="cal-announce">
           {announce}
         </span>
-        <HeatLegend />
+        <HeatLegend scale="contrib" />
       </div>
     </div>
   );

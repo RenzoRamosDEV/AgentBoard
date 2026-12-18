@@ -3,7 +3,7 @@ import { agoParts, scheduleAgo } from "../lib/ago";
 import { agentStyle } from "../lib/agents";
 import type { AgentRow, ProjectRow } from "../lib/api";
 import { filterStore, useFilterState, useLists } from "../lib/filterStore";
-import { msg, t } from "../lib/i18n";
+import { msg, t, tn } from "../lib/i18n";
 import { customRange, PERIODS, type Period } from "../lib/period";
 import { queryStore } from "../lib/query";
 import { Menu } from "../components/controls";
@@ -83,7 +83,7 @@ function CustomRange({ active, onApply }: { active: boolean; onApply: (p: Period
   );
 }
 
-const summary = (hidden: number, total: number, all: string, some: string) => (hidden === 0 ? t(all) : t(some, { n: Math.max(0, total - hidden) }));
+const summary = (hidden: number, total: number, all: string, one: string, other: string) => (hidden === 0 ? t(all) : tn(Math.max(0, total - hidden), one, other));
 
 export function TopbarView(p: {
   period: Period;
@@ -131,13 +131,13 @@ export function TopbarView(p: {
                 <span key={a.id} className="dot" style={{ background: agentStyle(a.id).color }} />
               ))}
             </span>
-            {summary(hiddenA, p.agents.length, msg("Todos los agentes"), msg("{n} agentes"))}
+            {summary(hiddenA, p.agents.length, msg("Todos los agentes"), msg("{n} agente"), msg("{n} agentes"))}
           </>
         }
       >
         <CheckList items={p.agents.map((a) => ({ key: a.id, label: a.name, color: agentStyle(a.id).color }))} hidden={p.hiddenAgents} onToggle={p.onToggleAgent} onAll={p.onAllAgents} perf="agent" />
       </Menu>
-      <Menu className="filter-projects" buttonClassName="topbar-btn" label={summary(hiddenP, p.projects.length, msg("Todos los proyectos"), msg("{n} proyectos"))}>
+      <Menu className="filter-projects" buttonClassName="topbar-btn" label={summary(hiddenP, p.projects.length, msg("Todos los proyectos"), msg("{n} proyecto"), msg("{n} proyectos"))}>
         <input type="search" className="input menu-search" aria-label={t("Buscar proyecto")} placeholder={t("Buscar proyecto")} value={query} onChange={(e) => setQuery(e.target.value)} />
         <CheckList items={shownProjects.map((x) => ({ key: x.id, label: x.name }))} hidden={p.hiddenProjects} onToggle={p.onToggleProject} onAll={p.onAllProjects} />
       </Menu>

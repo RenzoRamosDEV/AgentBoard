@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { api, type BranchStatus, type GitBranchRow, type GitCommitRow, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
-import { msg, t } from "../../lib/i18n";
+import { msg, t, tn } from "../../lib/i18n";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { lastGitKey, loadLastGit, saveLastGit } from "../../lib/lastGit";
 import { buckets } from "../../lib/series";
@@ -16,7 +16,7 @@ import type { ScreenProps } from "../../app/App";
 import { periodText, ScreenHeader } from "../common";
 
 const STATUS: Record<BranchStatus, { label: string; tone: Tone }> = {
-  active: { label: msg("Activa"), tone: "accent" },
+  active: { label: msg("Activa"), tone: "info" },
   merged: { label: msg("Fusionada"), tone: "success" },
   abandoned: { label: msg("Abandonada"), tone: "neutral" },
 };
@@ -87,10 +87,10 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
         </div>
       </Card>
       <Card title={t("Ramas")}>
-        <DataTable rows={g.branches} columns={branchColumns()} rowKey={(r) => `${r.projectKey}|${r.branch}`} defaultSort={{ key: "last", desc: true }} minWidth={980} />
+        <DataTable rows={g.branches} columns={branchColumns()} rowKey={(r) => `${r.projectKey}|${r.branch}`} defaultSort={{ key: "last", desc: true }} minWidth={900} />
       </Card>
       <Card title={t("Últimos commits")}>
-        <DataTable rows={g.commitsLatest} columns={commitColumns(Date.now())} rowKey={(r) => r.hash} minWidth={980} />
+        <DataTable rows={g.commitsLatest} columns={commitColumns(Date.now())} rowKey={(r) => r.hash} minWidth={900} />
       </Card>
     </>
   );
@@ -136,21 +136,21 @@ function GitData() {
         id="git"
         meta={
           <>
-            <div>{`${periodText(period)}${g ? ` · ${t("{n} repositorios locales", { n: g.repos })}` : ""}`}</div>
+            <div>{`${periodText(period)}${g ? ` · ${tn(g.repos, "{n} repositorio local", "{n} repositorios locales", { n: fmt.int(g.repos) })}` : ""}`}</div>
             {updating && <div className="faint">{t("Actualizando…")}</div>}
             {g && g.skipped.length > 0 && (
               <div className="warn-text" title={g.skipped.map((s) => `${s.project}: ${s.reason}`).join("\n")}>
-                {t("{n} repositorios no se pudieron leer", { n: g.skipped.length })}
+                {tn(g.skipped.length, "{n} repositorio no se pudo leer", "{n} repositorios no se pudieron leer", { n: fmt.int(g.skipped.length) })}
               </div>
             )}
             {reading && (
               <div className="faint" title={g?.unread?.join("\n")}>
-                {t("Leyendo {n} repositorios más…", { n: unread })}
+                {tn(unread, "Leyendo {n} repositorio más…", "Leyendo {n} repositorios más…", { n: fmt.int(unread) })}
               </div>
             )}
             {unread > 0 && !reading && (
               <div className="warn-text" title={g?.unread?.join("\n")}>
-                {t("Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: unread })}
+                {tn(unread, "Resultados parciales: {n} repositorio sin leer por falta de tiempo", "Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: fmt.int(unread) })}
               </div>
             )}
           </>

@@ -5,13 +5,25 @@ export type DownloadEvent =
 
 export interface UpdateLike {
   version: string;
+  /** Fecha de publicación (RFC 3339, `pub_date` de latest.json), si el servidor la da. */
+  date?: string;
   downloadAndInstall(onEvent?: (e: DownloadEvent) => void): Promise<void>;
 }
 
 export type UpdaterState =
+  /** Sin comprobar: en desarrollo o en el navegador nunca se comprueba. */
   | { status: "idle" }
-  | { status: "available"; version: string }
-  | { status: "downloading"; version: string; progress: number | null };
+  | { status: "checking" }
+  | { status: "upToDate" }
+  | { status: "error" }
+  /** `dismissed`: se pulsó «Más tarde»; se oculta el aviso lateral pero Ajustes sigue ofreciéndola. */
+  | { status: "available"; version: string; date?: string; dismissed: boolean }
+  /** `progress`: porcentaje entero 0–100, o null si se desconoce el tamaño de la descarga. */
+  | { status: "downloading"; version: string; progress: number | null }
+  /** Descarga instalada; falta reiniciar la app. */
+  | { status: "restarting"; version: string };
+
+type Status = UpdaterState["status"];
 
 export interface UpdaterDeps {
   check: () => Promise<UpdateLike | null>;
@@ -19,15 +31,20 @@ export interface UpdaterDeps {
   log: (e: unknown) => void;
 }
 
-const IDLE: UpdaterState = { status: "idle" };
-
 /** Solo la app instalada busca actualizaciones: ni `npm run dev` ni el navegador con datos de ejemplo. */
 export const updatesEnabled = (dev: boolean, win: object) => !dev && "__TAURI_INTERNALS__" in win;
 
+const availableFrom = ({ version, date }: UpdateLike): UpdaterState => ({
+  status: "available",
+  version,
+  ...(date !== undefined && { date }),
+  dismissed: false,
+});
+
 export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
-  let state = IDLE;
+  let state: UpdaterState = { status: "idle" };
   let update: UpdateLike | null = null;
-  let checking: Promise<void> | null = null;
+  let checking: Promise<void> = Promise.resolve();
   const listeners = new Set<() => void>();
 
   const set = (next: UpdaterState) => {
@@ -38,15 +55,26 @@ export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
   async function runCheck() {
     try {
       update = await check();
-      if (update) set({ status: "available", version: update.version });
+      set(update ? availableFrom(update) : { status: "upToDate" });
     } catch (e) {
       log(e);
+      set({ status: "error" });
     }
   }
 
+  /** Fuera de los estados `from` no lanza otra: así nunca hay dos comprobaciones a la vez. */
+  const checkFrom = (...from: Status[]) => () => {
+    if (from.includes(state.status)) {
+      set({ status: "checking" });
+      checking = runCheck();
+    }
+    return checking;
+  };
+
   async function install() {
     if (state.status !== "available" || !update) return;
-    const { version } = update;
+    const target = update;
+    const { version } = target;
     let total = 0;
     let received = 0;
     let shown: number | null = null;
@@ -57,7 +85,7 @@ export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
     };
     set({ status: "downloading", version, progress: null });
     try {
-      await update.downloadAndInstall((e) => {
+      await target.downloadAndInstall((e) => {
         if (e.event === "Started") {
           total = e.data.contentLength ?? 0;
           if (total > 0) progress(0);
@@ -66,10 +94,11 @@ export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
           progress(Math.floor((received / total) * 100));
         }
       });
+      set({ status: "restarting", version });
       await relaunch();
     } catch (e) {
       log(e);
-      set(IDLE);
+      set(availableFrom(target));
     }
   }
 
@@ -79,10 +108,11 @@ export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    start: () => (checking ??= runCheck()),
+    start: checkFrom("idle"),
+    retry: checkFrom("error", "upToDate"),
     install,
     dismiss() {
-      if (state.status === "available") set(IDLE);
+      if (state.status === "available") set({ ...state, dismissed: true });
     },
   };
 }

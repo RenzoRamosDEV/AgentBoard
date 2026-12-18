@@ -68,7 +68,7 @@ function columns(now: number): Column<ProjectSummary>[] {
     },
     { key: "sessions", label: t("Sesiones"), align: "right", sortValue: (r) => r.sessions, render: (r) => fmt.int(r.sessions) },
     { key: "active", label: t("Tiempo activo"), align: "right", sortValue: (r) => r.activeMs, render: (r) => fmt.duration(r.activeMs) },
-    { key: "model", label: t("Modelo principal"), sortValue: (r) => r.model ?? "", render: (r) => (r.model ? modelName(r.model) : "—") },
+    { key: "model", label: t("Modelo principal"), sortValue: (r) => r.model ?? "", render: (r) => (r.model ? <span title={r.model}>{modelName(r.model)}</span> : "—") },
     { key: "branches", label: t("Ramas"), align: "right", sortValue: (r) => r.branches.length, render: (r) => (r.branches.length ? fmt.int(r.branches.length) : "—") },
     { key: "turns", label: t("Turnos"), align: "right", sortValue: (r) => r.turns, render: (r) => fmt.int(r.turns) },
     { key: "compactions", label: t("Compact."), align: "right", sortValue: (r) => r.compactions, render: (r) => fmt.int(r.compactions) },

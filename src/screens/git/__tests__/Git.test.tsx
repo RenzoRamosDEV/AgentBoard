@@ -179,7 +179,7 @@ describe("Git", () => {
     renderScreen(Git, { settings: WITH_USER });
     const card = (await screen.findByRole("heading", { name: "Ramas" })).closest("section")!;
     expect(within(card).getAllByText("Fusionada")[0].className).toContain("chip-success");
-    expect(within(card).getAllByText("Activa")[0].className).toContain("chip-accent");
+    expect(within(card).getAllByText("Activa")[0].className).toContain("chip-info");
     expect(within(card).getAllByText("Abandonada")[0].className).toContain("chip-neutral");
   });
 
@@ -196,7 +196,7 @@ describe("Git", () => {
   it("repos omitidos con la lista en el tooltip", async () => {
     backend({ get_git_overview: full });
     renderScreen(Git, { settings: WITH_USER });
-    const note = await screen.findByText("1 repositorios no se pudieron leer");
+    const note = await screen.findByText("1 repositorio no se pudo leer");
     expect(note.getAttribute("title")).toBe("roto: no es un repo");
   });
 
@@ -218,8 +218,8 @@ describe("Git", () => {
       },
     });
     renderScreen(Git, { settings: WITH_USER });
-    await screen.findByText("Leyendo 1 repositorios más…");
-    await waitFor(() => expect(screen.queryByText(/Leyendo 1 repositorios/)).toBeNull(), { timeout: 4000 });
+    await screen.findByText("Leyendo 1 repositorio más…");
+    await waitFor(() => expect(screen.queryByText(/Leyendo 1 repositorio más/)).toBeNull(), { timeout: 4000 });
     expect(calls).toBe(2);
     expect(screen.queryByText(/Resultados parciales/)).toBeNull();
   });
@@ -241,10 +241,21 @@ describe("Git", () => {
     expect(calls).toBe(2);
   });
 
+  it("los recuentos de repos llevan separador de miles", async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
+    backend({
+      get_git_overview: () => ({ ...full(), repos: 1234, skipped: many(1000).map((project) => ({ project, reason: "x" })), unread: many(2000) }),
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    expect(await screen.findByText(/1,234 repositorios locales/)).toBeTruthy();
+    expect(screen.getByText("1,000 repositorios no se pudieron leer")).toBeTruthy();
+    expect(screen.getByText("Leyendo 2,000 repositorios más…")).toBeTruthy();
+  });
+
   it("sin repos pendientes no hay aviso de resultados parciales", async () => {
     backend({ get_git_overview: () => ({ ...full(), unread: [] }) });
     renderScreen(Git, { settings: WITH_USER });
-    await screen.findByText("1 repositorios no se pudieron leer");
+    await screen.findByText("1 repositorio no se pudo leer");
     expect(screen.queryByText(/Resultados parciales/)).toBeNull();
   });
 

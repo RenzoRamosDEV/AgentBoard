@@ -1,9 +1,10 @@
-/** Modo «arcoíris»: el acento recorre el círculo cromático según la hora, tan despacio que no se nota. */
+/** Modo «arcoíris»: el acento recorre todo el círculo cromático cada 20 s, en bucle y según la hora. */
 import { DEFAULT_ACCENT } from "./accent";
 
 export const RAINBOW = "rainbow";
-export const RAINBOW_CYCLE_MS = 180_000;
-export const RAINBOW_TICK_MS = 1000;
+export const RAINBOW_CYCLE_MS = 20_000;
+/** 1,8° por paso: el cambio se ve continuo. */
+export const RAINBOW_TICK_MS = 100;
 
 export interface RainbowEnv {
   now(): number;
@@ -12,9 +13,6 @@ export interface RainbowEnv {
   hidden(): boolean;
   /** Avisa cuando cambia la visibilidad; devuelve cómo dejar de escuchar. */
   onVisibility(fn: () => void): () => void;
-  reducedMotion(): boolean;
-  /** Avisa cuando cambia la preferencia de movimiento reducido; devuelve cómo dejar de escuchar. */
-  onReducedMotion(fn: () => void): () => void;
 }
 
 export const isRainbow = (value: string) => value === RAINBOW;
@@ -35,8 +33,8 @@ export function rainbowHex(now: number): string {
 }
 
 /**
- * Pinta ahora y cada segundo mientras la ventana se ve. Con movimiento reducido se queda en el acento
- * por defecto, el mismo en todas las ventanas; sigue la preferencia si cambia en marcha.
+ * Pinta ahora y en cada paso mientras la ventana se ve; oculta, se pausa. No sigue `prefers-reduced-motion`:
+ * el usuario eligió el arcoíris a propósito.
  */
 export function startRainbow(paint: (hex: string) => void, env: RainbowEnv): () => void {
   const tick = () => paint(rainbowHex(env.now()));
@@ -46,27 +44,19 @@ export function startRainbow(paint: (hex: string) => void, env: RainbowEnv): () 
     cancel = null;
   };
   const sync = () => {
-    if (env.reducedMotion()) {
-      pause();
-      return paint(DEFAULT_ACCENT);
-    }
     if (env.hidden()) return pause();
     if (cancel) return;
     tick();
     cancel = env.every(RAINBOW_TICK_MS, tick);
   };
-  if (env.hidden() && !env.reducedMotion()) tick();
+  if (env.hidden()) tick();
   sync();
   const offVisibility = env.onVisibility(sync);
-  const offMotion = env.onReducedMotion(sync);
   return () => {
     pause();
     offVisibility();
-    offMotion();
   };
 }
-
-const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 
 export const browserRainbowEnv = (): RainbowEnv => ({
   now: () => Date.now(),
@@ -78,12 +68,5 @@ export const browserRainbowEnv = (): RainbowEnv => ({
   onVisibility: (fn) => {
     document.addEventListener("visibilitychange", fn);
     return () => document.removeEventListener("visibilitychange", fn);
-  },
-  reducedMotion: () => typeof matchMedia === "function" && matchMedia(REDUCED_MOTION).matches,
-  onReducedMotion: (fn) => {
-    if (typeof matchMedia !== "function") return () => undefined;
-    const media = matchMedia(REDUCED_MOTION);
-    media.addEventListener("change", fn);
-    return () => media.removeEventListener("change", fn);
   },
 });

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, type ProjectDetail as Detail, type SessionRow, type SessionSort, type ToolStat } from "../../lib/api";
 import { useFilter } from "../../lib/filterStore";
 import { activityLabel, fmt, modelName } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { PERIODS, type Period } from "../../lib/period";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { buckets } from "../../lib/series";
@@ -80,7 +80,7 @@ function Sessions({ projectKey, onOpen }: { projectKey: string; onOpen: (id: str
           columns={sessionColumns()}
           rowKey={(r) => r.id}
           onRowClick={(r) => onOpen(r.id)}
-          minWidth={1000}
+          minWidth={900}
           server={{
             offset: d.offset,
             total: d.total,
@@ -113,7 +113,7 @@ function Content({ d, period }: { d: Detail; period: Period }) {
         <div className="screen-titles">
           <h1>{p.key ? p.name : t("(sin proyecto)")}</h1>
           {p.path && <span className="mono muted">{p.path}</span>}
-          {p.branches.length > 0 && <span className="screen-question">{t("{rama} · {n} ramas", { rama: p.branches[0], n: p.branches.length })}</span>}
+          {p.branches.length > 0 && <span className="screen-question">{tn(p.branches.length, "{rama} · {n} rama", "{rama} · {n} ramas", { rama: p.branches[0] })}</span>}
         </div>
         <span className="monos">
           {p.agents.map((a) => (
@@ -126,8 +126,8 @@ function Content({ d, period }: { d: Detail; period: Period }) {
         <Kpi label={t("Sesiones")} value={fmt.int(p.sessions)} />
         <Kpi label={t("Tiempo activo")} value={fmt.duration(p.activeMs)} />
         <Kpi label={t("Turnos")} value={fmt.int(p.turns)} />
-        <Kpi label={t("Compactaciones")} value={fmt.int(p.compactions)} sub={t("{n} sesiones con compactación", { n: d.sessionsWithCompactions })} />
-        <Kpi label={t("Errores de herramientas")} value={fmt.int(p.toolErrors)} sub={t("de {n} llamadas", { n: fmt.int(p.toolCalls) })} />
+        <Kpi label={t("Compactaciones")} value={fmt.int(p.compactions)} sub={tn(d.sessionsWithCompactions, "{n} sesión con compactación", "{n} sesiones con compactación")} />
+        <Kpi label={t("Errores de herramientas")} value={fmt.int(p.toolErrors)} sub={tn(p.toolCalls, "de {n} llamada", "de {n} llamadas", { n: fmt.int(p.toolCalls) })} />
       </div>
       <Card title={t("Gasto diario")} subtitle={t("Máx. {x} · media {y}", { x: fmt.usd(max), y: fmt.usd(mean) })}>
         <AreaLine values={values} labels={starts.map(fmt.day)} ariaLabel={t("Gasto diario del proyecto")} format={fmt.usd} />

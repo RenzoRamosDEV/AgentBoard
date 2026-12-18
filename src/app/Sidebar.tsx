@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { BrandMark } from "../components/BrandMark";
 import { fmt } from "../lib/format";
-import { t } from "../lib/i18n";
+import { t, tn } from "../lib/i18n";
 import { NAV_GROUPS, type ScreenId } from "../lib/nav";
 import type { UpdaterState } from "../lib/updater";
 
@@ -116,7 +116,7 @@ export const Sidebar = memo(function Sidebar(p: {
           {!p.collapsed && (
             <span className="foot-local">
               <Icon d="M6 11V8a6 6 0 0 1 12 0v3M5 11h14v10H5z" size={13} />
-              {t("Local · {n} archivos", { n: fmt.int(p.watchedFiles ?? 0) })}
+              {tn(p.watchedFiles ?? 0, "Local · {n} archivo", "Local · {n} archivos", { n: fmt.int(p.watchedFiles ?? 0) })}
             </span>
           )}
           <button

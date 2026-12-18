@@ -6,7 +6,7 @@ import { useFilter, useFilterState } from "../lib/filterStore";
 import { fmt, modelName } from "../lib/format";
 import { topAndRest } from "../lib/chart";
 import { ShareBar } from "../components/charts";
-import { t } from "../lib/i18n";
+import { t, tn } from "../lib/i18n";
 import { screenInfo, type ScreenId } from "../lib/nav";
 import { monthStart, periodRange, type Period } from "../lib/period";
 import { filterKey, retryQuery, useQuery } from "../lib/query";
@@ -28,8 +28,8 @@ export function periodText(p: Period, now = new Date()): string {
 }
 
 export function scopeText(hiddenAgents: number, agents: number, hiddenProjects: number, projects: number): string {
-  const a = hiddenAgents ? t("{n} agentes", { n: Math.max(0, agents - hiddenAgents) }) : t("Todos los agentes");
-  const p = hiddenProjects ? t("{n} proyectos", { n: Math.max(0, projects - hiddenProjects) }) : t("Todos los proyectos");
+  const a = hiddenAgents ? tn(Math.max(0, agents - hiddenAgents), "{n} agente", "{n} agentes") : t("Todos los agentes");
+  const p = hiddenProjects ? tn(Math.max(0, projects - hiddenProjects), "{n} proyecto", "{n} proyectos") : t("Todos los proyectos");
   return `${a} · ${p}`;
 }
 

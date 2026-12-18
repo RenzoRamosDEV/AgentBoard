@@ -3,7 +3,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { listen } from "@tauri-apps/api/event";
 import { api, REBUILD_STATUS, type AgentRow, type DataInfo, type RebuildStatus, type Settings as S, type SettingsPatch } from "../../lib/api";
 import { fmt } from "../../lib/format";
-import { LANGS, msg, resolveLang, t, type Lang } from "../../lib/i18n";
+import { LANGS, msg, resolveLang, t, tn, type Lang } from "../../lib/i18n";
 import { useQuery } from "../../lib/query";
 import { useUpdater } from "../../lib/useUpdater";
 import { Card } from "../../components/Card";
@@ -117,7 +117,7 @@ function Data({ settings, save }: { settings: S; save: (p: Partial<S>) => void }
         </div>
       )}
       <Dialog open={confirm} title={t("Reconstruir la caché")} onClose={() => setConfirm(false)}>
-        <p>{t("Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
+        <p>{tn(info.data?.watchedFiles ?? 0, "Se volverá a leer {n} archivo de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", "Se volverán a leer {n} archivos de logs. Puede tardar un poco; mientras, las cifras pueden estar incompletas.", { n: fmt.int(info.data?.watchedFiles ?? 0) })}</p>
         {settings.keepHistory && <p>{t("Tienes activado «Conservar el historial»: se perderá lo conservado de logs que ya no existen.")}</p>}
         <div className="dialog-actions">
           <button type="button" className="btn" onClick={() => setConfirm(false)}>

@@ -129,7 +129,7 @@ function Budgets({ d, monthly, daily, nav }: { d: Data; monthly: number | null; 
             </div>
             <ProgressBar value={todaySpent} max={daily} label={t("Presupuesto diario")} tone={todaySpent > daily ? "error" : todaySpent >= daily * 0.8 ? "warning" : "accent"} />
             <p className="note">{t("Proyección al cierre del día: {x}", { x: fmt.usd(dayFraction > 0 ? todaySpent / dayFraction : todaySpent) })}</p>
-            <p className={daysOver ? "note text-error" : "note"}>{tn(daysOver, "{n} día sobre el límite este mes", "{n} días sobre el límite este mes")}</p>
+            <p className={daysOver ? "note text-error" : "note"}>{tn(daysOver, "{n} día sobre el límite este mes", "{n} días sobre el límite este mes", { n: fmt.int(daysOver) })}</p>
           </div>
         ) : (
           none

@@ -104,15 +104,15 @@ function GitData() {
         id="git"
         meta={
           <>
-            <div>{`${periodText(period)}${g ? ` · ${tn(g.repos, "{n} repositorio local", "{n} repositorios locales")}` : ""}`}</div>
+            <div>{`${periodText(period)}${g ? ` · ${tn(g.repos, "{n} repositorio local", "{n} repositorios locales", { n: fmt.int(g.repos) })}` : ""}`}</div>
             {g && g.skipped.length > 0 && (
               <div className="warn-text" title={g.skipped.map((s) => `${s.project}: ${s.reason}`).join("\n")}>
-                {tn(g.skipped.length, "{n} repositorio no se pudo leer", "{n} repositorios no se pudieron leer")}
+                {tn(g.skipped.length, "{n} repositorio no se pudo leer", "{n} repositorios no se pudieron leer", { n: fmt.int(g.skipped.length) })}
               </div>
             )}
             {g?.unread && g.unread.length > 0 && (
               <div className="warn-text" title={g.unread.join("\n")}>
-                {tn(g.unread.length, "Resultados parciales: {n} repositorio sin leer por falta de tiempo", "Resultados parciales: {n} repositorios sin leer por falta de tiempo")}
+                {tn(g.unread.length, "Resultados parciales: {n} repositorio sin leer por falta de tiempo", "Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: fmt.int(g.unread.length) })}
               </div>
             )}
           </>

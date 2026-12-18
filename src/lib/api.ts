@@ -369,7 +369,6 @@ export interface GitOverview {
   mergedBranches: number;
   abandonedBranches: number;
   costPerCommitUsd: number | null;
-  costPerMergedBranchUsd: number | null;
   daily: GitDay[];
   branches: GitBranchRow[];
   commitsLatest: GitCommitRow[];

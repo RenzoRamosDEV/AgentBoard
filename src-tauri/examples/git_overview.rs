@@ -227,7 +227,13 @@ fn main() -> Result<()> {
     let emails = vec![OWN.to_string()];
     let cache = RepoCache::default();
     println!("hilos {workers} · caché {cached}");
-    let periods = [("30d", Some((now_s - 30 * DAY_S) * 1000)), ("all", None)];
+    let periods = [
+        ("30d", Some((now_s - 30 * DAY_S) * 1000)),
+        ("7d", Some((now_s - 7 * DAY_S) * 1000)),
+        ("60d", Some((now_s - 60 * DAY_S) * 1000)),
+        ("90d", Some((now_s - 90 * DAY_S) * 1000)),
+        ("all", None),
+    ];
     for (label, from) in periods {
         let filter = Filter {
             from,

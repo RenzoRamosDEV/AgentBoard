@@ -245,7 +245,7 @@ fn git_overview_at<R: crate::git::Reader + ?Sized>(
     tz: &str,
     clock: impl Fn() -> i64,
 ) -> anyhow::Result<crate::git::GitOverview> {
-    let budget = crate::git::Budget::starting_now(crate::git::REPORT_BUDGET);
+    let budget = crate::git::Budget::starting_now(crate::git::SCREEN_BUDGET);
     let options = crate::git::Options {
         budget: &budget,
         workers: git_workers(),

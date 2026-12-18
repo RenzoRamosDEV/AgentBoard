@@ -1,6 +1,6 @@
 import type { BreakdownRow } from "../../lib/api";
 import { fmt } from "../../lib/format";
-import { t } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { Kpi } from "../../components/controls";
 import { Meter } from "../../components/charts";
@@ -45,7 +45,7 @@ export function Mcp(_: ScreenProps) {
   const sum = (f: (r: BreakdownRow) => number) => rows.reduce((a, r) => a + f(r), 0);
   return (
     <>
-      <ScreenHeader id="mcp" meta={d ? t("{n} servidores · {m} agentes", { n: rows.length, m: d.agents.length }) : undefined} />
+      <ScreenHeader id="mcp" meta={d ? `${tn(rows.length, "{n} servidor", "{n} servidores")} · ${tn(d.agents.length, "{n} agente", "{n} agentes")}` : undefined} />
       {snap.error && !d ? (
         <Card>
           <ErrorState message={snap.error} retry={retry} />
@@ -55,7 +55,7 @@ export function Mcp(_: ScreenProps) {
       ) : (
         <>
           <div className="kpis">
-            <Kpi label={t("Llamadas MCP")} value={fmt.int(sum((r) => r.calls))} sub={t("{n} errores", { n: fmt.int(sum((r) => r.errors)) })} />
+            <Kpi label={t("Llamadas MCP")} value={fmt.int(sum((r) => r.calls))} sub={tn(sum((r) => r.errors), "{n} error", "{n} errores", { n: fmt.int(sum((r) => r.errors)) })} />
             <Kpi highlight label={t("Coste asociado")} value={fmt.usd(sum((r) => r.costUsd))} />
             <Kpi label={t("Sobrecarga de contexto")} value={fmt.tokens(sum((r) => r.overheadTokens))} sub={t("tokens por sesión")} />
             <Kpi label={t("Coste de la sobrecarga")} value="—" sub={t("sin estimación de precio")} />

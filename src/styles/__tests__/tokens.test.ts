@@ -9,7 +9,7 @@ const D1 = `
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
   --skeleton:#1a1a1d; --skeleton-shine:#222225; --placeholder:#6f6f74;
   --accent:#f2a33a; --accent-ink:#0f0f10;
-  --card-edge:var(--accent);
+  --card-edge:var(--neutral-strong);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
   --accent-muted:color-mix(in srgb, var(--accent) 34%, var(--bg));
   --accent-line:color-mix(in srgb, var(--accent) 55%, var(--bg));
@@ -19,6 +19,11 @@ const D1 = `
   --heat-2:color-mix(in srgb, var(--accent) 62%, var(--surface-2));
   --heat-3:color-mix(in srgb, var(--accent) 82%, var(--surface-2));
   --heat-4:var(--accent);
+  --contrib-0:var(--surface-2);
+  --contrib-1:color-mix(in srgb, var(--success) 35%, var(--surface-2));
+  --contrib-2:color-mix(in srgb, var(--success) 55%, var(--surface-2));
+  --contrib-3:color-mix(in srgb, var(--success) 78%, var(--surface-2));
+  --contrib-4:var(--success);
   --cat-1:#c9a3e6; --cat-2:#7cc4b4; --cat-3:#8fb0e8; --cat-4:#e6c27a; --cat-5:#e89a9a; --cat-6:#a8c97f; --cat-7:#9aa3ad; --cat-8:#d4a5c4;
   --agent-claude-code:#d97757; --agent-codex:#4c8df6; --agent-copilot:#d96bc0; --agent-gemini:#8e7cff; --agent-opencode:#c9c9cf; --agent-cursor:#9fb1c7; --agent-muse-code:#23b5d3; --agent-unknown:var(--cat-7);
   --success:#4cc38a; --warning:#e5b546; --error:#f07272; --info:#8fb0e8;

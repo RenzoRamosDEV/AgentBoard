@@ -1,29 +1,83 @@
 import { describe, expect, it } from "vitest";
-import { barGap, barWidth, contribLevel, heatLevel, movingAverage7, niceMax, sparkPaths, stackedAreaPaths, stackedMax, ticks, topAndRest, slotBar } from "../chart";
+import { barGap, barWidth, contribLevel, heatLevel, axisScale, movingAverage7, sparkPaths, stackedAreaPaths, stackedMax, topAndRest, slotBar } from "../chart";
 
-describe("niceMax", () => {
+describe("axisScale", () => {
   it.each([
-    [0, 1],
-    [-3, 1],
-    [0.7, 0.8],
-    [1, 1],
-    [1.01, 1.5],
-    [1.6, 2],
-    [2.2, 2.5],
-    [2.6, 3],
-    [3.5, 4],
-    [4.1, 5],
-    [5.5, 6],
-    [7, 8],
-    [8.1, 10],
-    [42, 50],
-    [101, 150],
-    [262.4, 300],
-  ])("%s → %s", (v, out) => expect(niceMax(v)).toBeCloseTo(out, 10));
-});
+    [15, [0, 5, 10, 15]],
+    [11.2, [0, 5, 10, 15]],
+    [7, [0, 2, 4, 6, 8]],
+    [300, [0, 100, 200, 300]],
+    [262.4, [0, 100, 200, 300]],
+    [42, [0, 10, 20, 30, 40, 50]],
+    [1, [0, 0.2, 0.4, 0.6, 0.8, 1]],
+    [0.03, [0, 0.01, 0.02, 0.03]],
+  ])("importes hasta %s → %j", (v, ticks) => {
+    expect(axisScale(v)).toEqual({ max: ticks[ticks.length - 1], ticks });
+  });
 
-describe("ticks", () => {
-  it("cuatro tramos iguales de 0 al máximo", () => expect(ticks(300)).toEqual([0, 75, 150, 225, 300]));
+  it.each([
+    [5, [0, 1, 2, 3, 4, 5]],
+    [4, [0, 1, 2, 3, 4]],
+    [1, [0, 1]],
+    [12, [0, 5, 10, 15]],
+    [23, [0, 5, 10, 15, 20, 25]],
+  ])("conteos hasta %s → %j, solo enteros", (v, ticks) => {
+    expect(axisScale(v, { integer: true }).ticks).toEqual(ticks);
+  });
+
+  it("nunca deja el valor por encima del máximo ni pasa de 5 tramos", () => {
+    for (let v = 0.01; v < 5000; v *= 1.37) {
+      for (const integer of [false, true]) {
+        const { max, ticks } = axisScale(v, { integer });
+        expect(max).toBeGreaterThanOrEqual(v);
+        expect(ticks.length - 1).toBeLessThanOrEqual(5);
+        if (integer) expect(ticks.every(Number.isInteger)).toBe(true);
+      }
+    }
+  });
+
+  it("sin datos, un eje de 0 a 1", () => {
+    expect(axisScale(0, { integer: true })).toEqual({ max: 1, ticks: [0, 1] });
+    expect(axisScale(-3).max).toBe(1);
+  });
+
+  describe("con un número fijo de tramos", () => {
+    it.each([
+      // múltiplo exacto: el paso justo
+      [15, 3, [0, 5, 10, 15]],
+      // un pelo por encima del múltiplo: el siguiente paso redondo
+      [15.01, 3, [0, 10, 20, 30]],
+      [4, 4, [0, 1, 2, 3, 4]],
+      [4.2, 4, [0, 2, 4, 6, 8]],
+      // un solo tramo
+      [7, 1, [0, 10]],
+      // valores diminutos
+      [0.003, 3, [0, 0.001, 0.002, 0.003]],
+      // sin datos: como si el valor fuera 1
+      [0, 2, [0, 0.5, 1]],
+      [-3, 2, [0, 0.5, 1]],
+    ])("axisScale(%s, { intervals: %s }) → %j", (v, intervals, ticks) => {
+      expect(axisScale(v, { intervals })).toEqual({ max: ticks[ticks.length - 1], ticks });
+    });
+
+    it("siempre tantos tramos como se piden y el valor dentro del eje", () => {
+      for (const intervals of [1, 2, 3, 5, 6, 7, 10])
+        for (const v of [0.07, 1, 3.3, 9.99, 42, 1234.5]) {
+          const { max, ticks } = axisScale(v, { intervals });
+          expect(ticks).toHaveLength(intervals + 1);
+          expect(max).toBeGreaterThanOrEqual(v);
+        }
+    });
+
+    it("un número de tramos no válido cuenta como un tramo", () => {
+      expect(axisScale(7, { intervals: 0 })).toEqual({ max: 10, ticks: [0, 10] });
+      expect(axisScale(7, { intervals: Number.NaN })).toEqual({ max: 10, ticks: [0, 10] });
+    });
+
+    it("con tramos fraccionarios se queda con la parte entera", () => {
+      expect(axisScale(15, { intervals: 3.9 })).toEqual({ max: 15, ticks: [0, 5, 10, 15] });
+    });
+  });
 });
 
 describe("barGap", () => {

@@ -3,7 +3,7 @@ import type { ContributionDay } from "../../lib/api";
 import { dayLabels, monthLabels, weeks as buildWeeks } from "../../lib/calendar";
 import { contribLevel } from "../../lib/chart";
 import { fmt } from "../../lib/format";
-import { t, type Lang } from "../../lib/i18n";
+import { t, tn, type Lang } from "../../lib/i18n";
 import { HeatLegend } from "./HeatLegend";
 
 const MOVES: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 7, ArrowLeft: -7 };
@@ -20,7 +20,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
   const refs = useRef<(HTMLSpanElement | null)[]>([]);
   const label = (i: number) => {
     const c = cells[i];
-    return c.count === null ? "" : t("{n} contribuciones el {fecha}", { n: fmt.int(c.count), fecha: fmt.date(localDate(c.date)) });
+    return c.count === null ? "" : tn(c.count, "{n} contribución el {fecha}", "{n} contribuciones el {fecha}", { n: fmt.int(c.count), fecha: fmt.date(localDate(c.date)) });
   };
   const onKey = (e: KeyboardEvent, i: number) => {
     const d = MOVES[e.key];
@@ -66,7 +66,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
                     tabIndex={future ? undefined : i === active ? 0 : -1}
                     data-level={future ? undefined : contribLevel(c.count!)}
                     className={`cal-cell ${future ? "cal-future" : ""}`}
-                    style={future ? undefined : { background: `var(--heat-${contribLevel(c.count!)})` }}
+                    style={future ? undefined : { background: `var(--contrib-${contribLevel(c.count!)})` }}
                     title={label(i) || undefined}
                     onFocus={() => {
                       if (future) return;
@@ -85,7 +85,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
         <span aria-live="polite" className="cal-announce">
           {announce}
         </span>
-        <HeatLegend />
+        <HeatLegend scale="contrib" />
       </div>
     </div>
   );

@@ -16,7 +16,7 @@ import { Kpi, Monogram } from "../../components/controls";
 import { HBars, ProgressBar, Sparkline, StackedArea } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { GithubPanel } from "./GithubPanel";
-import { Partial, partialAsterisk, ScreenHeader, useDashboard } from "../common";
+import { Partial, partialNote, ScreenHeader, useDashboard } from "../common";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["summary", "agents", "hourly", "dailyByAgent", "month", "projects", "prev"] as const;
@@ -63,12 +63,12 @@ function Kpis({ d, prev, period }: { d: Summary; prev: Summary | null; period: P
   const activeHours = d.burnRateUsdH > 0 ? d.costUsd / d.burnRateUsdH : 0;
   return (
     <div className="kpis kpis-3">
-      <Kpi large highlight label={t("Gasto total")} value={fmt.usd(d.costUsd)} asterisk={partialAsterisk(d.unpricedModels)} sub={<SpendVsPrevious cur={d.costUsd} prev={prev} period={period} />} />
+      <Kpi large highlight label={t("Gasto total")} value={fmt.usd(d.costUsd)} partial={partialNote(d.unpricedModels)} sub={<SpendVsPrevious cur={d.costUsd} prev={prev} period={period} />} />
       <Kpi large label={t("Ritmo de gasto")} value={<>{fmt.usd(d.burnRateUsdH)}{unit(" /h")}</>} sub={t("{n} h activas", { n: activeHours.toFixed(1) })} />
       <Kpi large label={t("Sesiones")} value={fmt.int(d.sessions)} sub={t("{x} de media por sesión", { x: fmt.usd(perSession) })} />
       <Kpi label={t("Llamadas al modelo")} value={fmt.int(d.calls)} sub={t("{x} de media por llamada", { x: fmt.usd3(perCall) })} />
-      <Kpi label={t("Tokens")} value={<>{fmt.tokens(d.inputTokens)}{unit(` ${t("entrada")}`)}</>} sub={tNodes(msg("{x} de salida"), { x: <span className="kpi-sub-strong">{fmt.tokens(d.outputTokens)}</span> })} />
-      <Kpi label={t("Acierto de caché")} value={fmt.pct(d.cacheHit)} sub={tNodes(msg("Ahorro gracias a la caché: {x}"), { x: <span className="kpi-sub-accent">{fmt.usd(d.cacheSavingsUsd)}</span> })} />
+      <Kpi label={t("Tokens")} value={<>{fmt.tokens(d.inputTokens)}{unit(` ${t("entrada")}`)}</>} sub={<span>{tNodes(msg("{x} de salida"), { x: <span className="kpi-sub-strong">{fmt.tokens(d.outputTokens)}</span> })}</span>} />
+      <Kpi label={t("Acierto de caché")} value={fmt.pct(d.cacheHit)} sub={<span>{tNodes(msg("Ahorro gracias a la caché: {x}"), { x: <span className="kpi-sub-accent">{fmt.usd(d.cacheSavingsUsd)}</span> })}</span>} />
     </div>
   );
 }
@@ -243,7 +243,8 @@ function AgentsShare({ rows }: { rows: BreakdownRow[] }) {
   return (
     <HBars
       ariaLabel={t("Reparto por agente")}
-      items={[...rows]
+      items={rows
+        .filter((r) => r.costUsd > 0)
         .sort((a, b) => b.costUsd - a.costUsd)
         .map((r) => ({ key: r.key, label: r.label, value: r.costUsd, text: fmt.usd(r.costUsd), color: agentStyle(r.key).color, lead: <Monogram agentId={r.key} name={r.label} /> }))}
     />

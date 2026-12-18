@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { api, type BranchStatus, type GitBranchRow, type GitCommitRow, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
@@ -21,6 +21,10 @@ const STATUS: Record<BranchStatus, { label: string; tone: Tone }> = {
   abandoned: { label: msg("Abandonada"), tone: "neutral" },
 };
 
+/** Pasadas extra y espera entre ellas para completar los repos que el plazo dejó sin leer. */
+const MAX_PASSES = 20;
+const PASS_DELAY_MS = 1500;
+
 const usdOrDash = (x: number | null) => (x === null ? "—" : fmt.usd(x));
 
 const branchColumns = (): Column<GitBranchRow>[] => [
@@ -29,7 +33,6 @@ const branchColumns = (): Column<GitBranchRow>[] => [
   { key: "commits", label: t("Commits"), align: "right", sortValue: (r) => r.commits, render: (r) => fmt.int(r.commits) },
   { key: "cost", label: t("Coste en IA"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
   { key: "sessions", label: t("Sesiones"), align: "right", sortValue: (r) => r.sessions, render: (r) => fmt.int(r.sessions) },
-  { key: "first", label: t("Primera actividad"), align: "right", sortValue: (r) => r.firstTs, render: (r) => fmt.day(r.firstTs) },
   { key: "last", label: t("Última actividad"), align: "right", sortValue: (r) => r.lastTs, render: (r) => fmt.day(r.lastTs) },
   { key: "status", label: t("Estado"), sortValue: (r) => r.status, render: (r) => <Chip tone={STATUS[r.status].tone}>{t(STATUS[r.status].label)}</Chip> },
 ];
@@ -61,7 +64,6 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
         <Kpi label={t("Commits del periodo")} value={fmt.int(g.commits)} sub={t("{x} al día", { x: g.commitsPerDay.toFixed(1) })} />
         <Kpi label={t("Ramas activas")} value={fmt.int(g.activeBranches)} sub={t("{a} fusionadas · {b} abandonadas", { a: g.mergedBranches, b: g.abandonedBranches })} />
         <Kpi highlight label={t("Coste medio por commit")} value={usdOrDash(g.costPerCommitUsd)} />
-        <Kpi label={t("Coste medio por rama fusionada")} value={usdOrDash(g.costPerMergedBranchUsd)} />
       </div>
       <Card title={t("Commits por día y gasto en IA")}>
         <DualAxis
@@ -106,8 +108,27 @@ function GitData() {
   useEffect(() => {
     if (fresh) saveLastGit(shape, fresh);
   }, [fresh, shape]);
+  // Con el plazo corto de la pantalla, los repos grandes llegan en pasadas: mientras queden
+  // repos sin leer se vuelve a pedir (lo ya leído está en caché) hasta un máximo de pasadas.
+  const passes = useRef({ key, n: 0 });
+  if (passes.current.key !== key) passes.current = { key, n: 0 };
+  useEffect(() => {
+    if (!fresh?.unread?.length) {
+      passes.current.n = 0;
+      return;
+    }
+    if (passes.current.n >= MAX_PASSES) return;
+    const id = setTimeout(() => {
+      passes.current.n += 1;
+      retryQuery("get_git_overview", key);
+    }, PASS_DELAY_MS);
+    return () => clearTimeout(id);
+  }, [fresh, key]);
   const g = fresh ?? (snap.error ? undefined : (stored ?? undefined));
   const updating = !fresh && g !== undefined;
+  // Mientras queden pasadas, los repos sin leer se están leyendo: no es un resultado parcial.
+  const unread = g?.unread?.length ?? 0;
+  const reading = unread > 0 && !snap.error && passes.current.n < MAX_PASSES;
   const canWiden = period.kind !== "90d" && period.kind !== "all";
   return (
     <>
@@ -122,9 +143,14 @@ function GitData() {
                 {tn(g.skipped.length, "{n} repositorio no se pudo leer", "{n} repositorios no se pudieron leer", { n: fmt.int(g.skipped.length) })}
               </div>
             )}
-            {g?.unread && g.unread.length > 0 && (
-              <div className="warn-text" title={g.unread.join("\n")}>
-                {tn(g.unread.length, "Resultados parciales: {n} repositorio sin leer por falta de tiempo", "Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: fmt.int(g.unread.length) })}
+            {reading && (
+              <div className="faint" title={g?.unread?.join("\n")}>
+                {tn(unread, "Leyendo {n} repositorio más…", "Leyendo {n} repositorios más…", { n: fmt.int(unread) })}
+              </div>
+            )}
+            {unread > 0 && !reading && (
+              <div className="warn-text" title={g?.unread?.join("\n")}>
+                {tn(unread, "Resultados parciales: {n} repositorio sin leer por falta de tiempo", "Resultados parciales: {n} repositorios sin leer por falta de tiempo", { n: fmt.int(unread) })}
               </div>
             )}
           </>

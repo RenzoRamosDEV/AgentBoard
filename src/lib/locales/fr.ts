@@ -1,5 +1,7 @@
 export default {
   "Actualizar precios": "Mettre à jour les prix",
+  "Leyendo {n} repositorio más…": "Lecture de {n} dépôt supplémentaire…",
+  "Leyendo {n} repositorios más…": "Lecture de {n} dépôts supplémentaires…",
   "Actualizando…": "Mise à jour…",
   Periodo: "Période",
   Agentes: "Agents",
@@ -196,7 +198,6 @@ export default {
   "Abandonada": "Abandonnée",
   "Commits": "Commits",
   "Coste en IA": "Coût IA",
-  "Primera actividad": "Première activité",
   "Última actividad": "Dernière activité",
   "Estado": "Statut",
   "Commit": "Commit",
@@ -207,7 +208,6 @@ export default {
   "Ramas activas": "Branches actives",
   "{a} fusionadas · {b} abandonadas": "{a} fusionnées · {b} abandonnées",
   "Coste medio por commit": "Coût moyen par commit",
-  "Coste medio por rama fusionada": "Coût moyen par branche fusionnée",
   "Commits por día y gasto en IA": "Commits par jour et dépenses IA",
   "Gasto en IA": "Dépenses IA",
   "Últimos commits": "Derniers commits",

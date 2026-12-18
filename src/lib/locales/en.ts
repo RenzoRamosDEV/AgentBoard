@@ -1,5 +1,7 @@
 export default {
   "Actualizar precios": "Update prices",
+  "Leyendo {n} repositorio más…": "Reading {n} more repository…",
+  "Leyendo {n} repositorios más…": "Reading {n} more repositories…",
   "Actualizando…": "Updating…",
   // Panel lateral
   Periodo: "Period",
@@ -204,7 +206,6 @@ export default {
   "Abandonada": "Abandoned",
   "Commits": "Commits",
   "Coste en IA": "AI cost",
-  "Primera actividad": "First activity",
   "Última actividad": "Last activity",
   "Estado": "Status",
   "Commit": "Commit",
@@ -215,7 +216,6 @@ export default {
   "Ramas activas": "Active branches",
   "{a} fusionadas · {b} abandonadas": "{a} merged · {b} abandoned",
   "Coste medio por commit": "Average cost per commit",
-  "Coste medio por rama fusionada": "Average cost per merged branch",
   "Commits por día y gasto en IA": "Commits per day and AI spend",
   "Gasto en IA": "AI spend",
   "Últimos commits": "Latest commits",

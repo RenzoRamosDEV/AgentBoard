@@ -89,7 +89,6 @@ pub struct GitOverview {
     pub merged_branches: i64,
     pub abandoned_branches: i64,
     pub cost_per_commit_usd: Option<f64>,
-    pub cost_per_merged_branch_usd: Option<f64>,
     pub daily: Vec<GitDay>,
     pub branches: Vec<GitBranchRow>,
     pub commits_latest: Vec<GitCommitRow>,
@@ -108,7 +107,6 @@ impl GitOverview {
             merged_branches: 0,
             abandoned_branches: 0,
             cost_per_commit_usd: None,
-            cost_per_merged_branch_usd: None,
             daily: Vec::new(),
             branches: Vec::new(),
             commits_latest: Vec::new(),
@@ -186,70 +184,6 @@ fn period_calls(
         }
     }
     Ok(calls)
-}
-
-/// Coste de cada rama fusionada de `rows` con todas sus llamadas, sin límite de periodo, hasta
-/// la fecha de su punta; en una sola consulta y en el orden de `rows`. `CROSS JOIN` fija el
-/// orden rama → proyecto → sesión → llamadas: con pocas ramas SQLite prefería recorrer las
-/// llamadas por fecha una vez por rama.
-fn merged_branch_costs(
-    conn: &Connection,
-    filter: &Filter,
-    repos: &[ReadRepo],
-    rows: &[(GitBranchRow, i64)],
-) -> anyhow::Result<Vec<f64>> {
-    let merged: Vec<_> = rows
-        .iter()
-        .filter(|(row, _)| row.status == BranchStatus::Merged)
-        .collect();
-    let mut keys = Vec::new();
-    let mut args: Vec<rusqlite::types::Value> = Vec::new();
-    for (i, (row, tip)) in merged.iter().enumerate() {
-        let folders = repos
-            .iter()
-            .find(|r| r.root == row.project_key)
-            .map_or(&[][..], |r| r.folders.as_slice());
-        for folder in folders {
-            keys.push("(?,?,?,?)");
-            args.extend([
-                (i as i64).into(),
-                folder.clone().into(),
-                row.branch.clone().into(),
-                (*tip).into(),
-            ]);
-        }
-    }
-    let mut costs = vec![0.0; merged.len()];
-    if keys.is_empty() {
-        return Ok(costs);
-    }
-    let unbounded = Filter {
-        from: None,
-        to: None,
-        ..filter.clone()
-    };
-    let (w, filter_args) = unbounded.sql("c.ts");
-    args.extend(filter_args);
-    let sql = format!(
-        "WITH m(i, folder, branch, tip) AS (VALUES {})
-         SELECT m.i, COALESCE(SUM(c.cost_usd), 0)
-         FROM m
-         CROSS JOIN projects p ON p.repo_root = m.folder
-         CROSS JOIN sessions s ON s.project_id = p.id AND s.git_branch = m.branch
-         CROSS JOIN call_costs c ON c.session_id = s.id AND c.ts <= m.tip
-         WHERE {w}
-         GROUP BY m.i",
-        keys.join(",")
-    );
-    let mut stmt = conn.prepare(&sql)?;
-    let sums = stmt.query_map(params_from_iter(args), |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
-    })?;
-    for sum in sums {
-        let (i, cost) = sum?;
-        costs[i as usize] = cost;
-    }
-    Ok(costs)
 }
 
 /// Resultado de leer la carpeta de un candidato.
@@ -460,6 +394,11 @@ impl Reader for crate::db::ReadPool {
 /// la suma no lo tendría.
 pub const REPORT_BUDGET: Duration = Duration::from_secs(20);
 
+/// Plazo de la pantalla Git: al vencer no se empieza ningún repo más y los pendientes salen en
+/// `unread` (los que ya se están leyendo terminan antes de responder). Lo leído queda en la
+/// caché, así que la pantalla vuelve a pedir el informe y cada pasada trae más.
+pub const SCREEN_BUDGET: Duration = Duration::from_secs(4);
+
 /// Plazo del informe sobre un reloj inyectado.
 pub struct Budget {
     elapsed: Box<dyn Fn() -> Duration + Send + Sync>,
@@ -554,13 +493,12 @@ pub fn overview_with<R: Reader + ?Sized>(
             ..GitOverview::empty()
         });
     }
-    let (calls, rows, merged_costs) = reader.read(|c| {
+    let (calls, rows) = reader.read(|c| {
         let calls = period_calls(c, filter, &repos)?;
         let rows = report::branch_rows(&repos, &calls, now);
-        let costs = merged_branch_costs(c, filter, &repos, &rows)?;
-        Ok((calls, rows, costs))
+        Ok((calls, rows))
     })?;
-    let branches: Vec<GitBranchRow> = rows.into_iter().map(|(row, _)| row).collect();
+    let branches = rows;
     let daily = report::daily(
         &repos,
         &calls,
@@ -580,8 +518,6 @@ pub fn overview_with<R: Reader + ?Sized>(
         merged_branches: report::count(&branches, BranchStatus::Merged),
         abandoned_branches: report::count(&branches, BranchStatus::Abandoned),
         cost_per_commit_usd: (commits > 0).then(|| cost / commits as f64),
-        cost_per_merged_branch_usd: (!merged_costs.is_empty())
-            .then(|| merged_costs.iter().sum::<f64>() / merged_costs.len() as f64),
         daily,
         branches,
         commits_latest: report::latest_commits(&repos, &calls),
@@ -662,7 +598,7 @@ mod tests {
             serde_json::json!({
                 "gitAvailable": true, "repos": 0, "commits": 0, "commitsPerDay": 0.0,
                 "activeBranches": 0, "mergedBranches": 0, "abandonedBranches": 0,
-                "costPerCommitUsd": null, "costPerMergedBranchUsd": null,
+                "costPerCommitUsd": null,
                 "daily": [], "branches": [], "commitsLatest": [], "skipped": [], "unread": []
             })
         );

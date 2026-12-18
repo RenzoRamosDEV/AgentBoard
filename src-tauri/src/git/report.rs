@@ -25,13 +25,9 @@ pub(super) struct Call {
     pub cost_usd: f64,
 }
 
-/// Filas de las ramas locales no por defecto con commits propios en el periodo, con la fecha de
-/// su punta; por coste desc, última actividad desc y nombre.
-pub(super) fn branch_rows(
-    repos: &[ReadRepo],
-    calls: &[Call],
-    now: i64,
-) -> Vec<(GitBranchRow, i64)> {
+/// Filas de las ramas locales no por defecto con commits propios en el periodo; por coste desc,
+/// última actividad desc y nombre.
+pub(super) fn branch_rows(repos: &[ReadRepo], calls: &[Call], now: i64) -> Vec<GitBranchRow> {
     let by_branch = by_branch(calls);
     let mut rows = Vec::new();
     for r in repos {
@@ -61,23 +57,20 @@ pub(super) fn branch_rows(
                 .filter(|c| !c.is_subagent)
                 .map(|c| c.session.as_str())
                 .collect();
-            rows.push((
-                GitBranchRow {
-                    project_key: r.root.clone(),
-                    project: r.project.clone(),
-                    branch: b.name.clone(),
-                    commits: commit_ts.len() as i64,
-                    cost_usd: total_cost(calls.iter().copied()),
-                    sessions: sessions.len() as i64,
-                    first_ts,
-                    last_ts,
-                    status: r.repo.status(b, now),
-                },
-                b.tip_ts,
-            ));
+            rows.push(GitBranchRow {
+                project_key: r.root.clone(),
+                project: r.project.clone(),
+                branch: b.name.clone(),
+                commits: commit_ts.len() as i64,
+                cost_usd: total_cost(calls.iter().copied()),
+                sessions: sessions.len() as i64,
+                first_ts,
+                last_ts,
+                status: r.repo.status(b, now),
+            });
         }
     }
-    rows.sort_by(|(a, _), (b, _)| {
+    rows.sort_by(|a, b| {
         b.cost_usd
             .total_cmp(&a.cost_usd)
             .then(b.last_ts.cmp(&a.last_ts))

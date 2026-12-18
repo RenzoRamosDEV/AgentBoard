@@ -640,57 +640,6 @@ fn sin_commits_el_coste_por_commit_es_nulo_y_la_serie_tiene_ceros() {
     assert_eq!((o.commits, o.cost_per_commit_usd), (0, None));
     assert_eq!(o.daily.len(), 3);
     assert!(o.daily.iter().all(|d| d.commits == 0));
-    assert_eq!(o.cost_per_merged_branch_usd, None);
-}
-
-#[test]
-fn coste_medio_por_rama_fusionada_sin_limite_de_periodo_hasta_la_punta() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    let tip = NOW - 6 * DAY;
-    w.session_call(
-        "f1",
-        "claude-code",
-        1,
-        Some("fix/auth"),
-        tip - 20 * DAY,
-        4.0,
-    );
-    w.session_call("f1", "claude-code", 1, Some("fix/auth"), tip, 2.0);
-    w.session_call("f1", "claude-code", 1, Some("fix/auth"), tip + 1, 100.0);
-    w.session_call("g1", "claude-code", 1, Some("fix/ui"), NOW - DAY, 3.0);
-    w.session_call("x1", "codex", 1, Some("fix/ui"), NOW - DAY - 1, 50.0);
-    let git = RepoGit::new(&root)
-        .branch("fix/auth", tip)
-        .branch("fix/ui", NOW - DAY)
-        .merged("fix/auth")
-        .merged("fix/ui")
-        .commit("a1", tip, Some("fix/auth"))
-        .commit("u1", NOW - DAY, Some("fix/ui"))
-        .fake(FakeGit::default());
-    let filter = Filter {
-        from: Some(NOW - 7 * DAY),
-        agents: Some(vec!["claude-code".into()]),
-        ..Filter::default()
-    };
-    let o = w.overview(&git, &filter);
-    // fix/auth cuenta también la llamada anterior al periodo; fix/ui, solo las de Claude Code.
-    assert_eq!(o.merged_branches, 2);
-    assert_eq!(o.cost_per_merged_branch_usd, Some((6.0 + 3.0) / 2.0));
-    let only_period = Filter {
-        from: Some(NOW - 2 * DAY),
-        ..filter
-    };
-    let o = w.overview(&git, &only_period);
-    assert_eq!(
-        o.merged_branches, 1,
-        "fix/auth no tiene actividad en el periodo"
-    );
-    assert_eq!(o.cost_per_merged_branch_usd, Some(3.0));
-    let all = w.overview(&git, &Filter::default());
-    assert_eq!(all.merged_branches, 2);
-    assert_eq!(all.cost_per_merged_branch_usd, Some((6.0 + 53.0) / 2.0));
 }
 
 #[test]
@@ -955,7 +904,7 @@ fn ventanas_de_coste_en_sus_limites() {
 }
 
 #[test]
-fn el_informe_muestra_50_commits_y_lee_las_fechas_de_todos_los_padres_en_una_sola_lectura() {
+fn el_informe_muestra_15_commits_y_lee_las_fechas_de_todos_los_padres_en_una_sola_lectura() {
     let w = World::new();
     let root = w.root("atlas");
     w.active_project(1, "atlas", &root);
@@ -970,13 +919,13 @@ fn el_informe_muestra_50_commits_y_lee_las_fechas_de_todos_los_padres_en_una_sol
     let git = with_parents(git, &root, &[]);
     let o = w.overview(&git, &Filter::default());
     assert_eq!(o.commits, 60);
-    assert_eq!(o.commits_latest.len(), 50);
+    assert_eq!(o.commits_latest.len(), 15);
     assert_eq!(o.commits_latest[0].hash, hashes[58]);
     assert_eq!(o.commits_latest[1].hash, hashes[59]);
     assert_eq!(o.commits_latest[0].short_hash, &hashes[58][..7]);
     let lookups = parent_lookups(&git);
     assert_eq!(lookups.len(), 1);
-    // Los padres de los 60 commits, no solo de los 50 mostrados: sirven a cualquier subperiodo.
+    // Los padres de los 60 commits, no solo de los 15 mostrados: sirven a cualquier subperiodo.
     assert_eq!(lookups[0].len(), PARENTS.len() + 60);
 }
 
@@ -1044,7 +993,6 @@ fn dos_carpetas_del_mismo_repo_git_se_leen_una_sola_vez() {
     assert_eq!((o.repos, o.commits), (1, 1));
     assert_eq!(branch_rows(&o), vec![("feat/a".into(), 1, 3.0)]);
     assert_eq!(o.branches[0].sessions, 2);
-    assert_eq!(o.cost_per_merged_branch_usd, Some(3.0));
     assert_eq!(o.commits_latest[0].cost_usd, Some(3.0));
     assert_eq!(o.cost_per_commit_usd, Some(3.0));
     assert_eq!(git.calls().iter().filter(|(r, _)| r == &sub).count(), 1);
@@ -1343,7 +1291,7 @@ mod lector_y_plazo {
         (out, counter.load(Ordering::SeqCst))
     }
 
-    /// Dos repos con la misma rama fusionada y costes distintos; uno con dos carpetas.
+    /// Dos repos con la misma rama fusionada; uno con dos carpetas.
     fn merged_world() -> (World, FakeGit) {
         let w = World::new();
         let (a, b) = (w.root("a"), w.root("b"));
@@ -1373,21 +1321,12 @@ mod lector_y_plazo {
     }
 
     #[test]
-    fn el_coste_de_ramas_fusionadas_de_varios_repos_se_suma_por_repo_y_rama() {
-        let (w, git) = merged_world();
-        let o = w.overview(&git, &Filter::default());
-        assert_eq!(o.merged_branches, 3);
-        // a/fix/x 1, a/fix/y 2 (la llamada tras la punta no cuenta), b/fix/x 4 + 8 (dos carpetas).
-        assert_eq!(o.cost_per_merged_branch_usd, Some((1.0 + 2.0 + 12.0) / 3.0));
-    }
-
-    #[test]
-    fn el_coste_de_las_ramas_fusionadas_se_calcula_en_una_sola_consulta() {
+    fn el_informe_lee_la_base_en_dos_consultas() {
         let (w, git) = merged_world();
         let (o, statements) = count_statements(&w.conn, || w.overview(&git, &Filter::default()));
         assert_eq!(o.merged_branches, 3);
-        // Candidatos, llamadas del periodo y costes de las fusionadas.
-        assert_eq!(statements, 3);
+        // Candidatos y llamadas del periodo.
+        assert_eq!(statements, 2);
     }
 
     #[test]

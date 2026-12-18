@@ -72,7 +72,7 @@ function Turns({ id }: { id: string }) {
   const snap = useQuery("list_session_turns", key, () => api.sessionTurns(id, { limit: PAGE, offset }));
   return (
     <Card title={t("Turnos")} snap={snap} retry={() => retryQuery("list_session_turns", key)} isEmpty={(d) => d.total === 0} empty={{ title: t("Sin turnos"), text: t("Esta sesión no tiene turnos registrados.") }}>
-      {(d) => <DataTable rows={d.rows} columns={turnColumns()} rowKey={(r) => r.id} minWidth={980} server={{ offset: d.offset, total: d.total, onPage: setOffset, sort: { key: "n", desc: false }, onSort: () => undefined }} />}
+      {(d) => <DataTable rows={d.rows} columns={turnColumns()} rowKey={(r) => r.id} minWidth={900} server={{ offset: d.offset, total: d.total, onPage: setOffset, sort: { key: "n", desc: false }, onSort: () => undefined }} />}
     </Card>
   );
 }
@@ -114,7 +114,7 @@ function Content({ d, nav }: { d: Detail; nav: ScreenProps["nav"] }) {
       <Turns id={s.id} />
       {subagents.length > 0 && (
         <Card title={t("Subagentes lanzados en esta sesión")}>
-          <DataTable rows={subagents} columns={sessionColumns()} rowKey={(r) => r.id} onRowClick={(r) => nav.openSession(r.id)} defaultSort={{ key: "started", desc: false }} minWidth={1000} />
+          <DataTable rows={subagents} columns={sessionColumns()} rowKey={(r) => r.id} onRowClick={(r) => nav.openSession(r.id)} defaultSort={{ key: "started", desc: false }} minWidth={900} />
         </Card>
       )}
     </>

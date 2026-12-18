@@ -191,7 +191,7 @@ export function Agents(_: ScreenProps) {
               columns={comparison(total, models.data)}
               rowKey={(r) => r.key}
               defaultSort={{ key: "cost", desc: true }}
-              minWidth={980}
+              minWidth={900}
               totals={{
                 agent: t("Total"),
                 cost: fmt.usd(total),

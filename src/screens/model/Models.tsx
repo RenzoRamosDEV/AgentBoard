@@ -79,7 +79,7 @@ function Content({ d, prices }: { d: Data; prices: PriceRow[] | undefined }) {
         </Card>
       </div>
       <Card title={t("Ranking de modelos")}>
-        <DataTable rows={d.models} columns={ranking(quality, sources, Math.max(0, ...d.models.map((m) => m.costUsd)))} rowKey={(r) => r.key} defaultSort={{ key: "cost", desc: true }} minWidth={960} />
+        <DataTable rows={d.models} columns={ranking(quality, sources, Math.max(0, ...d.models.map((m) => m.costUsd)))} rowKey={(r) => r.key} defaultSort={{ key: "cost", desc: true }} minWidth={900} />
       </Card>
     </>
   );

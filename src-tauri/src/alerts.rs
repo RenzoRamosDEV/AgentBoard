@@ -236,6 +236,16 @@ impl Alerts {
         }
     }
 
+    /// Solo el tooltip de la bandeja (si cambió), sin lanzar avisos: al guardar un ajuste que
+    /// lo afecta, como «gasto de hoy en la bandeja», no hace falta esperar al siguiente escaneo.
+    pub fn refresh_tooltip(&self, readers: &crate::db::ReadPool, tray: &TrayIcon) {
+        let Ok((tooltip, _)) = readers.with(|conn| Ok(self.read(conn))) else {
+            return;
+        };
+        self.tooltip
+            .apply_if_changed(tooltip, |t| tray.set_tooltip(Some(t)).is_ok());
+    }
+
     /// Ajustes guardados: sustituyen a los de memoria y, como pueden cambiar los
     /// presupuestos, se vuelven a permitir los avisos.
     pub fn set_settings(&self, s: settings::Settings) {

@@ -447,6 +447,7 @@ export default {
   "El archivo no contiene ajustes que importar.": "O arquivo não contém ajustes para importar.",
   "El valor de «{campo}» no es válido.": "O valor de “{campo}” não é válido.",
   "No se pudieron guardar los ajustes: {error}": "Não foi possível guardar os ajustes: {error}",
+  "Se añade al texto que aparece al pasar el ratón sobre el icono de la bandeja.": "É adicionado ao texto que aparece ao passar o rato sobre o ícone da bandeja.",
   "Gasto": "Gasto",
   "Proyectos de más gasto": "Projetos com mais gasto",
   "Modelos de más gasto": "Modelos com mais gasto",

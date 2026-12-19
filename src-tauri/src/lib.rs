@@ -172,6 +172,7 @@ pub fn run() {
                 alerts,
                 login: Arc::default(),
                 sources: sources.clone(),
+                tray: tray.clone(),
             });
 
             // Precios y escaneo inicial, fuera del camino de la ventana. Mismo catálogo que el

@@ -455,6 +455,7 @@ export default {
   "El archivo no contiene ajustes que importar.": "The file contains no settings to import.",
   "El valor de «{campo}» no es válido.": "The value of “{campo}” is not valid.",
   "No se pudieron guardar los ajustes: {error}": "Could not save the settings: {error}",
+  "Se añade al texto que aparece al pasar el ratón sobre el icono de la bandeja.": "It is added to the text shown when you hover over the tray icon.",
   "Gasto": "Spend",
   "Proyectos de más gasto": "Top projects by spend",
   "Modelos de más gasto": "Top models by spend",

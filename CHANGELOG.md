@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.1.1 — 2026-12-19
+
+Parche: corrige una pérdida de rendimiento sin añadir funciones.
+
+### Corregido
+- La lectura de las sesiones vuelve a ser tan rápida como antes de actualizar SQLite: un archivo grande de Claude Code se procesaba entre 2 y 2,5 veces más despacio.
+
 ## 2.1.0 — 2026-12-19
 
 Menor: cambia cómo se navega por Ajustes y sigue siendo compatible; no rompe nada de lo que ya funcionaba. Recoge además las funciones nuevas publicadas antes como parches (2.0.13–2.0.16).

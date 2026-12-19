@@ -4,6 +4,7 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 use anyhow::{Context, Result};
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -448,6 +449,10 @@ fn configure_writer(conn: &Connection, file: bool) -> Result<()> {
     conn.busy_timeout(WRITE_WAIT)?;
     // La ingesta reutiliza ~16 sentencias y las consultas otras tantas (rusqlite trae 16).
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
+    // Desde SQLite 3.54 las sentencias con parámetros en el WHERE (p. ej. la búsqueda del turno
+    // de cada llamada) se recompilan en cada uso de la caché: rusqlite limpia los parámetros al
+    // devolverlas y eso las invalida. Sin ANALYZE el plan no depende de los valores.
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
     Ok(())
 }
 
@@ -685,6 +690,29 @@ pub mod trace {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    /// SQLite 3.54 marca `?1` de esta consulta (la del turno de cada llamada en la ingesta) como
+    /// parámetro que puede cambiar el plan, y la caché de rusqlite limpia los parámetros al
+    /// devolver la sentencia: sin la garantía de plan estable, cada uso la recompilaba.
+    #[test]
+    fn el_escritor_reutiliza_sin_recompilar_la_busqueda_del_turno() {
+        let conn = open_in_memory().unwrap();
+        let sql =
+            "SELECT id FROM turns WHERE session_id = ?1 AND ts <= ?2 ORDER BY ts DESC LIMIT 1";
+        for (session, ts) in [("a", 1_i64), ("b", 2), ("a", 3)] {
+            conn.prepare_cached(sql)
+                .unwrap()
+                .query_row(rusqlite::params![session, ts], |r| r.get::<_, String>(0))
+                .optional()
+                .unwrap();
+        }
+        let stmt = conn.prepare_cached(sql).unwrap();
+        assert_eq!(
+            stmt.get_status(rusqlite::StatementStatus::RePrepare),
+            0,
+            "la sentencia de la caché se recompiló"
+        );
+    }
 
     #[test]
     fn la_traza_distingue_compilar_de_reutilizar() {

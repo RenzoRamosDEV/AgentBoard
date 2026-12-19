@@ -414,6 +414,8 @@ export default {
   "Conectar con GitHub": "Se connecter avec GitHub",
   "Escribe este código en GitHub para autorizar AgentBoard:": "Saisissez ce code sur GitHub pour autoriser AgentBoard :",
   "Copiar": "Copier",
+  "Mostrar el gasto de hoy en la bandeja": "Afficher la dépense du jour dans la zone de notification",
+  "Se añade al texto que aparece al pasar el ratón sobre el icono de la bandeja.": "S'ajoute au texte affiché en survolant l'icône de la zone de notification.",
   "Gasto": "Dépenses",
   "Proyectos de más gasto": "Projets les plus coûteux",
   "Modelos de más gasto": "Modèles les plus coûteux",

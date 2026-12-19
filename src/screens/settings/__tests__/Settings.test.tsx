@@ -395,6 +395,15 @@ describe("Ajustes", () => {
       fireEvent.click(within(section("Presupuesto")).getByRole("switch", { name: "Avisar al llegar al 80%" }));
       await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ alertAt80: false }));
     });
+
+    it("gasto de hoy en la bandeja: refleja el ajuste y lo guarda", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const toggle = within(section("Presupuesto")).getByRole("switch", { name: "Mostrar el gasto de hoy en la bandeja" });
+      expect(toggle.getAttribute("aria-checked")).toBe("true");
+      fireEvent.click(toggle);
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ trayShowsToday: false }));
+    });
   });
 
   describe("Cuenta de GitHub", () => {

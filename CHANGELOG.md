@@ -4,12 +4,26 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
-## 2.0.18 — 2026-12-19
+## 2.1.1 — 2026-12-19
 
 Parche: corrige un fallo visual, sin funciones nuevas.
 
 ### Corregido
 - Las ventanas emergentes (como «Contribuciones del último año» en el Resumen) se abren siempre por encima de todo, sin que las tarjetas de cifras se pinten encima.
+
+## 2.1.0 — 2026-12-19
+
+Menor: cambia cómo se navega por Ajustes y sigue siendo compatible; no rompe nada de lo que ya funcionaba. Recoge además las funciones nuevas publicadas antes como parches (2.0.13–2.0.16).
+
+### Cambiado
+- Ajustes muestra cada apartado por separado: el menú de la izquierda es una lista de pestañas (también con flechas, Inicio y Fin) y solo se ve el apartado elegido. Al volver a Ajustes se abre el último usado, o el que pida un enlace (p. ej. «Presupuesto» desde el Resumen).
+
+### Añadido (publicado en 2.0.13–2.0.16)
+- Botón «Copiar resumen» en Markdown en el Resumen.
+- Exportar e importar ajustes con vista previa.
+- Interruptor para mostrar el gasto de hoy en la bandeja.
+- «Acerca de» ofrece siempre la última versión con su fecha y el botón «Actualizar a …», aunque se pulsara «Más tarde».
+- Modo arcoíris que recorre todos los colores en 20 s.
 
 ## 2.0.17 — 2026-12-19
 

@@ -16,6 +16,7 @@ import { Appearance } from "./Appearance";
 import { GithubAccountSection } from "./GithubAccountSection";
 import { SettingsTransfer } from "./SettingsTransfer";
 import { SourcesStatusSection } from "./SourcesStatusSection";
+import { panelId, SettingsTabs, tabId, useSettingsSection } from "./SettingsTabs";
 
 const SECTIONS = [
   { id: "apariencia", title: msg("Apariencia") },
@@ -27,7 +28,6 @@ const SECTIONS = [
   { id: "copia", title: msg("Copia de ajustes") },
   { id: "acerca", title: msg("Acerca de") },
 ];
-
 
 /** Importe en USD: vacío → `null`; no numérico o ≤ 0 → `undefined` (no válido). */
 export function parseUsd(text: string): number | null | undefined {
@@ -239,46 +239,28 @@ export function Settings({ settings, saveSettings, section }: ScreenProps) {
   const saveAccent = useCallback((accent: string) => save({ accent }), [save]);
   const saveTheme = useCallback((theme: ThemeId) => save({ theme }), [save]);
 
-  useEffect(() => {
-    if (section) document.getElementById(section)?.scrollIntoView?.({ block: "start" });
-  }, [section]);
+  const [current, setCurrent] = useSettingsSection(SECTIONS, section);
 
   if (!settings) return <ScreenHeader id="settings" />;
+  const content: Record<string, ReactNode> = {
+    apariencia: <Appearance accent={settings.accent} theme={settings.theme} onSave={saveAccent} onSaveTheme={saveTheme} />,
+    general: <General settings={settings} save={save} />,
+    datos: <Data settings={settings} save={save} />,
+    fuentes: <SourcesStatusSection />,
+    github: <GithubAccountSection />,
+    presupuesto: <Budget settings={settings} save={save} />,
+    copia: <SettingsTransfer settings={settings} save={saveSettings} />,
+    acerca: <About />,
+  };
+  const active = SECTIONS.find((s) => s.id === current)!;
   return (
     <>
       <ScreenHeader id="settings" meta={<span />} />
       <div className="settings">
-        <nav className="settings-index" aria-label={t("Secciones de ajustes")}>
-          {SECTIONS.map((s) => (
-            <a key={s.id} href={`#${s.id}`} className={section === s.id ? "nav-on" : undefined}>
-              {t(s.title)}
-            </a>
-          ))}
-        </nav>
-        <div className="settings-body">
-          <Section id="apariencia" title="Apariencia">
-            <Appearance accent={settings.accent} theme={settings.theme} onSave={saveAccent} onSaveTheme={saveTheme} />
-          </Section>
-          <Section id="general" title="General">
-            <General settings={settings} save={save} />
-          </Section>
-          <Section id="datos" title="Datos y privacidad">
-            <Data settings={settings} save={save} />
-          </Section>
-          <Section id="fuentes" title="Estado de las fuentes">
-            <SourcesStatusSection />
-          </Section>
-          <Section id="github" title="Cuenta de GitHub">
-            <GithubAccountSection />
-          </Section>
-          <Section id="presupuesto" title="Presupuesto">
-            <Budget settings={settings} save={save} />
-          </Section>
-          <Section id="copia" title="Copia de ajustes">
-            <SettingsTransfer settings={settings} save={saveSettings} />
-          </Section>
-          <Section id="acerca" title="Acerca de">
-            <About />
+        <SettingsTabs tabs={SECTIONS} current={current} onSelect={setCurrent} />
+        <div role="tabpanel" id={panelId(current)} aria-labelledby={tabId(current)} className="settings-body">
+          <Section key={current} id={current} title={active.title}>
+            {content[current]}
           </Section>
         </div>
       </div>

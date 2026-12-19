@@ -22,6 +22,7 @@ const Fake = (id: string) =>
         {sessionId && ` s=${sessionId}`}
         <button onClick={() => nav.openProject("C:/src/agentboard", "agentboard")}>abrir proyecto</button>
         <button onClick={() => nav.openSession("abcdef123456")}>abrir sesión</button>
+        <button onClick={() => nav.openSettings("presupuesto")}>ir al presupuesto</button>
         {id === "settings" && <button onClick={() => void saveSettings({ language: "pt" })}>Português</button>}
         {id === "settings" && <button onClick={() => void saveSettings({ theme: "piedra" })}>Tema piedra</button>}
       </div>
@@ -88,6 +89,16 @@ describe("App", () => {
     page.scrollTop = 900;
     fireEvent.click(screen.getByRole("button", { name: "Precios" }));
     expect((await screen.findByTestId("screen")).textContent).toContain("pricing");
+    expect(page.scrollTop).toBe(0);
+  });
+
+  it("un apartado de Ajustes también se abre arriba", async () => {
+    mount(memStorage({ "agentboard.screen": "git" }));
+    await screen.findByTestId("screen");
+    const page = document.scrollingElement ?? document.documentElement;
+    page.scrollTop = 900;
+    fireEvent.click(screen.getByRole("button", { name: "ir al presupuesto" }));
+    expect((await screen.findByTestId("screen")).textContent).toMatch(/^settings/);
     expect(page.scrollTop).toBe(0);
   });
 

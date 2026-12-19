@@ -38,11 +38,164 @@ afterEach(() => {
 const section = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
 
 describe("Ajustes", () => {
-  it("índice con las ocho secciones", () => {
-    backend();
-    renderScreen(Settings, { settings: saved });
-    const index = screen.getByRole("navigation", { name: "Secciones de ajustes" });
-    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Copia de ajustes", "Acerca de"]);
+  describe("cada apartado en su pestaña", () => {
+    const NAMES = ["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Copia de ajustes", "Acerca de"];
+    const tabs = () => within(screen.getByRole("tablist", { name: "Secciones de ajustes" })).getAllByRole("tab");
+    const tab = (name: string) => screen.getByRole("tab", { name });
+    const selected = () => tabs().filter((b) => b.getAttribute("aria-selected") === "true").map((b) => b.textContent);
+    const panels = () => screen.getAllByRole("tabpanel");
+    const shown = () => panels().map((p) => within(p).getByRole("heading", { level: 2 }).textContent);
+
+    it("lista vertical con las ocho pestañas en orden", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const list = screen.getByRole("tablist", { name: "Secciones de ajustes" });
+      expect(list.getAttribute("aria-orientation")).toBe("vertical");
+      expect(tabs().map((b) => b.textContent)).toEqual(NAMES);
+      expect(tabs().every((b) => b.tagName === "BUTTON")).toBe(true);
+    });
+
+    it("sin sección pedida ni recordada abre Apariencia y solo pinta su panel", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      expect(selected()).toEqual(["Apariencia"]);
+      expect(shown()).toEqual(["Apariencia"]);
+      expect(screen.queryByRole("heading", { level: 2, name: "Presupuesto" })).toBeNull();
+    });
+
+    it("pestaña y panel enlazados: aria-controls, aria-labelledby y tabindex itinerante", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const active = tab("Apariencia");
+      const panel = panels()[0];
+      expect(active.getAttribute("aria-controls")).toBe(panel.id);
+      expect(panel.getAttribute("aria-labelledby")).toBe(active.id);
+      expect(tabs().map((b) => b.getAttribute("tabindex"))).toEqual(["0", "-1", "-1", "-1", "-1", "-1", "-1", "-1"]);
+      expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false", "false", "false", "false", "false", "false", "false"]);
+    });
+
+    it("pulsar una pestaña muestra solo ese apartado y quita el anterior", () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(tab("Presupuesto"));
+      expect(selected()).toEqual(["Presupuesto"]);
+      expect(shown()).toEqual(["Presupuesto"]);
+      expect(screen.queryByRole("heading", { level: 2, name: "Apariencia" })).toBeNull();
+      expect(tab("Presupuesto").getAttribute("tabindex")).toBe("0");
+      expect(tab("Apariencia").getAttribute("tabindex")).toBe("-1");
+      expect(tab("Presupuesto").className).toContain("nav-on");
+      expect(tab("Apariencia").className).not.toContain("nav-on");
+    });
+
+    it("la sección pedida al abrir (p. ej. desde un aviso) queda seleccionada", () => {
+      backend();
+      renderScreen(Settings, { settings: saved, section: "github" });
+      expect(selected()).toEqual(["Cuenta de GitHub"]);
+      expect(shown()).toEqual(["Cuenta de GitHub"]);
+    });
+
+    it("una sección desconocida abre la primera", () => {
+      backend();
+      renderScreen(Settings, { settings: saved, section: "no-existe" });
+      expect(selected()).toEqual(["Apariencia"]);
+    });
+
+    it("si cambia la sección pedida con la pantalla abierta, cambia de pestaña", () => {
+      backend();
+      const { rerender, nav, saveSettings } = renderScreen(Settings, { settings: saved, section: "general" });
+      expect(selected()).toEqual(["General"]);
+      rerender(<Settings nav={nav} settings={saved} saveSettings={saveSettings} section="presupuesto" />);
+      expect(selected()).toEqual(["Presupuesto"]);
+      expect(shown()).toEqual(["Presupuesto"]);
+    });
+
+    it("si deja de pedirse una sección con la pantalla abierta, sigue en la pestaña elegida", () => {
+      backend();
+      const { rerender, nav, saveSettings } = renderScreen(Settings, { settings: saved, section: "general" });
+      fireEvent.click(tab("Presupuesto"));
+      rerender(<Settings nav={nav} settings={saved} saveSettings={saveSettings} />);
+      expect(selected()).toEqual(["Presupuesto"]);
+    });
+
+    it("recuerda la última pestaña al volver sin sección pedida", () => {
+      backend();
+      const first = renderScreen(Settings, { settings: saved });
+      fireEvent.click(tab("Copia de ajustes"));
+      first.unmount();
+      renderScreen(Settings, { settings: saved });
+      expect(selected()).toEqual(["Copia de ajustes"]);
+    });
+
+    it("la sección pedida manda sobre la recordada", () => {
+      backend();
+      const first = renderScreen(Settings, { settings: saved });
+      fireEvent.click(tab("Copia de ajustes"));
+      first.unmount();
+      renderScreen(Settings, { settings: saved, section: "acerca" });
+      expect(selected()).toEqual(["Acerca de"]);
+    });
+
+    it("una sección recordada que ya no existe abre la primera", () => {
+      localStorage.setItem("agentboard.settingsSection", "vieja");
+      backend();
+      renderScreen(Settings, { settings: saved });
+      expect(selected()).toEqual(["Apariencia"]);
+    });
+
+    describe("teclado", () => {
+      const key = (name: string, k: string) => fireEvent.keyDown(tab(name), { key: k });
+
+      it("Flecha abajo pasa a la siguiente, la enfoca y la muestra", () => {
+        backend();
+        renderScreen(Settings, { settings: saved });
+        key("Apariencia", "ArrowDown");
+        expect(selected()).toEqual(["General"]);
+        expect(shown()).toEqual(["General"]);
+        expect(document.activeElement).toBe(tab("General"));
+      });
+
+      it("Flecha arriba pasa a la anterior", () => {
+        backend();
+        renderScreen(Settings, { settings: saved, section: "datos" });
+        key("Datos y privacidad", "ArrowUp");
+        expect(selected()).toEqual(["General"]);
+        expect(document.activeElement).toBe(tab("General"));
+      });
+
+      it("Flecha arriba en la primera da la vuelta a la última", () => {
+        backend();
+        renderScreen(Settings, { settings: saved });
+        key("Apariencia", "ArrowUp");
+        expect(selected()).toEqual(["Acerca de"]);
+        expect(document.activeElement).toBe(tab("Acerca de"));
+      });
+
+      it("Flecha abajo en la última da la vuelta a la primera", () => {
+        backend();
+        renderScreen(Settings, { settings: saved, section: "acerca" });
+        key("Acerca de", "ArrowDown");
+        expect(selected()).toEqual(["Apariencia"]);
+      });
+
+      it("Inicio y Fin van a la primera y a la última", () => {
+        backend();
+        renderScreen(Settings, { settings: saved, section: "presupuesto" });
+        key("Presupuesto", "End");
+        expect(selected()).toEqual(["Acerca de"]);
+        key("Acerca de", "Home");
+        expect(selected()).toEqual(["Apariencia"]);
+        expect(document.activeElement).toBe(tab("Apariencia"));
+      });
+
+      it("las teclas de navegación no desplazan la página; otras teclas no cambian de pestaña", () => {
+        backend();
+        renderScreen(Settings, { settings: saved, section: "general" });
+        expect(key("General", "ArrowRight")).toBe(true);
+        expect(key("General", "a")).toBe(true);
+        expect(selected()).toEqual(["General"]);
+        expect(key("General", "ArrowDown")).toBe(false);
+      });
+    });
   });
 
   describe("Apariencia: tema", () => {
@@ -232,7 +385,7 @@ describe("Ajustes", () => {
   describe("General", () => {
     it("idioma del sistema aparece resuelto y elegir otro guarda", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, language: "system" } });
+      const { saveSettings } = renderScreen(Settings, { section: "general", settings: { ...saved, language: "system" } });
       const radios = within(section("General")).getAllByRole("radio");
       expect(radios.map((r) => r.textContent)).toEqual(["Español", "English", "Português", "Français"]);
       expect(radios.find((r) => r.getAttribute("aria-checked") === "true")!.textContent).toBe("English");
@@ -248,7 +401,7 @@ describe("Ajustes", () => {
         get_data_info: () => ({ firstTs: 1, calls: 1, watchedFiles: 212, lastScan: 1 }),
         rebuild_cache: () => null,
       });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "datos", settings: saved });
       const s = section("Datos y privacidad");
       expect(await within(s).findByText("~/.claude/projects")).toBeTruthy();
       fireEvent.click(within(s).getByRole("button", { name: "Reconstruir caché…" }));
@@ -270,7 +423,7 @@ describe("Ajustes", () => {
 
       it("«Reconstruyendo…» con el botón desactivado hasta que el backend avisa de que terminó", async () => {
         const calls = backend({ rebuild_status: () => ({ state: "idle" }), rebuild_cache: () => null });
-        renderScreen(Settings, { settings: saved });
+        renderScreen(Settings, { section: "datos", settings: saved });
         await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_status")).toBe(true));
         expect((rebuildButton() as HTMLButtonElement).disabled).toBe(false);
         await confirmRebuild();
@@ -285,7 +438,7 @@ describe("Ajustes", () => {
       it("la consulta inicial que llega tarde no pisa la reconstrucción ya pedida", async () => {
         let answer: (s: unknown) => void = () => {};
         const calls = backend({ rebuild_status: () => new Promise((r) => (answer = r)), rebuild_cache: () => null });
-        renderScreen(Settings, { settings: saved });
+        renderScreen(Settings, { section: "datos", settings: saved });
         await waitFor(() => expect(calls.some((c) => c.cmd === "rebuild_status")).toBe(true));
         await confirmRebuild();
         await act(async () => answer({ state: "idle" }));
@@ -294,7 +447,7 @@ describe("Ajustes", () => {
 
       it("al abrir Ajustes con una reconstrucción en curso, se ve en curso", async () => {
         backend({ rebuild_status: () => ({ state: "running" }) });
-        renderScreen(Settings, { settings: saved });
+        renderScreen(Settings, { section: "datos", settings: saved });
         await waitFor(() => expect(rebuildButton().textContent).toBe("Reconstruyendo…"));
         expect((rebuildButton() as HTMLButtonElement).disabled).toBe(true);
       });
@@ -308,7 +461,7 @@ describe("Ajustes", () => {
             return null;
           },
         });
-        renderScreen(Settings, { settings: saved });
+        renderScreen(Settings, { section: "datos", settings: saved });
         await confirmRebuild();
         const alert = await screen.findByRole("alert");
         expect(alert.textContent).toBe("No se pudo reconstruir la caché: el hilo de ingesta no está en marcha");
@@ -323,7 +476,7 @@ describe("Ajustes", () => {
 
       it("si falla la relectura, el aviso del backend trae el error", async () => {
         backend({ rebuild_status: () => ({ state: "idle" }), rebuild_cache: () => null });
-        renderScreen(Settings, { settings: saved });
+        renderScreen(Settings, { section: "datos", settings: saved });
         await confirmRebuild();
         await act(() => emit("rebuild://status", { state: "failed", error: "falló el escaneo: sin disco" }));
         expect(screen.getByRole("alert").textContent).toBe("No se pudo reconstruir la caché: falló el escaneo: sin disco");
@@ -333,7 +486,7 @@ describe("Ajustes", () => {
 
     it("conservar el historial: interruptor desactivado por defecto con su explicación, y guarda", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "datos", settings: saved });
       const s = section("Datos y privacidad");
       const toggle = within(s).getByRole("switch", { name: /Conservar el historial/ });
       expect(toggle.getAttribute("aria-checked")).toBe("false");
@@ -349,19 +502,19 @@ describe("Ajustes", () => {
       };
       const warning = /se perderá lo conservado de logs que ya no existen/;
       backend(opts);
-      const off = renderScreen(Settings, { settings: saved });
+      const off = renderScreen(Settings, { section: "datos", settings: saved });
       fireEvent.click(within(section("Datos y privacidad")).getByRole("button", { name: "Reconstruir caché…" }));
       expect((await screen.findByRole("dialog")).textContent).not.toMatch(warning);
       off.unmount();
       backend(opts);
-      renderScreen(Settings, { settings: { ...saved, keepHistory: true } });
+      renderScreen(Settings, { section: "datos", settings: { ...saved, keepHistory: true } });
       fireEvent.click(within(section("Datos y privacidad")).getByRole("button", { name: "Reconstruir caché…" }));
       expect((await screen.findByRole("dialog")).textContent).toMatch(warning);
     });
 
     it("modo solo en memoria", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "datos", settings: saved });
       fireEvent.click(within(section("Datos y privacidad")).getByRole("switch", { name: /Solo en memoria/ }));
       await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ memoryOnly: true }));
     });
@@ -370,7 +523,7 @@ describe("Ajustes", () => {
   describe("Presupuesto", () => {
     it("valor no válido: error bajo el campo y no guarda; vaciar guarda null", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: { ...saved, dailyBudget: 15 } });
+      const { saveSettings } = renderScreen(Settings, { section: "presupuesto", settings: { ...saved, dailyBudget: 15 } });
       const daily = within(section("Presupuesto")).getByLabelText("Presupuesto diario (USD)");
       fireEvent.change(daily, { target: { value: "-3" } });
       fireEvent.blur(daily);
@@ -383,7 +536,7 @@ describe("Ajustes", () => {
 
     it("cambiar el mensual conserva los presupuestos por proyecto", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "presupuesto", settings: saved });
       const monthly = within(section("Presupuesto")).getByLabelText("Presupuesto mensual (USD)");
       fireEvent.change(monthly, { target: { value: "300" } });
       fireEvent.blur(monthly);
@@ -392,14 +545,14 @@ describe("Ajustes", () => {
 
     it("aviso al 80 %", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "presupuesto", settings: saved });
       fireEvent.click(within(section("Presupuesto")).getByRole("switch", { name: "Avisar al llegar al 80%" }));
       await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ alertAt80: false }));
     });
 
     it("gasto de hoy en la bandeja: refleja el ajuste y lo guarda", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "presupuesto", settings: saved });
       const toggle = within(section("Presupuesto")).getByRole("switch", { name: "Mostrar el gasto de hoy en la bandeja" });
       expect(toggle.getAttribute("aria-checked")).toBe("true");
       fireEvent.click(toggle);
@@ -419,7 +572,7 @@ describe("Ajustes", () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
       backend();
-      renderScreen(Settings, { settings: { ...saved, githubUser: "octocat", githubEmails: ["yo@x.com"] } });
+      renderScreen(Settings, { section: "copia", settings: { ...saved, githubUser: "octocat", githubEmails: ["yo@x.com"] } });
       fireEvent.click(box().getByRole("button", { name: "Copiar ajustes" }));
       expect(await box().findByText("Ajustes copiados")).toBeTruthy();
       const out = JSON.parse(writeText.mock.calls[0][0] as string);
@@ -433,7 +586,7 @@ describe("Ajustes", () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
       backend();
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "copia", settings: saved });
       fireEvent.click(box().getByRole("switch", { name: /Incluir presupuestos por proyecto/ }));
       fireEvent.click(box().getByRole("button", { name: "Copiar ajustes" }));
       await box().findByText("Ajustes copiados");
@@ -442,7 +595,7 @@ describe("Ajustes", () => {
 
     it("un archivo inválido muestra el error y no abre la vista previa ni guarda", () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "copia", settings: saved });
       paste(file({ language: "de" }));
       expect(box().getByRole("alert").textContent).toBe("El valor de «language» no es válido.");
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -451,7 +604,7 @@ describe("Ajustes", () => {
 
     it("vista previa y aplicación: conserva los presupuestos por proyecto de este equipo", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "copia", settings: saved });
       paste(file({ language: "en", monthlyBudget: 90, budgets: [{ kind: "project", key: "/otro/p", label: "p", monthly: 5 }, { kind: "agent", key: "codex", label: "Codex", monthly: 20 }] }));
       const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
       expect(within(dialog).getByText("$90.00")).toBeTruthy();
@@ -463,7 +616,7 @@ describe("Ajustes", () => {
 
     it("con el interruptor aplica también los presupuestos por proyecto del archivo", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "copia", settings: saved });
       const projectBudget = { kind: "project", key: "/otro/p", label: "p", monthly: 5 };
       paste(file({ budgets: [projectBudget] }));
       const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
@@ -474,7 +627,7 @@ describe("Ajustes", () => {
 
     it("si el guardado falla lo dice y no da la importación por hecha", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "copia", settings: saved });
       saveSettings.mockRejectedValueOnce("disco lleno");
       paste(file({ language: "en" }));
       fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Importar" }));
@@ -484,7 +637,7 @@ describe("Ajustes", () => {
 
     it("la vista previa nombra el arcoíris en vez de mostrar su valor interno", async () => {
       backend();
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "copia", settings: saved });
       paste(file({ accent: RAINBOW }));
       const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
       expect(within(dialog).getByText("Arcoíris")).toBeTruthy();
@@ -493,7 +646,7 @@ describe("Ajustes", () => {
 
     it("la vista previa muestra un acento hex tal cual", async () => {
       backend();
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "copia", settings: saved });
       paste(file({ accent: "#12ab34" }));
       const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
       expect(within(dialog).getByText("#12ab34")).toBeTruthy();
@@ -502,7 +655,7 @@ describe("Ajustes", () => {
 
     it("rechaza un archivo demasiado grande sin llegar a leerlo", async () => {
       backend();
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "copia", settings: saved });
       const text = vi.fn().mockResolvedValue(file({ language: "en" }));
       const big = { name: "enorme.json", size: MAX_FILE_CHARS + 1, text };
       fireEvent.change(box().getByLabelText("Elegir archivo…"), { target: { files: [big] } });
@@ -513,7 +666,7 @@ describe("Ajustes", () => {
 
     it("«Descargar archivo» lo guarda en Descargas desde el backend y dice dónde", async () => {
       const calls = backend({ export_settings_file: () => "/home/yo/Descargas/agentboard-ajustes.json" });
-      renderScreen(Settings, { settings: { ...saved, githubUser: "octocat" } });
+      renderScreen(Settings, { section: "copia", settings: { ...saved, githubUser: "octocat" } });
       fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
       expect(await box().findByText("Guardado en /home/yo/Descargas/agentboard-ajustes.json")).toBeTruthy();
       const call = calls.find((c) => c.cmd === "export_settings_file")!;
@@ -524,14 +677,14 @@ describe("Ajustes", () => {
 
     it("si no se puede guardar el archivo lo dice", async () => {
       backend({ export_settings_file: () => { throw "sin permiso"; } });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "copia", settings: saved });
       fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
       expect((await box().findByRole("alert")).textContent).toBe("No se pudo guardar el archivo: sin permiso");
     });
 
     it("cancelar la vista previa no guarda nada", async () => {
       backend();
-      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const { saveSettings } = renderScreen(Settings, { section: "copia", settings: saved });
       paste(file({ language: "en" }));
       fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
       expect(screen.queryByRole("dialog")).toBeNull();
@@ -551,7 +704,7 @@ describe("Ajustes", () => {
         github_login_wait: () => new Promise((ok, fail) => wait.push({ ok, fail })),
         ...over,
       });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "github", settings: saved });
       return { calls, wait };
     }
     const gh = () => section("Cuenta de GitHub");
@@ -642,7 +795,7 @@ describe("Ajustes", () => {
 
     it("conectado: avatar, nombre, @login con el icono y «Desconectar»", async () => {
       backend();
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "github", settings: saved });
       const login = await within(gh()).findByText("@octocat");
       expect(login.closest(".gh-login")!.querySelector("svg[aria-hidden='true']")).toBeTruthy();
       expect(await within(gh()).findByText("Lucía Ferrer")).toBeTruthy();
@@ -659,7 +812,7 @@ describe("Ajustes", () => {
           return { revokeUrl: "https://github.com/settings/connections/applications/x" };
         },
       });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "github", settings: saved });
       fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
       const revoke = await within(gh()).findByRole("button", { name: "Revocar el acceso en GitHub" });
       expect(calls.some((c) => c.cmd === "github_logout")).toBe(true);
@@ -675,7 +828,7 @@ describe("Ajustes", () => {
           throw "keychain";
         },
       });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "github", settings: saved });
       fireEvent.click(await within(gh()).findByRole("button", { name: "Desconectar" }));
       expect((await within(gh()).findByRole("alert")).textContent).toContain("No se pudo acceder al almacén de credenciales del sistema");
       expect(within(gh()).getByText("@octocat")).toBeTruthy();
@@ -700,7 +853,7 @@ describe("Ajustes", () => {
             src({ id: "gemini", name: "Gemini CLI", health: "empty", files: 0 }),
           ]),
       });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       expect(cells(await rowOf("Claude Code"))).toEqual(["Claude Code", "OK", "hace 2 min", "184", "0"]);
       expect(within(fuentes()).getAllByRole("columnheader").map((c) => c.textContent)).toEqual(["Fuente", "Estado", "Última lectura", "Archivos", "Errores"]);
       expect(cells(await rowOf("OpenCode"))).toEqual(["OpenCode", "Con avisos", "hace 2 min", "3", "2"]);
@@ -709,7 +862,7 @@ describe("Ajustes", () => {
 
     it("los avisos dicen qué pasó con mensajes genéricos", async () => {
       backend({ sources_status: () => status([src({ health: "warning", errors: 1, unreadable: 2, lastError: "permissionDenied" })]) });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       const warn = within(await rowOf("Claude Code")).getByText("Con avisos");
       expect(warn.className).toContain("warn-text");
       expect(warn.getAttribute("title")).toBe("2 carpetas no se pudieron leer · Último error: permiso denegado");
@@ -720,20 +873,20 @@ describe("Ajustes", () => {
       backend({
         sources_status: () => status(Object.keys(kinds).map((k) => src({ id: k, name: k, health: "warning", errors: 1, lastError: k as ErrorKind }))),
       });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       for (const [k, text] of Object.entries(kinds)) {
         expect(within(await rowOf(k)).getByText("Con avisos").getAttribute("title")).toBe(`Último error: ${text}`);
       }
       cleanup();
       queryStore.clear();
       backend({ sources_status: () => status([src({ health: "warning", unreadable: 1 })]) });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       expect(within(await rowOf("Claude Code")).getByText("Con avisos").getAttribute("title")).toBe("1 carpeta no se pudo leer");
     });
 
     it("sin escaneo completo aún: «Leyendo…» y última lectura vacía", async () => {
       backend({ sources_status: () => status([src({ health: "pending", lastScan: null, files: 0 })]) });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       expect(cells(await rowOf("Claude Code"))).toEqual(["Claude Code", "Leyendo…", "—", "0", "0"]);
     });
 
@@ -748,7 +901,7 @@ describe("Ajustes", () => {
         cleanup();
         queryStore.clear();
         backend({ sources_status: () => status([src({})], watcher) });
-        renderScreen(Settings, { settings: saved });
+        renderScreen(Settings, { section: "fuentes", settings: saved });
         const el = await within(fuentes()).findByText(text);
         expect(el.className.includes("warn-text")).toBe(warn);
       }
@@ -757,7 +910,7 @@ describe("Ajustes", () => {
     it("cargando y sin fuentes", async () => {
       let answer: (s: SourcesStatus) => void = () => undefined;
       backend({ sources_status: () => new Promise<SourcesStatus>((r) => (answer = r)) });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       expect(within(fuentes()).getByText("Cargando…")).toBeTruthy();
       act(() => answer(status([])));
       expect(await within(fuentes()).findByText("No hay fuentes de datos configuradas.")).toBeTruthy();
@@ -766,7 +919,7 @@ describe("Ajustes", () => {
 
     it("«Volver a escanear» lanza un escaneo completo, no una reconstrucción", async () => {
       const calls = backend({ sources_status: () => status([src({})]) });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       await rowOf("Claude Code");
       fireEvent.click(within(fuentes()).getByRole("button", { name: "Volver a escanear" }));
       await waitFor(() => expect(calls.some((c) => c.cmd === "rescan_sources")).toBe(true));
@@ -776,7 +929,7 @@ describe("Ajustes", () => {
     it("el botón queda desactivado mientras se encola el escaneo", async () => {
       let done: () => void = () => undefined;
       backend({ sources_status: () => status([src({})]), rescan_sources: () => new Promise<null>((r) => (done = () => r(null))) });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       await rowOf("Claude Code");
       const button = within(fuentes()).getByRole("button", { name: "Volver a escanear" }) as HTMLButtonElement;
       fireEvent.click(button);
@@ -787,7 +940,7 @@ describe("Ajustes", () => {
 
     it("no muestra rutas ni carpetas de logs, solo nombres y cifras", async () => {
       backend();
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "fuentes", settings: saved });
       await rowOf("Claude Code");
       expect(fuentes().textContent).not.toMatch(/[/\\]/);
     });
@@ -796,7 +949,7 @@ describe("Ajustes", () => {
       await loadLanguage("en");
       setLang("en");
       backend({ sources_status: () => status([src({ health: "warning", errors: 1, lastError: "notFound" })]) });
-      renderScreen(Settings, { settings: { ...saved, language: "en" } });
+      renderScreen(Settings, { section: "fuentes", settings: { ...saved, language: "en" } });
       const s = screen.getByRole("heading", { level: 2, name: "Source status" }).closest("section")!;
       expect(await within(s).findByText("With warnings")).toBeTruthy();
       expect(within(s).getByRole("button", { name: "Scan again" })).toBeTruthy();
@@ -807,7 +960,7 @@ describe("Ajustes", () => {
     const about = async (state: UpdaterState) => {
       updater.state = state;
       backend({ "plugin:app|version": () => "2.0.9" });
-      renderScreen(Settings, { settings: saved });
+      renderScreen(Settings, { section: "acerca", settings: saved });
       const s = section("Acerca de");
       expect(await within(s).findByText("Versión 2.0.9")).toBeTruthy();
       return s;
@@ -851,7 +1004,7 @@ describe("Ajustes", () => {
       setLang("en");
       updater.state = { status: "available", version: "2.0.12", date: "2026-12-01T10:00:00Z", dismissed: false };
       backend({ "plugin:app|version": () => "2.0.9" });
-      renderScreen(Settings, { settings: { ...saved, language: "en" } });
+      renderScreen(Settings, { section: "acerca", settings: { ...saved, language: "en" } });
       const s = screen.getByRole("heading", { level: 2, name: "About" }).closest("section")!;
       expect(await within(s).findByText(/^Version 2\.0\.12 available · released on .*Dec/)).toBeTruthy();
       expect(within(s).getByRole("button", { name: "Update to 2.0.12" })).toBeTruthy();

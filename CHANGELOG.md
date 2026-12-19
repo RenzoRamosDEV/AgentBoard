@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.0.18 — 2026-12-19
+
+Parche: corrige un fallo visual, sin funciones nuevas.
+
+### Corregido
+- Las ventanas emergentes (como «Contribuciones del último año» en el Resumen) se abren siempre por encima de todo, sin que las tarjetas de cifras se pinten encima.
+
 ## 2.0.17 — 2026-12-19
 
 Parche: corrige un fallo visual, sin funciones nuevas.

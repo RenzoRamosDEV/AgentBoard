@@ -129,6 +129,32 @@ describe("Dialog", () => {
     expect(document.activeElement).toBe(rebuild);
   });
 
+  it("se pinta fuera de su contenedor, colgado de body, para quedar por encima de todo", () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <div className="gh-panel" style={{ position: "sticky" }}>
+        <Dialog open title="Año" onClose={onClose}>
+          <button type="button">Cerrar</button>
+        </Dialog>
+      </div>,
+    );
+    const d = screen.getByRole("dialog", { name: "Año" });
+    expect(container.contains(d)).toBe(false);
+    expect(d.parentElement?.parentElement).toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Cerrar" }));
+    fireEvent.keyDown(d, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("pulsar en el fondo cierra; pulsar dentro no", () => {
+    const onClose = setup();
+    const d = screen.getByRole("dialog");
+    fireEvent.mouseDown(d);
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.mouseDown(d.parentElement!);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("cerrado no pinta nada", () => {
     render(<Dialog open={false} title="x" onClose={() => {}}>hola</Dialog>);
     expect(screen.queryByRole("dialog")).toBeNull();

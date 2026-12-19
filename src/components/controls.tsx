@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { agentStyle } from "../lib/agents";
 import type { Delta } from "../lib/delta";
 import { t } from "../lib/i18n";
@@ -125,13 +126,16 @@ export function Dialog({ open, title, onClose, children }: { open: boolean; titl
     }
     trapTab(e);
   };
-  return (
+  // Colgado de body: dentro de un padre con su propio contexto de apilado (p. ej. el panel sticky
+  // de GitHub) ningún z-index lo sacaría por encima de lo que se pinta después.
+  return createPortal(
     <div className="scrim" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} role="dialog" aria-modal="true" aria-label={title} className="dialog" onKeyDown={onKeyDown}>
         <h2 className="dialog-title">{title}</h2>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

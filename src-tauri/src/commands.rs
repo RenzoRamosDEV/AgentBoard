@@ -716,6 +716,22 @@ pub async fn get_settings() -> CmdResult<Settings> {
     run_blocking(|| Ok(settings::load())).await
 }
 
+/// Guarda la copia de ajustes en la carpeta de descargas (o en la personal si no hay) y
+/// devuelve su ruta.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.export_settings_file", level = "info", skip_all)]
+pub async fn export_settings_file(contents: String) -> CmdResult<String> {
+    run_blocking(move || {
+        let dir = dirs::download_dir()
+            .or_else(dirs::home_dir)
+            .ok_or_else(|| anyhow::anyhow!("no se encontró la carpeta de descargas"))?;
+        Ok(settings::write_export(&dir, &contents)?
+            .display()
+            .to_string())
+    })
+    .await
+}
+
 #[tauri::command]
 #[tracing::instrument(name = "cmd.set_settings", level = "info", skip_all)]
 pub async fn set_settings(

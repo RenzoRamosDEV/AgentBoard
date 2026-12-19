@@ -253,6 +253,7 @@ pub fn run() {
             commands::refresh_prices,
             commands::get_settings,
             commands::set_settings,
+            commands::export_settings_file,
             commands::rebuild_cache,
             commands::rebuild_status,
             commands::sources_status,

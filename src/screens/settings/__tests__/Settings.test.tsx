@@ -11,6 +11,7 @@ import { emit } from "@tauri-apps/api/event";
 import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex } from "../../../lib/rainbow";
 import type { UpdaterState } from "../../../lib/updater";
 import { fmt } from "../../../lib/format";
+import { MAX_FILE_CHARS } from "../../../lib/settingsTransfer";
 
 /** Sustituto del hook de actualizaciones: cada prueba fija el estado y comprueba las acciones pulsadas. */
 const updater = vi.hoisted(() => ({
@@ -37,11 +38,11 @@ afterEach(() => {
 const section = (name: string) => screen.getByRole("heading", { level: 2, name }).closest("section")!;
 
 describe("Ajustes", () => {
-  it("índice con las siete secciones", () => {
+  it("índice con las ocho secciones", () => {
     backend();
     renderScreen(Settings, { settings: saved });
     const index = screen.getByRole("navigation", { name: "Secciones de ajustes" });
-    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Acerca de"]);
+    expect(within(index).getAllByRole("link").map((a) => a.textContent)).toEqual(["Apariencia", "General", "Datos y privacidad", "Estado de las fuentes", "Cuenta de GitHub", "Presupuesto", "Copia de ajustes", "Acerca de"]);
   });
 
   describe("Apariencia: tema", () => {
@@ -403,6 +404,138 @@ describe("Ajustes", () => {
       expect(toggle.getAttribute("aria-checked")).toBe("true");
       fireEvent.click(toggle);
       await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ trayShowsToday: false }));
+    });
+  });
+
+  describe("Copia de ajustes", () => {
+    const file = (settings: Record<string, unknown>) => JSON.stringify({ format: "agentboard-settings", version: 1, settings });
+    const box = () => within(section("Copia de ajustes"));
+    const paste = (text: string) => {
+      fireEvent.change(box().getByLabelText("Contenido del archivo de ajustes"), { target: { value: text } });
+      fireEvent.click(box().getByRole("button", { name: "Revisar" }));
+    };
+
+    it("copia un JSON sin GitHub, caché ni presupuestos por proyecto", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      backend();
+      renderScreen(Settings, { settings: { ...saved, githubUser: "octocat", githubEmails: ["yo@x.com"] } });
+      fireEvent.click(box().getByRole("button", { name: "Copiar ajustes" }));
+      expect(await box().findByText("Ajustes copiados")).toBeTruthy();
+      const out = JSON.parse(writeText.mock.calls[0][0] as string);
+      expect(out.format).toBe("agentboard-settings");
+      expect(out.settings.monthlyBudget).toBe(250);
+      expect(out.settings.budgets).toEqual([]);
+      expect(JSON.stringify(out)).not.toMatch(/octocat|yo@x.com|memoryOnly|keepHistory/);
+    });
+
+    it("con el interruptor incluye los presupuestos por proyecto", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      backend();
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(box().getByRole("switch", { name: /Incluir presupuestos por proyecto/ }));
+      fireEvent.click(box().getByRole("button", { name: "Copiar ajustes" }));
+      await box().findByText("Ajustes copiados");
+      expect(JSON.parse(writeText.mock.calls[0][0] as string).settings.budgets).toEqual(saved.budgets);
+    });
+
+    it("un archivo inválido muestra el error y no abre la vista previa ni guarda", () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      paste(file({ language: "de" }));
+      expect(box().getByRole("alert").textContent).toBe("El valor de «language» no es válido.");
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(saveSettings).not.toHaveBeenCalled();
+    });
+
+    it("vista previa y aplicación: conserva los presupuestos por proyecto de este equipo", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      paste(file({ language: "en", monthlyBudget: 90, budgets: [{ kind: "project", key: "/otro/p", label: "p", monthly: 5 }, { kind: "agent", key: "codex", label: "Codex", monthly: 20 }] }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      expect(within(dialog).getByText("$90.00")).toBeTruthy();
+      expect(saveSettings).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Importar" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ language: "en", monthlyBudget: 90, budgets: [saved.budgets[0], { kind: "agent", key: "codex", label: "Codex", monthly: 20 }] }));
+      expect(await box().findByText("Ajustes importados")).toBeTruthy();
+    });
+
+    it("con el interruptor aplica también los presupuestos por proyecto del archivo", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      const projectBudget = { kind: "project", key: "/otro/p", label: "p", monthly: 5 };
+      paste(file({ budgets: [projectBudget] }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      fireEvent.click(within(dialog).getByRole("switch", { name: /Aplicar también los presupuestos por proyecto/ }));
+      fireEvent.click(within(dialog).getByRole("button", { name: "Importar" }));
+      await waitFor(() => expect(saveSettings).toHaveBeenCalledWith({ budgets: [projectBudget] }));
+    });
+
+    it("si el guardado falla lo dice y no da la importación por hecha", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      saveSettings.mockRejectedValueOnce("disco lleno");
+      paste(file({ language: "en" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Importar" }));
+      expect((await box().findByRole("alert")).textContent).toBe("No se pudieron guardar los ajustes: disco lleno");
+      expect(box().queryByText("Ajustes importados")).toBeNull();
+    });
+
+    it("la vista previa nombra el arcoíris en vez de mostrar su valor interno", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      paste(file({ accent: RAINBOW }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      expect(within(dialog).getByText("Arcoíris")).toBeTruthy();
+      expect(within(dialog).queryByText(RAINBOW)).toBeNull();
+    });
+
+    it("la vista previa muestra un acento hex tal cual", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      paste(file({ accent: "#12ab34" }));
+      const dialog = await screen.findByRole("dialog", { name: "Importar ajustes" });
+      expect(within(dialog).getByText("#12ab34")).toBeTruthy();
+      expect(within(dialog).queryByText("Arcoíris")).toBeNull();
+    });
+
+    it("rechaza un archivo demasiado grande sin llegar a leerlo", async () => {
+      backend();
+      renderScreen(Settings, { settings: saved });
+      const text = vi.fn().mockResolvedValue(file({ language: "en" }));
+      const big = { name: "enorme.json", size: MAX_FILE_CHARS + 1, text };
+      fireEvent.change(box().getByLabelText("Elegir archivo…"), { target: { files: [big] } });
+      expect((await box().findByRole("alert")).textContent).toBe("El archivo es demasiado grande.");
+      expect(text).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("«Descargar archivo» lo guarda en Descargas desde el backend y dice dónde", async () => {
+      const calls = backend({ export_settings_file: () => "/home/yo/Descargas/agentboard-ajustes.json" });
+      renderScreen(Settings, { settings: { ...saved, githubUser: "octocat" } });
+      fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
+      expect(await box().findByText("Guardado en /home/yo/Descargas/agentboard-ajustes.json")).toBeTruthy();
+      const call = calls.find((c) => c.cmd === "export_settings_file")!;
+      const out = JSON.parse(call.args.contents as string);
+      expect(out.format).toBe("agentboard-settings");
+      expect(call.args.contents).not.toContain("octocat");
+    });
+
+    it("si no se puede guardar el archivo lo dice", async () => {
+      backend({ export_settings_file: () => { throw "sin permiso"; } });
+      renderScreen(Settings, { settings: saved });
+      fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
+      expect((await box().findByRole("alert")).textContent).toBe("No se pudo guardar el archivo: sin permiso");
+    });
+
+    it("cancelar la vista previa no guarda nada", async () => {
+      backend();
+      const { saveSettings } = renderScreen(Settings, { settings: saved });
+      paste(file({ language: "en" }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancelar" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(saveSettings).not.toHaveBeenCalled();
     });
   });
 

@@ -44,7 +44,7 @@ const availableFrom = ({ version, date }: UpdateLike): UpdaterState => ({
 export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
   let state: UpdaterState = { status: "idle" };
   let update: UpdateLike | null = null;
-  let checking: Promise<void> = Promise.resolve();
+  let pending: Promise<void> | null = null;
   const listeners = new Set<() => void>();
 
   const set = (next: UpdaterState) => {
@@ -62,14 +62,38 @@ export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
     }
   }
 
-  /** Fuera de los estados `from` no lanza otra: así nunca hay dos comprobaciones a la vez. */
-  const checkFrom = (...from: Status[]) => () => {
-    if (from.includes(state.status)) {
-      set({ status: "checking" });
-      checking = runCheck();
-    }
-    return checking;
+  /** Solo arranca `run` desde los estados `from` y sin otra comprobación en curso: nunca hay dos a la vez. */
+  const runFrom = (from: Status[], run: () => Promise<void>) => () => {
+    if (pending || !from.includes(state.status)) return pending ?? Promise.resolve();
+    pending = run().finally(() => {
+      pending = null;
+    });
+    return pending;
   };
+
+  const checkFrom = (...from: Status[]) =>
+    runFrom(from, () => {
+      set({ status: "checking" });
+      return runCheck();
+    });
+
+  const pollable: Status[] = ["upToDate", "error", "available"];
+
+  /** Comprobación silenciosa: no pasa por `checking` y un fallo no tapa lo que ya se mostraba. */
+  async function runPoll() {
+    try {
+      const found = await check();
+      if (!pollable.includes(state.status)) return;
+      if (found) {
+        update = found;
+        if (state.status !== "available" || state.version !== found.version) set(availableFrom(found));
+      } else if (state.status === "error") {
+        set({ status: "upToDate" });
+      }
+    } catch (e) {
+      log(e);
+    }
+  }
 
   async function install() {
     if (state.status !== "available" || !update) return;
@@ -110,6 +134,7 @@ export function createUpdater({ check, relaunch, log }: UpdaterDeps) {
     },
     start: checkFrom("idle"),
     retry: checkFrom("error", "upToDate"),
+    poll: runFrom(pollable, runPoll),
     install,
     dismiss() {
       if (state.status === "available") set({ ...state, dismissed: true });

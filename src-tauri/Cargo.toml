@@ -4,7 +4,7 @@ resolver = "2"
 
 [package]
 name = "agentboard"
-version = "2.1.0"
+version = "2.2.0"
 description = "Coste y actividad de tus agentes de código, en local"
 edition = "2021"
 

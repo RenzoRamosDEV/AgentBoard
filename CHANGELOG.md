@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.2.0 — 2026-12-19
+
+Menor: añade una función nueva compatible; no rompe nada de lo que ya funcionaba.
+
+### Añadido
+- Con la app abierta se buscan actualizaciones cada 30 minutos y al volver a la ventana (como mucho una vez cada 5 minutos), así el aviso «Versión … disponible» aparece sin tener que cerrar y abrir AgentBoard. La búsqueda es silenciosa: el aviso y Ajustes no parpadean, un fallo de red no borra lo que ya se mostraba y «Más tarde» se respeta mientras no salga una versión más nueva.
+
 ## 2.1.0 — 2026-12-19
 
 Menor: cambia cómo se navega por Ajustes y sigue siendo compatible; no rompe nada de lo que ya funcionaba. Recoge además las funciones nuevas publicadas antes como parches (2.0.13–2.0.16).

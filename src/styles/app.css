@@ -418,17 +418,22 @@
 .heat-cell { width: 12px; height: 12px; border-radius: var(--radius-xs); }
 .heat-foot { display: flex; justify-content: flex-end; font-size: var(--fs-label); color: var(--text-label); }
 
-.calendar { display: flex; flex-direction: column; gap: 4px; width: max-content; }
+/* Celdas fluidas entre 6 px (si no caben, scroll) y 11 px: 14 px de días + 8 o 13 px por semana. */
+.calendar { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: calc(14px + var(--weeks) * 13px); }
+/* El relleno compensado deja sitio al contorno de foco de las celdas del borde. */
+.cal-scroll { overflow-x: auto; padding: 3px; margin: -3px; }
+.cal-inner { min-width: calc(14px + var(--weeks) * 8px); }
 .cal-months { display: grid; gap: 2px; margin-left: 16px; height: 12px; font-size: 11px; color: var(--text-muted); }
 .cal-months span { white-space: nowrap; }
 .cal-body { display: flex; gap: 2px; }
-.cal-days { display: grid; grid-template-rows: repeat(7, 11px); gap: 2px; width: 14px; font-size: 11px; line-height: 11px; color: var(--text-muted); }
-.cal-grid { display: flex; flex-direction: column; gap: 2px; }
+.cal-days { display: grid; grid-template-rows: repeat(7, minmax(0, 1fr)); align-items: center; gap: 2px; width: 14px; flex: none; contain: size; font-size: 11px; line-height: 1; color: var(--text-muted); }
+.cal-grid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .cal-row { display: grid; gap: 2px; }
 .cal-cell { display: inline-block; width: 11px; height: 11px; border-radius: var(--radius-xs); }
+.cal-row .cal-cell { width: auto; height: auto; aspect-ratio: 1; }
 .cal-cell:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 1px; }
 .cal-future { background: transparent; }
-.cal-foot { display: flex; justify-content: space-between; gap: 12px; font-size: var(--fs-label); color: var(--text-label); min-height: 18px; }
+.cal-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; font-size: var(--fs-label); color: var(--text-label); min-height: 18px; }
 .cal-legend { display: inline-flex; align-items: center; gap: 3px; }
 
 /* ---------- Shell ---------- */

@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { AreaLine, ContributionCalendar, DualAxis, Heatmap, HBars, Meter, ProgressBar, ShareBar, Sparkline, StackedArea, type StackedBar } from "../index";
@@ -284,6 +286,49 @@ describe("ContributionCalendar", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("7 contribuciones el 4 dic 2026");
     fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
     expect(document.activeElement?.getAttribute("aria-label")).toBe("0 contribuciones el 27 nov 2026");
+  });
+
+  it("celdas y leyenda usan la escala del acento (--heat-N), que sigue al arcoíris", () => {
+    const { container } = render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
+    expect(cell.style.background).toBe("var(--heat-4)");
+    const legend = Array.from(container.querySelectorAll<HTMLElement>(".cal-legend .cal-cell")).map((c) => c.style.background);
+    expect(legend).toEqual([0, 1, 2, 3, 4].map((l) => `var(--heat-${l})`));
+    expect(container.innerHTML).not.toContain("--contrib");
+  });
+
+  it.each([26, 53] as const)("%i semanas: columnas fluidas en meses y filas, para caber en la tarjeta", (weeks) => {
+    const { container } = render(<ContributionCalendar days={days} weeks={weeks} today={today} lang="es" />);
+    // jsdom normaliza `minmax(0, 1fr)` a `0px`.
+    const template = `repeat(${weeks}, minmax(0px, 1fr))`;
+    expect((container.querySelector(".cal-months") as HTMLElement).style.gridTemplateColumns).toBe(template);
+    const rows = Array.from(container.querySelectorAll<HTMLElement>("[role='row']"));
+    expect(rows).toHaveLength(7);
+    for (const r of rows) expect(r.style.gridTemplateColumns).toBe(template);
+    expect((container.querySelector(".calendar") as HTMLElement).style.getPropertyValue("--weeks")).toBe(String(weeks));
+  });
+
+  it("el año va en un contenedor con scroll horizontal que empieza en la semana más reciente", () => {
+    const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(700);
+    const { container } = render(<ContributionCalendar days={days} weeks={53} today={today} lang="es" />);
+    const scroller = container.querySelector(".cal-scroll") as HTMLElement;
+    expect(scroller.contains(screen.getByRole("grid"))).toBe(true);
+    expect(scroller.contains(container.querySelector(".cal-months"))).toBe(true);
+    expect(scroller.contains(container.querySelector(".cal-legend"))).toBe(false);
+    expect(scroller.scrollLeft).toBe(700);
+    width.mockRestore();
+  });
+
+  it("el CSS deja el calendario dentro de su tarjeta: scroll propio, celdas cuadradas de 6 a 11 px y pie que se parte", () => {
+    const css = readFileSync(resolve(__dirname, "../../../styles/app.css"), "utf8");
+    expect(css).not.toMatch(/\.calendar \{[^}]*max-content/);
+    expect(css).toMatch(/\.cal-scroll \{[^}]*overflow-x: auto/);
+    expect(css).toMatch(/\.calendar \{[^}]*max-width: calc\(14px \+ var\(--weeks\) \* 13px\)/);
+    expect(css).toContain(".cal-inner { min-width: calc(14px + var(--weeks) * 8px); }");
+    // Las etiquetas de los días (11 px) no deben estirar filas de celdas más bajas.
+    expect(css).toMatch(/\.cal-days \{[^}]*contain: size/);
+    expect(css).toContain(".cal-row .cal-cell { width: auto; height: auto; aspect-ratio: 1; }");
+    expect(css).toMatch(/\.cal-foot \{[^}]*flex-wrap: wrap/);
   });
 });
 

@@ -4,7 +4,6 @@ pub mod alerts;
 pub mod commands;
 pub mod db;
 pub mod derived;
-pub mod findings;
 pub mod git;
 pub mod github;
 pub mod ingest;
@@ -176,9 +175,9 @@ pub fn run() {
                 tray: tray.clone(),
             });
 
-            // Precios y escaneo inicial, fuera del camino de la ventana. Mismo catálogo que el
-            // servidor MCP (la caché sea cual sea su edad o el embebido); el escaneo inicial se
-            // pide cuando la ingesta ya ha aplicado los precios.
+            // Precios y escaneo inicial, fuera del camino de la ventana. El catálogo es la caché
+            // sea cual sea su edad o el embebido; el escaneo inicial se pide cuando la ingesta
+            // ya ha aplicado los precios.
             let handle = app.handle().clone();
             startup::in_background("startup-prices", move || {
                 startup::prices_then_scan(

@@ -31,8 +31,7 @@ binario nativo para Linux, Windows y macOS.
   rastrearse y sus filas se quedan; uno sustituido o encogido se desvincula de sus sesiones y se
   relee de cero, y lo nuevo se suma por id sin duplicar. Desactivar la opción no borra lo
   conservado; «Reconstruir caché» sí. El hilo de ingesta recibe la política al arrancar y al
-  guardar los ajustes (`IngestHandle::set_retention`). El servidor MCP lee los logs a memoria al
-  arrancar, así que no ve lo conservado.
+  guardar los ajustes (`IngestHandle::set_retention`).
 - **Providers.** Cada agente es un módulo en `providers/` que implementa el trait `Provider`:
   detecta si el agente está instalado, dice dónde están sus logs y parsea sus registros a unos
   tipos comunes (sesiones, llamadas, turnos, usos de herramienta). Las fuentes pueden ser JSONL
@@ -102,8 +101,7 @@ binario nativo para Linux, Windows y macOS.
   `AGENTBOARD_LOG=debug` o `AGENTBOARD_LOG=agentboard_lib::ingest=debug`) se activan los spans
   del escaneo, la ingesta por archivo, la transacción de inserción, los comandos, las consultas
   y la emisión de `ingest://done` y `data:changed`, cada uno con su duración (`time.busy`). Un valor no válido
-  se ignora (queda `warn`). Las trazas van siempre a stderr, nunca a stdout (el servidor MCP
-  usa stdout para JSON-RPC).
+  se ignora (queda `warn`). Las trazas van siempre a stderr, nunca a stdout.
 
 ## Hilos y canales de la ingesta
 
@@ -179,7 +177,7 @@ especificación en `openspec/` antes de implementarse, y se archiva al completar
 
 ## Integración continua y distribución
 
-- Cada Pull Request compila y prueba la app y el servidor MCP en **Linux, Windows y macOS**
+- Cada Pull Request compila y prueba la app en **Linux, Windows y macOS**
   (matriz en GitHub Actions), además de comprobar formato, clippy, tipos y tests.
 - El job `bench` (solo Linux, `ubuntu-22.04`) genera el fixture sintético de 50 MB, ejecuta los
   benchmarks criterion con el perfil `bench-fast` y compara la mediana de cada uno con la línea
@@ -187,5 +185,4 @@ especificación en `openspec/` antes de implementarse, y se archiva al completar
   más de un 20 % o si falta alguno. Cada ejecución publica la línea base candidata como artefacto
   `perf-baseline` (ver «Benchmarks en CI y línea base» en `CONTRIBUTING.md`).
 - Un tag `v*` dispara el workflow de release, que empaqueta los instaladores de cada sistema
-  (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`, cada uno con el
-  servidor MCP dentro, y publica además el binario del MCP suelto.
+  (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`.

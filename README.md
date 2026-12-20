@@ -18,7 +18,6 @@ máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuar
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-cach%C3%A9%20local-003B57?logo=sqlite&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-24%20herramientas-000000)
 ![CI](https://github.com/RenzoRamosDEV/AgentBoard/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
@@ -57,8 +56,6 @@ ocurre en la máquina:
 - **Ver en qué se trabaja** — el reparto por actividad (coding, testing, debugging…), por
   proyecto y por rama de git.
 - **Detectar fricción** — qué herramientas y comandos fallan más.
-- **Consultarlo desde otro agente** — vía un servidor MCP, un agente puede preguntar estos datos
-  en medio de una conversación.
 
 ---
 
@@ -149,7 +146,6 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 | Base de datos | **SQLite (rusqlite)** | Caché local reconstruible (o solo en memoria), agregados diarios y consultas SQL |
 | Interfaz | **React + TypeScript + Vite** | Panel, tablas y gráficos hechos a medida |
 | En vivo | **notify** | Vigila las carpetas de logs y relee al vuelo |
-| Integración | **Model Context Protocol** | Expone los datos a cualquier agente compatible |
 | Especificación | **OpenSpec** | Cada cambio se describe antes de implementarse (`openspec/`) |
 
 ---
@@ -157,12 +153,12 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 ## Cómo está montado
 
 ```
-┌──────────────────────────┐        ┌──────────────────────────┐
-│  Interfaz (React + TS)   │        │  Agente de IA            │
-│  panel, tablas, gráficos │        │  (Claude Code, Codex…)   │
-└────────────┬─────────────┘        └────────────┬─────────────┘
-             │ comandos Tauri                     │ MCP (stdio)
-             ▼                                     ▼
+┌──────────────────────────┐
+│  Interfaz (React + TS)   │
+│  panel, tablas, gráficos │
+└────────────┬─────────────┘
+             │ comandos Tauri
+             ▼
         ┌─────────────────────────────────────────────────┐
         │  Núcleo en Rust                                  │
         │  providers · ingesta · consultas · precios       │
@@ -185,7 +181,6 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 - **Consultas** agregadas (SQL) que alimentan cada apartado, respetando el filtro común.
 - **Precios** por modelo del catálogo de LiteLLM (caché de 24 h o integrado) para calcular coste
   y ahorro por caché.
-- **Servidor MCP** aparte que reutiliza todo lo anterior.
 
 Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
@@ -265,53 +260,6 @@ escribe una contraseña ni un token a mano):
 - **Cómo desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token
   del almacén, el login y los emails de los ajustes y la caché del perfil; después, **«Revocar el
   acceso en GitHub»** abre la página de GitHub donde se retira el permiso de la app.
-- El servidor MCP no expone el perfil de GitHub ni lee el token: para `get_git_overview` usa solo
-  los emails guardados en `settings.json`.
-
-## Servidor MCP
-
-`agentboard-mcp` expone los mismos datos a cualquier agente por Model Context Protocol (stdio),
-**sin necesitar la app abierta**. Responde a la negociación JSON-RPC de inmediato y carga los
-logs en memoria con la primera consulta de datos. Así un agente puede preguntar «¿cuánto llevo
-gastado este mes?» o «¿qué modelo me sale más caro?» durante una conversación.
-
-**Viene incluido en la app.** Al instalar AgentBoard, el servidor queda junto al ejecutable:
-
-| Sistema | Ruta del servidor MCP |
-| --- | --- |
-| Linux (`.deb` / `.rpm`) | `/usr/bin/agentboard-mcp` |
-| Windows (`.msi`) | `C:\Program Files\AgentBoard\agentboard-mcp.exe` |
-| Windows (`-setup.exe`) | `%LOCALAPPDATA%\AgentBoard\agentboard-mcp.exe` |
-| macOS | `/Applications/AgentBoard.app/Contents/MacOS/agentboard-mcp` |
-
-También se publica suelto en cada release (`AgentBoard-MCP_<versión>_<sistema>`), útil con el
-AppImage o si solo se quiere el MCP. Registro en Claude Code:
-
-```bash
-claude mcp add agentboard -- /usr/bin/agentboard-mcp
-```
-
-Ofrece **24 herramientas**:
-
-| Para | Herramientas |
-| --- | --- |
-| Resumen y series | `get_summary`, `get_daily`, `get_hourly`, `get_data_info` |
-| Actualización del historial | `refresh` |
-| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity`, `get_git_overview` |
-| Uso | `get_tools`, `get_shell_commands`, `get_skills`, `get_mcp_servers`, `get_agent_types` |
-| Proyectos y sesiones | `list_projects`, `get_projects`, `get_project_detail`, `get_sessions`, `get_session_detail` |
-| Agentes, precios y avisos | `list_agents`, `get_prices`, `get_insights` |
-
-`get_data_info` incluye `lastScanCompletedAt`, la fecha del último escaneo completado en
-milisegundos desde el epoch. `refresh` relee los cambios de forma incremental, con un mínimo
-de 30 segundos entre intentos. Si falla, las consultas siguen usando el historial anterior.
-
-`get_insights` devuelve avisos automáticos del periodo (compactaciones, un modelo caro en tareas
-sencillas, herramientas que fallan, picos de gasto, caída del cache hit…) y `get_git_overview`, el
-coste en IA por rama y por commit de los repos git locales (leídos en modo solo lectura). Casi todas admiten un
-filtro opcional de `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`), `agents`, `projects` y
-`no_project`. Es un servidor MCP estándar: sirve para Claude Code, Codex, Gemini, Cursor,
-OpenCode… Guía completa en la [wiki del MCP](docs/wiki/Servidor-MCP.md).
 
 ---
 
@@ -322,10 +270,9 @@ Descarga el instalador de tu sistema desde
 
 | Archivo | Qué es |
 | --- | --- |
-| `AgentBoard-App_<versión>_linux_…` (`.AppImage`, `.deb`, `.rpm`) | La app para Linux (incluye el MCP) |
-| `AgentBoard-App_<versión>_windows_…` (`.msi`, `-setup.exe`) | La app para Windows (incluye el MCP) |
-| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS universal (incluye el MCP) |
-| `AgentBoard-MCP_<versión>_<sistema>` | Solo el servidor MCP, para registrarlo en un agente |
+| `AgentBoard-App_<versión>_linux_…` (`.AppImage`, `.deb`, `.rpm`) | La app para Linux |
+| `AgentBoard-App_<versión>_windows_…` (`.msi`, `-setup.exe`) | La app para Windows |
+| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS universal |
 
 > [!NOTE]
 > Los binarios de Windows y macOS van sin firmar; la primera vez el sistema pedirá confirmación
@@ -345,11 +292,10 @@ npm run dev           # solo la interfaz en el navegador, con datos de ejemplo (
 npm test              # tests del frontend (vitest)
 ```
 
-Backend y servidor MCP:
+Backend:
 
 ```bash
 cargo test  --manifest-path src-tauri/Cargo.toml --workspace
-cargo build --manifest-path src-tauri/Cargo.toml -p agentboard-mcp
 ```
 
 Cada Pull Request compila y prueba en **Linux, Windows y macOS**, y compara los benchmarks con una

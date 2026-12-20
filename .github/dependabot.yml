@@ -22,7 +22,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # Workspace con la app y el servidor MCP (src-tauri/mcp), con un único Cargo.lock.
+  # Backend de la app (src-tauri), con su Cargo.lock.
   - package-ecosystem: cargo
     directory: "/src-tauri"
     schedule:

@@ -417,7 +417,7 @@ fn prepare(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Base privada en memoria, sin lectores aparte (servidor MCP, tests, `perf_scan`).
+/// Base privada en memoria, sin lectores aparte (tests, `perf_scan`).
 pub fn open_in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
     configure_writer(&conn, false)?;

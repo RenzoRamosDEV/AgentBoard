@@ -1,8 +1,8 @@
 name: Release
 
 # Cada push a main publica una release nueva con todo lo descargable (instaladores de Linux,
-# Windows y macOS, y el servidor MCP suelto). La versión sube sola: un parche sobre la última
-# release (2.0.0 → 2.0.1 → 2.0.2…). Para saltar a una menor o mayor, pon la versión nueva en
+# Windows y macOS). La versión sube sola: un parche sobre la última release
+# (2.0.0 → 2.0.1 → 2.0.2…). Para saltar a una menor o mayor, pon la versión nueva en
 # package.json: si es mayor que la última release, se usa tal cual.
 # Un tag v* subido a mano también publica esa versión exacta.
 on:
@@ -92,16 +92,10 @@ jobs:
         include:
           - os: ubuntu-22.04
             args: ""
-            sidecar: ""
-            mcp_asset: linux_x86_64
           - os: windows-latest
             args: ""
-            sidecar: ""
-            mcp_asset: windows_x64.exe
           - os: macos-latest
             args: "--target universal-apple-darwin"
-            sidecar: universal
-            mcp_asset: macos_universal
     runs-on: ${{ matrix.os }}
     env:
       TAG: ${{ needs.prepare.outputs.tag }}
@@ -123,19 +117,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libdbus-1-dev
       - run: npm ci
-      # La app y el MCP muestran la versión que se publica, no la que haya en el repo.
+      # La app muestra la versión que se publica, no la que haya en el repo.
       - name: Aplicar versión
         shell: bash
         run: bash scripts/set-version.sh "$VERSION"
-      # El servidor MCP va dentro de cada instalador como sidecar (bundle.externalBin).
-      # Compilarlo requiere el dist del frontend (generate_context! en la lib).
-      # En release Cargo actualiza las versiones locales del lockfile tras Aplicar versión.
-      # El job ci comprueba el lockfile de la revisión original con --locked.
-      - name: Compilar servidor MCP (sidecar)
-        shell: bash
-        run: |
-          npm run build
-          bash scripts/build-mcp-sidecar.sh ${{ matrix.sidecar }}
       # Firma los paquetes del updater (.sig) con la clave privada del secret; sin ella falla la build.
       # Su latest.json no se usa: apuntaría a los nombres de antes del renombrado. Lo genera `publish`.
       - uses: tauri-apps/tauri-action@v1
@@ -146,17 +131,7 @@ jobs:
         with:
           releaseId: ${{ needs.prepare.outputs.release_id }}
           uploadUpdaterJson: false
-          args: ${{ matrix.args }} --config src-tauri/tauri.mcp.conf.json
-
-      # Además, el MCP suelto para quien solo quiera registrarlo en su agente.
-      - name: Subir servidor MCP suelto
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          SRC=$(ls src-tauri/binaries/agentboard-mcp-* | grep -E '(universal-apple-darwin|linux-gnu|msvc\.exe)$' | head -1)
-          cp "$SRC" "AgentBoard-MCP_${VERSION}_${{ matrix.mcp_asset }}"
-          gh release upload "$TAG" "AgentBoard-MCP_${VERSION}_${{ matrix.mcp_asset }}" --clobber
+          args: ${{ matrix.args }}
 
       # linuxdeploy copia libwayland/libxkbcommon/libxcb de Ubuntu y rompen el EGL de Mesa moderno
       # (ventana en blanco en Fedora/Bazzite/Arch). Se quitan y se vuelve a subir el AppImage,
@@ -169,9 +144,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: bash scripts/fix-appimage.sh "$TAG"
 
-  # Cuando están los tres sistemas, renombra los instaladores a AgentBoard-App_<versión>_… para
-  # distinguirlos del servidor MCP suelto (AgentBoard-MCP_<versión>_…) y publica la release
-  # como la última. Si algún sistema falla, la release se queda en borrador y no se publica.
+  # Cuando están los tres sistemas, renombra los instaladores a AgentBoard-App_<versión>_… y
+  # publica la release como la última. Si algún sistema falla, la release se queda en borrador y no se publica.
   publish:
     needs: [prepare, build]
     permissions:

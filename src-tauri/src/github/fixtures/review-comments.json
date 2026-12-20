@@ -1,0 +1,10 @@
+[
+  {
+    "id": 200,
+    "user": { "login": "octocat" },
+    "path": "src/theme.ts",
+    "created_at": "2026-12-12T11:00:00Z",
+    "updated_at": "2026-12-12T11:00:00Z",
+    "body": "Este color no contrasta."
+  }
+]

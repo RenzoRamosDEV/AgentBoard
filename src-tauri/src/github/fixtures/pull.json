@@ -1,0 +1,22 @@
+{
+  "url": "https://api.github.com/repos/octo/hello/pulls/12",
+  "html_url": "https://github.com/octo/hello/pull/12",
+  "number": 12,
+  "state": "open",
+  "title": "feat: añade el modo oscuro",
+  "user": { "login": "hubot", "id": 2 },
+  "body": "## Qué\n\nAñade el **modo oscuro**.",
+  "labels": [
+    { "id": 1, "name": "enhancement", "color": "a2eeef", "description": null },
+    { "id": 2, "name": "ui", "color": "000000", "description": "Interfaz" }
+  ],
+  "created_at": "2026-12-11T12:00:00Z",
+  "updated_at": "2026-12-12T12:00:00Z",
+  "draft": false,
+  "merged": false,
+  "head": { "ref": "feat/oscuro", "sha": "abc" },
+  "base": { "ref": "main", "sha": "def" },
+  "additions": 12,
+  "deletions": 3,
+  "changed_files": 2
+}

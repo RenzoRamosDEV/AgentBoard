@@ -241,6 +241,8 @@ pub fn run() {
             commands::github_account,
             commands::github_logout,
             commands::github_open,
+            commands::get_pull_requests,
+            commands::get_pull_request_detail,
             commands::list_agents,
             commands::list_projects,
             commands::get_data_info,

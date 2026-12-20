@@ -194,8 +194,6 @@ textarea.input { max-width: 100%; resize: vertical; }
 .card-subtitle { margin: 2px 0 0; font-size: var(--fs-label); color: var(--text-label); }
 .card-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .card-danger { --card-edge: var(--error); }
-/* Solo la tarjeta del gasto principal lleva el borde de acento: el ámbar señala dinero. */
-.kpi-money { --card-edge: var(--accent); }
 
 .empty-state, .error-state {
   display: flex;
@@ -218,6 +216,7 @@ textarea.input { max-width: 100%; resize: vertical; }
   border-radius: var(--radius-card);
   background: var(--surface-1);
   border: 1px solid transparent;
+  --card-edge: var(--accent);
 }
 .kpi-label { font-size: var(--fs-label); color: var(--text-label); }
 .kpi-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }

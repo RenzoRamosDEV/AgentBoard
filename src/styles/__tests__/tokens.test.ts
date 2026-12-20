@@ -71,6 +71,16 @@ describe("tokens.css", () => {
     expect(app).toContain(".input::placeholder { color: var(--placeholder); }");
   });
 
+  it("todas las tarjetas KPI llevan el borde de acento; las demás tarjetas, el neutro", () => {
+    const app = readFileSync(new URL("../app.css", import.meta.url), "utf8");
+    const rule = (sel: string) => app.match(new RegExp(`(?:^|\\})\\s*${sel.replace(".", "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
+    expect(vars(rule(".kpi"))["--card-edge"]).toBe("var(--accent)");
+    expect(app).not.toMatch(/\.kpi-money\s*\{/);
+    expect(vars(rule(".card"))["--card-edge"]).toBeUndefined();
+    expect(vars(rule(".card-danger"))["--card-edge"]).toBe("var(--error)");
+    expect(vars(root)["--card-edge"]).toBe("var(--neutral-strong)");
+  });
+
   it("anula las animaciones con movimiento reducido", () => {
     expect(tokens).toMatch(/@media \(prefers-reduced-motion: reduce\)[^{]*\{[^}]*animation: none/s);
   });

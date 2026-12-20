@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.3.1 — 2026-12-20
+
+Parche: corrige un detalle visual sin añadir funciones.
+
+### Corregido
+- En el Resumen todas las tarjetas de cifras (Ritmo de gasto, Sesiones, Llamadas al modelo, Tokens, Acierto de caché…) llevan el borde de color de acento, no solo «Gasto total». El resto de tarjetas mantiene el borde gris.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

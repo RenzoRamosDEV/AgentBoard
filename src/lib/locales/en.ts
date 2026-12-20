@@ -35,7 +35,6 @@ export default {
   "¿Qué skills y subagentes invoco?": "Which skills and subagents do I invoke?",
   "¿Qué servidores MCP uso?": "Which MCP servers do I use?",
   // Comunes
-  Otros: "Others",
   "Todos los agentes": "All agents",
   Coste: "Cost",
   Llamadas: "Calls",

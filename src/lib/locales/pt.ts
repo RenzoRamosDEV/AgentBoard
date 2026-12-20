@@ -31,7 +31,6 @@ export default {
   "¿Qué comandos ejecuta?": "Quais comandos executa?",
   "¿Qué skills y subagentes invoco?": "Quais skills e subagentes invoco?",
   "¿Qué servidores MCP uso?": "Quais servidores MCP uso?",
-  Otros: "Outros",
   "Todos los agentes": "Todos os agentes",
   Coste: "Custo",
   Llamadas: "Chamadas",

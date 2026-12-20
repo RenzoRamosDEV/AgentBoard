@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { AreaLine, ContributionCalendar, DualAxis, Heatmap, HBars, Meter, ProgressBar, ShareBar, Sparkline, StackedArea, type StackedBar } from "../index";
+import { AreaLine, ContributionCalendar, DualAxis, HBars, Meter, ProgressBar, ShareBar, Sparkline, StackedArea, type StackedBar } from "../index";
 import { AXIS_BOTTOM, AXIS_LEFT } from "../frame";
 import { setLang } from "../../../lib/i18n";
 
@@ -202,62 +202,6 @@ describe("Meter", () => {
     const meter = container.firstElementChild as HTMLElement;
     expect(meter.className).toBe("meter meter-neutral");
     expect(meter.style.height).toBe("3px");
-  });
-});
-
-describe("Heatmap", () => {
-  it("celdas con su nivel", () => {
-    const { container } = render(
-      <Heatmap
-        ariaLabel="Actividad por día"
-        rows={[{ key: "coding", label: "Coding" }]}
-        cols={[
-          { key: "1", label: "1 dic" },
-          { key: "2", label: "2 dic" },
-        ]}
-        value={(_, c) => (c === "1" ? 5 : 10)}
-        format={(v) => String(v)}
-      />,
-    );
-    expect([...container.querySelectorAll("[data-level]")].map((c) => c.getAttribute("data-level"))).toEqual(["3", "4"]);
-  });
-
-  const cols = [
-    { key: "1", label: "1 dic", tick: "dic" },
-    { key: "2", label: "2 dic" },
-    { key: "3", label: "3 dic" },
-    { key: "7", label: "7 dic", tick: "7" },
-  ];
-  const map = () =>
-    render(<Heatmap ariaLabel="Mapa" rows={[{ key: "coding", label: "Coding" }]} cols={cols} value={() => 1} format={(v) => String(v)} />);
-
-  it("celdas cuadradas de tamaño fijo, sin estirarse", () => {
-    const { container } = map();
-    expect((container.querySelector(".heat-row") as HTMLElement).style.gridTemplateColumns).toBe("140px repeat(4, 12px)");
-  });
-
-  it("cabecera con las marcas alineadas a su columna", () => {
-    const { container } = map();
-    const head = container.querySelector(".heat-ticks") as HTMLElement;
-    expect(head.style.gridTemplateColumns).toBe("140px repeat(4, 12px)");
-    expect([...head.querySelectorAll("span")].map((s) => [s.textContent, s.style.gridColumn])).toEqual([
-      ["dic", "2"],
-      ["7", "5"],
-    ]);
-  });
-
-  it("leyenda Menos, 5 niveles, Más", () => {
-    const { container } = map();
-    const legend = container.querySelector(".cal-legend") as HTMLElement;
-    expect(legend.textContent).toBe("MenosMás");
-    expect([...legend.querySelectorAll(".cal-cell")].map((c) => (c as HTMLElement).style.background)).toEqual([0, 1, 2, 3, 4].map((l) => `var(--heat-${l})`));
-  });
-
-  it("muestra al abrir los días más recientes (desplazado al final)", () => {
-    const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(900);
-    const { container } = map();
-    expect((container.querySelector(".heatmap-scroll") as HTMLElement).scrollLeft).toBe(900);
-    width.mockRestore();
   });
 });
 

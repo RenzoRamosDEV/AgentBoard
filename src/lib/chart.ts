@@ -45,13 +45,6 @@ export function slotBar(slot: number, gap: number): { offset: number; width: num
   return { offset: (slot - width) / 2, width };
 }
 
-/** Nivel 0–4 del mapa de calor según la fracción del máximo. */
-export function heatLevel(v: number, max: number): number {
-  if (!(v > 0) || !(max > 0)) return 0;
-  const f = v / max;
-  return f < 0.2 ? 1 : f < 0.45 ? 2 : f < 0.7 ? 3 : 4;
-}
-
 /** Nivel 0–4 del calendario de contribuciones. */
 export const contribLevel = (n: number) => (n <= 0 ? 0 : n <= 3 ? 1 : n <= 6 ? 2 : n <= 10 ? 3 : 4);
 

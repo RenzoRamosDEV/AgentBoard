@@ -44,25 +44,6 @@ export function monthLabels(ws: CalendarCell[][], lang: Lang): { col: number; la
   return out;
 }
 
-/** Columnas mínimas entre dos etiquetas de la cabecera del mapa de calor para que no se solapen. */
-const TICK_GAP = 3;
-
-/** Etiquetas de la cabecera del mapa de calor: el mes donde empieza (o en la primera columna) y, por día, el número de cada lunes. */
-export function heatTicks(cols: number[], weekly: boolean, lang: Lang): { col: number; label: string }[] {
-  const dates = cols.map((ts) => new Date(ts));
-  const opensMonth = (d: Date, col: number) => col > 0 && d.getMonth() !== dates[col - 1].getMonth();
-  const starts = dates.flatMap((d, col) => (opensMonth(d, col) ? [col] : []));
-  const firstFits = dates.length > 0 && !(starts[0] < TICK_GAP);
-  const months = firstFits ? [0, ...starts] : starts;
-  const clearOfMonths = (col: number) => months.every((m) => Math.abs(col - m) >= TICK_GAP);
-  const mondays = weekly ? [] : dates.flatMap((d, col) => (d.getDay() === 1 && clearOfMonths(col) ? [col] : []));
-  const ticks = [
-    ...months.map((col) => ({ col, label: MONTHS[lang][dates[col].getMonth()] })),
-    ...mondays.map((col) => ({ col, label: String(dates[col].getDate()) })),
-  ];
-  return ticks.sort((a, b) => a.col - b.col);
-}
-
 const DAYS: Record<Lang, [string, string, string]> = {
   es: ["L", "X", "V"],
   en: ["M", "W", "F"],

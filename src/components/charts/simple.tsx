@@ -1,7 +1,6 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { barWidth, heatLevel } from "../../lib/chart";
+import type { ReactNode } from "react";
+import { barWidth } from "../../lib/chart";
 import { fmt } from "../../lib/format";
-import { HeatLegend } from "./HeatLegend";
 
 export interface ShareItem {
   key: string;
@@ -74,52 +73,5 @@ export function Meter({ value, max, tone = "accent", height }: { value: number; 
     <span className={`meter meter-${tone}`} aria-hidden="true" style={height ? { height } : undefined}>
       <span style={{ width: barWidth(value, max) }} />
     </span>
-  );
-}
-
-/** Mapa de calor en 5 niveles del acento según la fracción del máximo, con celdas cuadradas y cabecera de fechas. */
-export function Heatmap(p: {
-  rows: { key: string; label: string }[];
-  cols: { key: string; label: string; tick?: string }[];
-  value: (row: string, col: string) => number;
-  format: (v: number) => string;
-  ariaLabel: string;
-}) {
-  const scroller = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = scroller.current!;
-    el.scrollLeft = el.scrollWidth;
-  }, [p.cols.length]);
-  const max = Math.max(0, ...p.rows.flatMap((r) => p.cols.map((c) => p.value(r.key, c.key))));
-  const template = { gridTemplateColumns: `140px repeat(${p.cols.length}, 12px)` };
-  return (
-    <div className="heatmap-wrap">
-      <div ref={scroller} className="heatmap-scroll">
-        <div role="img" aria-label={p.ariaLabel} className="heatmap">
-          <div className="heat-ticks" style={template}>
-            {p.cols.map((c, i) =>
-              c.tick ? (
-                <span key={c.key} style={{ gridColumn: i + 2 }}>
-                  {c.tick}
-                </span>
-              ) : null,
-            )}
-          </div>
-          {p.rows.map((r) => (
-            <div key={r.key} className="heat-row" style={template}>
-              <span className="heat-label">{r.label}</span>
-              {p.cols.map((c) => {
-                const v = p.value(r.key, c.key);
-                const level = heatLevel(v, max);
-                return <span key={c.key} className="heat-cell" data-level={level} style={{ background: `var(--heat-${level})` }} title={`${r.label} · ${c.label}: ${p.format(v)}`} />;
-              })}
-            </div>
-          ))}
-        </div>
-      </div>
-      <div className="heat-foot">
-        <HeatLegend />
-      </div>
-    </div>
   );
 }

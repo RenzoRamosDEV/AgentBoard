@@ -1,6 +1,6 @@
 [package]
 name = "agentboard-mcp"
-version = "2.3.0"
+version = "2.4.0"
 description = "Servidor MCP de AgentBoard (stdio, JSON-RPC): expone el uso de los agentes"
 edition = "2021"
 

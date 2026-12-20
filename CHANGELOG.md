@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.4.0 — 2026-12-20
+
+Menor: cambia el aspecto de las barras de desplazamiento; es compatible y no rompe nada de lo que ya funcionaba.
+
+### Cambiado
+- Todas las barras de desplazamiento (ventana, tablas, calendario de GitHub, menús y cuadros de texto) son ahora una línea fina del color de acento del tema, que solo se ve mientras se desplaza y se oculta poco después de parar. El hueco que ocupan no cambia, así que el contenido no salta al aparecer o desaparecer.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

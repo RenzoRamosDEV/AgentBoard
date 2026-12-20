@@ -58,7 +58,9 @@ binario nativo para Linux, Windows y macOS.
   pruebas. `git/repo.rs` lee cada repo (rama por defecto, ramas locales, commits del periodo y su
   rama con `name-rev` por lotes de 200, ramas fusionadas con `for-each-ref --merged`) y
   `git/report.rs` calcula en memoria la tabla de ramas, los KPIs, la serie diaria y el coste de
-  los últimos commits. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
+  los últimos commits (la pantalla solo muestra los KPIs y la serie; las filas de ramas y commits
+  las usa el servidor MCP). `git/origins.rs` lee el remoto `origin` de cada carpeta raíz de los
+  proyectos del filtro para saber de qué repo de GitHub pedir las pull requests. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
   emails de la cuenta de GitHub (solo cuenta esos commits; sin emails no lanza git) y el reloj, así
   que se prueba sin procesos ni repos reales. Los repos se agrupan por su carpeta raíz
   (`rev-parse --show-toplevel`), que les da nombre. El comando no usa la caché de resultados: el estado
@@ -76,6 +78,12 @@ binario nativo para Linux, Windows y macOS.
   GraphQL, `calendar.rs` normaliza los días y calcula rachas,
   `avatar.rs` valida y codifica el avatar como data URL, y `cache.rs` define el puerto
   `ProfileCache` con `DiskCache` (`github-cache.json`, escritura atómica) y `MemoryCache`.
+  `remote.rs` saca `owner/repo` de la URL del remoto (https, ssh o `git://`, solo `github.com`,
+  con owner y nombre validados) y `pulls.rs` pide las pull requests abiertas (paginadas de 100 en
+  100, hasta 10 páginas) y el detalle de una (la PR, sus comentarios, sus comentarios de revisión y
+  sus archivos, con los parches recortados a 20 000 bytes), con una caché en memoria de 5 minutos
+  que sirve la última copia, marcada `stale`, si GitHub no responde. El botón «Mergear» abre
+  `https://github.com/{owner}/{repo}/pull/{n}` con `github_open`, que valida el destino.
   `github::profile(http, cache, cuenta, force, now)` aplica la caché de 1 h y sirve la
   copia antigua sin red, así que se prueba sin red ni reloj reales.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.

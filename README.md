@@ -93,7 +93,7 @@ con su tabla y su gráfico.
 | | 🤖 By Agent | Qué agente se usa más y cuánto cuesta cada uno |
 | | 📁 By Project | Coste por proyecto (y por rama al elegir uno), con el *overhead* de contexto |
 | | 🧠 By Model | Coste, cache hit y llamadas por modelo |
-| | 🌿 Git | Coste en IA por rama y por commit de los repos locales: ramas activas, fusionadas y abandonadas, commits por día y coste de los últimos commits |
+| | 🌿 Git | Commits y coste en IA de los repos locales (ramas activas, fusionadas y abandonadas, commits por día, coste medio por commit) y las pull requests abiertas de sus repos de GitHub, con su detalle (descripción, conversación y diff) y el botón «Mergear», que las abre en GitHub |
 | **Trabajo** | 🧾 Proyectos | Cada proyecto con sus agentes, ramas, sesiones, tiempo activo, compactaciones y coste |
 | | 🧭 By Activity | Coding, testing, debugging, exploración, conversación… y el porcentaje *1-shot* |
 | **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
@@ -213,6 +213,13 @@ por invocación (un repo que lo supera se omite y se avisa). Si git no está ins
 lo indica. Solo cuenta los commits cuyo email de autor es uno de los emails verificados (o el
 `noreply`) de la cuenta de GitHub conectada; sin cuenta conectada pide conectarla y no lanza git.
 
+Sus **pull requests** son las abiertas (de cualquier autor) del repo de GitHub al que apunta el
+remoto `origin` de cada proyecto (`git config --get remote.origin.url`, en https o ssh; los
+remotos de otros hosts se omiten y un repo compartido por varios proyectos se pide una vez).
+Respetan el filtro de proyectos y el periodo, por su fecha de creación. «Mergear» no fusiona
+nada: abre la pull request en github.com, en el navegador. Los repos privados solo se ven si la
+cuenta conectada tiene acceso a ellos; si no, se avisa del repo que no se pudo consultar.
+
 ### La caché
 
 | Sistema | Ruta |
@@ -248,6 +255,8 @@ escribe una contraseña ni un token a mano):
 | `GET https://api.github.com/user/emails` | Al conectar, para saber qué commits son tuyos | El token |
 | `POST https://api.github.com/graphql` | Al pedir el perfil: calendario de contribuciones | El token |
 | `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen de perfil (tamaño pequeño) | Nada más que la URL del avatar; nunca el token |
+| `GET https://api.github.com/repos/{owner}/{repo}/pulls?state=open` | Al abrir Git: pull requests abiertas de cada repo de los proyectos (páginas de 100, hasta 10) | El token, si hay cuenta conectada |
+| `GET https://api.github.com/repos/{owner}/{repo}/pulls/{n}`, `…/pulls/{n}/files`, `…/pulls/{n}/comments` y `…/issues/{n}/comments` | Al abrir el detalle de una pull request | El token, si hay cuenta conectada |
 
 - **Cuándo.** Al conectar la cuenta y al abrir el Resumen con la cuenta conectada, como mucho una
   vez por hora salvo al pulsar «Reintentar»; nunca en segundo plano.
@@ -261,7 +270,9 @@ escribe una contraseña ni un token a mano):
   sistema».
 - **Dónde se cachea.** El perfil, el calendario y el avatar (como data URL) se guardan en
   `github-cache.json`, en la carpeta de datos; con **«Solo memoria»** viven solo en memoria y el
-  archivo se borra. Sin red se muestra la última copia.
+  archivo se borra. Sin red se muestra la última copia. Las pull requests y su detalle se guardan
+  solo en memoria durante 5 minutos (cambiar de periodo no vuelve a pedirlas; «Reintentar» sí) y,
+  sin red o con el límite de GitHub agotado, se muestra la última copia.
 - **Cómo desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token
   del almacén, el login y los emails de los ajustes y la caché del perfil; después, **«Revocar el
   acceso en GitHub»** abre la página de GitHub donde se retira el permiso de la app.

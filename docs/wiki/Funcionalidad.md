@@ -17,7 +17,7 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Proyectos** | Una fila por proyecto (agrupando worktrees): agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste, con búsqueda y vistas rápidas. Su detalle muestra el coste acumulado por día, actividades, modelos, ramas, latencia de herramientas y sus sesiones; cada sesión abre su propio detalle (coste acumulado con las compactaciones, turnos y latencia). |
 | **By Activity** | Reparto por tipo de actividad: coding, testing, debugging, exploración, conversación, etc. |
 | **By Model** | Coste, cache hit y llamadas por modelo. |
-| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits de la cuenta de GitHub conectada (por los emails de la cuenta; sin cuenta pide conectarla) y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, tabla de ramas y los 50 últimos commits con el coste de las llamadas de su rama desde el commit anterior. |
+| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits de la cuenta de GitHub conectada (por los emails de la cuenta; sin cuenta pide conectarla) y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, y las pull requests abiertas (de cualquier autor) de los repos de GitHub de los proyectos: título, proyecto, repo y número, autor, fecha de creación (la que filtra el periodo) y «Mergear», que la abre en GitHub. Cada una abre su detalle: estado, autor, ramas, fechas, etiquetas, descripción en Markdown, conversación y comentarios de revisión, y los archivos cambiados con su diff plegable (los muy grandes se recortan y enlazan a GitHub). |
 | **Tools** | Uso y porcentaje de error por herramienta nativa. |
 | **Shell Commands** | Comandos de shell más ejecutados. |
 | **Skills & Agents** | Skills y subagentes invocados. |
@@ -143,4 +143,6 @@ subcomandos de lectura (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `mer
 repos, sin pedir credenciales ni abrir consolas, y con 10 s como máximo por invocación. Solo se
 leen las carpetas `repo_root` de los proyectos que existen como directorio; un repo que vence el
 plazo o da error se omite (y se avisa) sin afectar al resto, y sin git instalado el apartado lo
-indica.
+indica. Las pull requests salen del remoto `origin` de cada carpeta raíz (solo los de
+`github.com`, en https o ssh) y se piden a la API REST de GitHub con el token de la cuenta
+conectada, o sin él si no hay cuenta (entonces solo se ven las de repos públicos).

@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.4.0 — 2026-12-20
+
+Menor: cambia cómo se agrupan los modelos en Precios; es compatible y no rompe nada de lo que ya funcionaba.
+
+### Cambiado
+- En Precios cada marca tiene su propio grupo (Claude, GPT, Gemini, DeepSeek, Grok, Qwen, Kimi, GLM, Mistral, Llama…), deducido del nombre del modelo aunque lleve el prefijo del proveedor (`openrouter/deepseek/…`). Las marcas que no conoce toman la primera palabra del nombre (por ejemplo, `muse-spark-1.3` va a «Muse»). Desaparecen los grupos «OpenCode» y «Otros»: el agente desde el que se usó un modelo ya no decide su grupo. Claude y GPT van primero y el resto en orden alfabético.
+
 ## 2.3.1 — 2026-12-20
 
 Parche: corrige un fallo visual sin añadir funciones.

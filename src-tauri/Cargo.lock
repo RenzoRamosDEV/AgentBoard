@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agentboard"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -50,7 +50,7 @@ dependencies = [
 
 [[package]]
 name = "agentboard-mcp"
-version = "2.3.0"
+version = "2.4.0"
 dependencies = [
  "agentboard",
  "anyhow",

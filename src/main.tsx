@@ -4,6 +4,7 @@ import "./styles/base";
 import App, { browserStorage } from "./app/Root";
 import { bootLanguage, paintInitialTheme } from "./lib/boot";
 import { pauseWhileHidden, reflectVisibility } from "./lib/live";
+import { trackScrollActivity } from "./lib/scrollActivity";
 import { queryStore } from "./lib/query";
 import { afterFirstPaint } from "./lib/ready";
 import { invoke } from "@tauri-apps/api/core";
@@ -11,6 +12,7 @@ import { RootBoundary } from "./components/ErrorBoundary";
 
 async function start() {
   reflectVisibility(document);
+  trackScrollActivity(document);
   const storage = browserStorage();
   paintInitialTheme(storage, document.documentElement);
   // Oculta o minimizada, la ventana no vuelve a pedir datos con cada aviso (sí al volver a verse).

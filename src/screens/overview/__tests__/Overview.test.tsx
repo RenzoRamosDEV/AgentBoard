@@ -21,11 +21,18 @@ const snapshotWith = (patch: (s: Record<string, unknown>) => void) => (a: Record
 };
 
 describe("Resumen", () => {
-  it("panel de GitHub en la columna lateral; «Conectar GitHub» abre su sección de Ajustes", async () => {
+  it("panel de GitHub a todo el ancho entre la cabecera y los KPIs, sin columna lateral; «Conectar GitHub» abre su sección de Ajustes", async () => {
     backend({ github_account: () => null });
-    const { nav } = renderScreen(Overview);
+    const { nav, container } = renderScreen(Overview);
     const aside = await screen.findByRole("complementary", { name: "GitHub" });
-    expect(aside.closest(".overview-layout")).toBeTruthy();
+    const firstKpi = (await screen.findAllByText("Gasto total", { selector: ".kpi-label" }))[0];
+    const head = screen.getByRole("heading", { level: 1, name: "Resumen" }).closest(".screen-head")!;
+    const follows = (a: Node, b: Node) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(head, aside)).toBe(true);
+    expect(follows(aside, firstKpi)).toBe(true);
+    expect(aside.contains(firstKpi)).toBe(false);
+    expect(aside.parentElement).toBe(head.parentElement);
+    expect(container.querySelector(".overview-layout")).toBeNull();
     fireEvent.click(within(aside).getByRole("button", { name: "Conectar GitHub" }));
     expect(nav.openSettings).toHaveBeenCalledWith("github");
   });

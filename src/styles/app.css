@@ -152,6 +152,7 @@
   color: var(--text-primary);
   font-size: var(--fs-small);
 }
+textarea.input { max-width: 100%; resize: vertical; }
 .input::placeholder { color: var(--placeholder); }
 .input-invalid { border-color: var(--error); }
 .field-error { color: var(--error); font-size: var(--fs-label); margin: 4px 0 0; }
@@ -439,8 +440,8 @@
 /* ---------- Shell ---------- */
 
 .app { display: flex; min-height: 100vh; }
-.main-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.content { padding: 24px 28px 56px; width: 100%; max-width: 1680px; display: flex; flex-direction: column; gap: 20px; }
+.main-col { --content-max: 1680px; flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.content { padding: 24px 28px 56px; width: 100%; max-width: var(--content-max); margin-inline: auto; display: flex; flex-direction: column; gap: 20px; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; }
 .dot-idle { background: var(--text-muted); }
 .dot-accent { background: var(--accent); }
@@ -504,7 +505,8 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
   flex-wrap: wrap;
   gap: 6px;
   min-height: 56px;
-  padding: 10px 24px;
+  padding-block: 10px;
+  padding-inline: max(24px, calc((100% - var(--content-max)) / 2 + 24px));
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -512,7 +514,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
   background: var(--bg);
 }
 .topbar-btn { height: 32px; padding: 0 10px; gap: 8px; border-radius: var(--radius-control); font-size: 12.5px; font-weight: 400; }
-.search-btn { width: 150px; justify-content: flex-start; color: var(--text-label); }
+.search-btn { width: 150px; margin-left: auto; justify-content: flex-start; color: var(--text-label); }
 .search-btn kbd { margin-left: auto; }
 .status { display: inline-flex; align-items: center; gap: 6px; min-width: 136px; font-size: var(--fs-label); color: var(--text-label); white-space: nowrap; }
 .dots { display: inline-flex; }
@@ -668,23 +670,40 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .preview-budget { display: flex; flex-direction: column; gap: 4px; min-width: 160px; }
 .preview-focus { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 900px) { .settings { grid-template-columns: 1fr; } .settings-index { position: static; flex-direction: row; flex-wrap: wrap; } }
-.overview-layout { display: flex; flex-direction: column; gap: var(--space-4); }
-.overview-main, .gh-panel { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
-/* El panel de GitHub va al lado solo con sitio de sobra: el coste es lo principal del Resumen. */
-@media (min-width: 1440px) {
-  .overview-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; align-items: start; }
-  .overview-main { grid-column: 1; grid-row: 1; }
-  .gh-panel { grid-column: 2; grid-row: 1; position: sticky; top: 72px; }
-}
-.gh-id { display: flex; align-items: center; gap: 12px; }
+.overview-main { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.gh-panel { container-type: inline-size; }
+.gh-head { align-items: center; }
+.gh-title { display: flex; align-items: center; gap: var(--space-2); }
+.gh-body { display: grid; grid-template-columns: minmax(200px, 220px) minmax(300px, 420px) minmax(0, 1fr); }
+.gh-body > * { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: var(--space-3); padding-inline: var(--space-6); }
+.gh-body > * + * { border-left: 1px solid var(--border); }
+.gh-body > :first-child { padding-left: 0; }
+.gh-body > :last-child { padding-right: 0; }
+.gh-id { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.gh-names { min-width: 0; }
+.gh-names > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gh-avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex: none; background: var(--surface-2); }
 .identicon { fill: var(--accent); background: var(--surface-2); border-radius: 8px; padding: 4px; }
 .gh-name { font-weight: 600; }
-.gh-bio { margin: 8px 0 0; color: var(--text-secondary); font-size: var(--fs-small); }
-.gh-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px 12px; margin: 12px 0; }
-.gh-stats dt { font-size: var(--fs-label); color: var(--text-muted); }
-.gh-stats dd { margin: 0; font-variant-numeric: tabular-nums; }
-.gh-cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.gh-bio { margin: 0; color: var(--text-secondary); font-size: var(--fs-small); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* 3 + 2 mosaicos que llenan la fila: seis columnas, los tres primeros ocupan dos y los dos últimos tres. */
+.gh-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-content: center; gap: var(--space-2); margin: 0; }
+.gh-stat { grid-column: span 2; display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); min-width: 0; margin: 0; padding: var(--space-3); background: var(--surface-2); }
+.gh-stat:nth-child(n + 4) { grid-column: span 3; }
+.gh-stat dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Año entero: celdas de 14 px como mucho y de 10 px como poco; por debajo, se desplaza dentro (ya en la última semana). */
+.gh-cal .calendar { width: 100%; max-width: calc(14px + var(--weeks) * 16px); }
+.gh-cal .cal-inner { min-width: calc(14px + var(--weeks) * 12px); }
+.gh-cal-head { display: flex; align-items: center; justify-content: space-between; }
+@container (max-width: 1240px) {
+  .gh-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); row-gap: var(--space-5); }
+  .gh-body > .gh-stats { padding-right: 0; }
+  .gh-body > .gh-cal { grid-column: 1 / -1; padding: var(--space-5) 0 0; border-left: 0; border-top: 1px solid var(--border); }
+}
+@container (max-width: 600px) {
+  .gh-body { grid-template-columns: minmax(0, 1fr); }
+  .gh-body > .gh-stats { padding: var(--space-5) 0 0; border-left: 0; border-top: 1px solid var(--border); }
+}
 .dialog-close { position: absolute; top: 12px; right: 12px; }
 .dialog { position: relative; }
 .tray { width: 360px; height: 480px; box-sizing: border-box; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; background: var(--bg); }

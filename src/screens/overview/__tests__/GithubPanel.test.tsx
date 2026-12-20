@@ -62,18 +62,25 @@ describe("Panel de GitHub", () => {
     expect(panel().querySelector(".identicon")).not.toBeNull();
   });
 
-  it("calendario de 26 semanas y popover «Año» que se cierra con Escape", async () => {
+  it("el calendario de la tarjeta enseña el último año entero, sin botón ni diálogo «Año»", async () => {
     mount(() => profile);
     const grid = await screen.findByRole("grid");
-    expect(grid.querySelectorAll("[role=gridcell]").length).toBe(26 * 7);
-    fireEvent.click(screen.getByRole("button", { name: "Año" }));
-    const dialog = screen.getByRole("dialog", { name: "Contribuciones del último año" });
-    expect(within(dialog).getByRole("grid").querySelectorAll("[role=gridcell]").length).toBe(53 * 7);
-    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(grid.querySelectorAll("[role=gridcell]").length).toBe(53 * 7);
+    expect(panel().querySelector(".gh-cal-head")!.textContent).toBe("Último año");
+    expect(screen.queryByRole("button", { name: "Año" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Año" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "6 meses" }));
-    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    ["en", "Past year"],
+    ["pt", "Último ano"],
+    ["fr", "Dernière année"],
+  ] as const)("título del calendario traducido (%s)", async (lang, text) => {
+    await loadLanguage(lang);
+    setLang(lang);
+    mount(() => profile);
+    await screen.findByRole("grid");
+    expect(panel().querySelector(".gh-cal-head")!.textContent).toBe(text);
   });
 
   it.each([
@@ -108,27 +115,55 @@ describe("Panel de GitHub", () => {
     expect(await screen.findByText("Sin conexión · actualizado hace 2 h")).toBeTruthy();
   });
 
-  it("cabecera de pantalla «GitHub» que nombra el panel, sin título de tarjeta duplicado", async () => {
+  it("cabecera compacta: marca de GitHub y título que nombra el panel a la izquierda, sincronización a la derecha", async () => {
     mount(() => profile);
     await screen.findByText("The Octocat");
     const p = panel();
+    expect(p.classList.contains("card")).toBe(true);
+    const head = p.querySelector(":scope > .card-head")!;
     const heading = within(p).getByRole("heading", { level: 2, name: "GitHub" });
     expect(p.getAttribute("aria-labelledby")).toBe(heading.id);
-    expect(heading.closest(".screen-titles")).not.toBeNull();
-    const sub = heading.nextElementSibling!;
-    expect(sub.className).toBe("screen-question");
-    expect(sub.textContent).toBe("Tu actividad en GitHub");
-    const card = p.querySelector(".card")!;
-    expect(heading.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(card.querySelector(".card-title")).toBeNull();
+    expect(heading.className).toBe("card-title");
+    const title = head.firstElementChild!;
+    expect(title.contains(heading)).toBe(true);
+    expect(title.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+    expect(head.lastElementChild!.textContent).toBe("Sincronizado hace 5 min");
+    expect(p.textContent).not.toContain("Tu actividad en GitHub");
+    expect(p.querySelector(".screen-head, .card .card")).toBeNull();
     expect(within(p).getAllByRole("heading", { name: "GitHub" })).toHaveLength(1);
   });
 
+  it("cuerpo en tres secciones: perfil, estadísticas en mosaicos y calendario con «Año»", async () => {
+    mount(() => profile);
+    await screen.findByText("The Octocat");
+    const body = panel().querySelector(".gh-body")!;
+    expect([...body.children].map((c) => c.className)).toEqual(["gh-who", "gh-stats", "gh-cal"]);
+    expect(body.querySelector(".gh-who")!.textContent).toContain("@octocat");
+    const tiles = [...body.querySelectorAll(".gh-stats > .gh-stat")];
+    expect(tiles.map((d) => d.querySelector(".kpi-label")!.textContent)).toEqual(["Repos públicos", "Seguidores", "Contribuciones", "Racha actual", "Racha máxima"]);
+    expect(tiles.map((d) => d.querySelector(".kpi-value")!.textContent)).toEqual(["8", "1.2K", "1,234", "4 días", "21 días"]);
+    const cal = body.querySelector(".gh-cal")!;
+    expect(cal.querySelector("[role=grid]")).not.toBeNull();
+    expect(cal.querySelector(".gh-cal-head")!.textContent).toBe("Último año");
+  });
+
+  it("mientras carga, el hueco tiene la altura del cuerpo horizontal", async () => {
+    mount(() => new Promise(() => {}));
+    await vi.waitFor(() => expect(panel().querySelector<HTMLElement>(".skeleton")).not.toBeNull());
+    expect(panel().querySelector<HTMLElement>(".skeleton")!.style.height).toBe("180px");
+  });
+
+  it("sin perfil la cabecera no muestra sincronización", async () => {
+    mount(() => profile, null);
+    await screen.findByRole("button", { name: "Conectar GitHub" });
+    expect(panel().querySelector(":scope > .card-head")!.textContent).toBe("GitHub");
+  });
+
   it.each([
-    ["en", "Your GitHub activity"],
-    ["pt", "Sua atividade no GitHub"],
-    ["fr", "Votre activité sur GitHub"],
-  ] as const)("subtítulo traducido (%s)", async (lang, text) => {
+    ["en", "Synced 5 min ago"],
+    ["pt", "Sincronizado há 5 min"],
+    ["fr", "Synchronisé il y a 5 min"],
+  ] as const)("sincronización traducida en la cabecera (%s)", async (lang, text) => {
     await loadLanguage(lang);
     setLang(lang);
     mount(() => profile);

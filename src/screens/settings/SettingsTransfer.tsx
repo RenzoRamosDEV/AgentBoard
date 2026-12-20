@@ -54,10 +54,11 @@ export function SettingsTransfer({ settings, save }: { settings: S; save: (p: Se
     }
   };
   // Un enlace `download` no descarga nada en el WebView de macOS (ni en WebKitGTK) sin un
-  // gestor de descargas en Tauri: el archivo lo escribe el backend.
+  // gestor de descargas en Tauri: el backend pide dónde guardarlo y lo escribe; `null` es cancelar.
   const download = async () => {
     try {
-      say(t("Guardado en {ruta}", { ruta: await api.exportSettingsFile(json()) }));
+      const path = await api.exportSettingsFile(json());
+      if (path !== null) say(t("Guardado en {ruta}", { ruta: path }));
     } catch (e) {
       setError(t("No se pudo guardar el archivo: {error}", { error: String(e) }));
     }

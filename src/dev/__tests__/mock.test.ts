@@ -92,6 +92,23 @@ describe("createMockHandler", () => {
     expect(handle("no_existe", {})).toBeNull();
   });
 
+  it("sin diálogo nativo, la copia de ajustes se descarga en el navegador con el nombre propuesto", async () => {
+    const created = vi.fn((_: Blob) => "blob:ajustes");
+    const revoked = vi.fn();
+    Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked });
+    const clicks: HTMLAnchorElement[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push(this);
+    });
+    const out = createMockHandler()("export_settings_file", { contents: '{"format":"agentboard-settings"}' });
+    expect(out).toBe("agentboard-settings.json");
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0].download).toBe("agentboard-settings.json");
+    expect(clicks[0].href).toBe("blob:ajustes");
+    expect(await created.mock.calls[0][0].text()).toBe('{"format":"agentboard-settings"}');
+    expect(revoked).toHaveBeenCalledWith("blob:ajustes");
+  });
+
   it("el snapshot devuelve solo los apartados pedidos, como el backend", () => {
     const handle = createMockHandler();
     const request = (sections: string[], previous: object | null = null) => ({ request: { filter: {}, tz: "UTC", monthFrom: 0, previous, sections } });

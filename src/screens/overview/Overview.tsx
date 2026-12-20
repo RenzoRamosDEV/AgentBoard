@@ -308,43 +308,41 @@ export function Overview({ nav, settings }: ScreenProps) {
   const today = period.kind === "today";
   const idleToday = today && d?.summary.calls === 0;
   return (
-    <div className="overview-layout">
+    <div className="overview-main">
+      <ScreenHeader id="overview" actions={d && !idleToday ? <CopySummary d={d} period={period} /> : undefined} />
       <GithubPanel openSettings={nav.openSettings} />
-      <div className="overview-main">
-        <ScreenHeader id="overview" actions={d && !idleToday ? <CopySummary d={d} period={period} /> : undefined} />
-        <Partial unpriced={d?.summary.unpricedModels} nav={nav} />
-        {snap.error && !d ? (
-          <Card>
-            <ErrorState message={snap.error} retry={retry} />
-          </Card>
-        ) : !d ? (
-          <div className="kpis kpis-3" aria-busy="true">
-            {Array.from({ length: 6 }, (_, i) => (
-              <Skeleton key={i} height={96} />
-            ))}
-          </div>
-        ) : idleToday ? (
-          <Card>
-            <EmptyState title={t("Todavía no hay actividad hoy")} text={t("Cuando uses un agente hoy, sus cifras aparecerán aquí.")} action={{ label: t("Ver los últimos 7 días"), onClick: () => filterStore.setPeriod({ kind: "7d" }) }} />
-          </Card>
-        ) : (
-          <Kpis d={d.summary} prev={d.prev?.summary ?? null} period={period} />
-        )}
-        {d && !idleToday && (
-          <Card title={t("Gasto en el tiempo")}>
-            <SpendOverTime data={d} filter={filter} today={today} agents={agents} />
-          </Card>
-        )}
-        <div className="row">
-          <TodayLive filter={filter} nav={nav} />
-          {d ? <Budget data={d} limit={settings?.monthlyBudget ?? null} nav={nav} /> : <Skeleton height={150} />}
+      <Partial unpriced={d?.summary.unpricedModels} nav={nav} />
+      {snap.error && !d ? (
+        <Card>
+          <ErrorState message={snap.error} retry={retry} />
+        </Card>
+      ) : !d ? (
+        <div className="kpis kpis-3" aria-busy="true">
+          {Array.from({ length: 6 }, (_, i) => (
+            <Skeleton key={i} height={96} />
+          ))}
         </div>
-        {d && (
-          <Card title={t("Reparto por agente")}>
-            <AgentsShare rows={d.agents} />
-          </Card>
-        )}
+      ) : idleToday ? (
+        <Card>
+          <EmptyState title={t("Todavía no hay actividad hoy")} text={t("Cuando uses un agente hoy, sus cifras aparecerán aquí.")} action={{ label: t("Ver los últimos 7 días"), onClick: () => filterStore.setPeriod({ kind: "7d" }) }} />
+        </Card>
+      ) : (
+        <Kpis d={d.summary} prev={d.prev?.summary ?? null} period={period} />
+      )}
+      {d && !idleToday && (
+        <Card title={t("Gasto en el tiempo")}>
+          <SpendOverTime data={d} filter={filter} today={today} agents={agents} />
+        </Card>
+      )}
+      <div className="row">
+        <TodayLive filter={filter} nav={nav} />
+        {d ? <Budget data={d} limit={settings?.monthlyBudget ?? null} nav={nav} /> : <Skeleton height={150} />}
       </div>
+      {d && (
+        <Card title={t("Reparto por agente")}>
+          <AgentsShare rows={d.agents} />
+        </Card>
+      )}
     </div>
   );
 }

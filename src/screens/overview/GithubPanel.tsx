@@ -1,12 +1,11 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { api, type GithubErrorCode, type GithubProfile } from "../../lib/api";
 import { agoParts } from "../../lib/ago";
 import { fmt } from "../../lib/format";
 import { getLang, t } from "../../lib/i18n";
 import { identicon } from "../../lib/identicon";
 import { retryQuery, useQuery } from "../../lib/query";
-import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
-import { Dialog } from "../../components/controls";
+import { EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { ContributionCalendar } from "../../components/charts";
 import { GithubMark } from "../../components/GithubMark";
 import { useGithubAccount } from "../../lib/githubAccount";
@@ -43,10 +42,11 @@ export function Identicon({ login }: { login: string }) {
   );
 }
 
+const synced = (p: GithubProfile) => (p.stale ? t("Sin conexión · actualizado {ago}", { ago: ago(p.fetchedAt) }) : t("Sincronizado {ago}", { ago: ago(p.fetchedAt) }));
+
 const days = (n: number) => t(n === 1 ? "1 día" : "{n} días", { n: fmt.int(n) });
 
 function Profile({ p }: { p: GithubProfile }) {
-  const [year, setYear] = useState(false);
   const today = useMemo(() => new Date(), []);
   const stats: [string, string][] = [
     [t("Repos públicos"), fmt.int(p.publicRepos)],
@@ -56,43 +56,32 @@ function Profile({ p }: { p: GithubProfile }) {
     [t("Racha máxima"), days(p.longestStreak)],
   ];
   return (
-    <>
-      <div className="gh-id">
-        {p.avatarDataUrl ? <img className="gh-avatar" src={p.avatarDataUrl} alt={p.login} width={64} height={64} /> : <Identicon login={p.login} />}
-        <div>
-          {p.name && <div className="gh-name">{p.name}</div>}
-          <div className="mono muted">@{p.login}</div>
+    <div className="gh-body">
+      <div className="gh-who">
+        <div className="gh-id">
+          {p.avatarDataUrl ? <img className="gh-avatar" src={p.avatarDataUrl} alt={p.login} width={64} height={64} /> : <Identicon login={p.login} />}
+          <div className="gh-names">
+            {p.name && <div className="gh-name">{p.name}</div>}
+            <div className="mono muted">@{p.login}</div>
+          </div>
         </div>
+        {p.bio && <p className="gh-bio">{p.bio}</p>}
       </div>
-      {p.bio && <p className="gh-bio">{p.bio}</p>}
       <dl className="gh-stats">
         {stats.map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
+          <div key={k} className="gh-stat">
+            <dt className="kpi-label">{k}</dt>
+            <dd className="kpi-value">{v}</dd>
           </div>
         ))}
       </dl>
-      <div className="gh-cal-head">
-        <span className="card-subtitle">{t("Últimos 6 meses")}</span>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setYear(true)}>
-          {t("Año")}
-        </button>
-      </div>
-      <ContributionCalendar days={p.days} weeks={26} today={today} lang={getLang()} />
-      <p className="faint">{p.stale ? t("Sin conexión · actualizado {ago}", { ago: ago(p.fetchedAt) }) : t("Sincronizado {ago}", { ago: ago(p.fetchedAt) })}</p>
-      <Dialog open={year} title={t("Contribuciones del último año")} onClose={() => setYear(false)}>
-        <button type="button" className="btn btn-ghost btn-sm dialog-close" aria-label={t("Cerrar")} onClick={() => setYear(false)}>
-          ×
-        </button>
-        <ContributionCalendar days={p.days} weeks={53} today={today} lang={getLang()} />
-        <div className="dialog-actions">
-          <button type="button" className="btn" onClick={() => setYear(false)}>
-            {t("6 meses")}
-          </button>
+      <div className="gh-cal">
+        <div className="gh-cal-head">
+          <span className="card-subtitle">{t("Último año")}</span>
         </div>
-      </Dialog>
-    </>
+        <ContributionCalendar days={p.days} weeks={53} today={today} lang={getLang()} />
+      </div>
+    </div>
   );
 }
 
@@ -109,7 +98,7 @@ export function GithubPanel({ openSettings }: { openSettings: (section: string) 
     <EmptyState title={t("Conecta GitHub")} text={t("Verás tus contribuciones junto al gasto en IA.")} action={{ label: t("Conectar GitHub"), onClick: toSettings, icon: <GithubMark /> }} />
   );
   let body;
-  if (account.data === undefined && !account.error) body = <Skeleton height={260} />;
+  if (account.data === undefined && !account.error) body = <Skeleton height={180} />;
   else if (!user) body = connect;
   else if (q.error && !q.data) {
     const code = errorCode(q.error);
@@ -120,17 +109,20 @@ export function GithubPanel({ openSettings }: { openSettings: (section: string) 
       ) : (
         <EmptyState title={text} text="" action={code === "unauthorized" ? { label: t("Ir a Ajustes"), onClick: toSettings } : undefined} />
       );
-  } else if (q.data === undefined) body = <Skeleton height={260} />;
+  } else if (q.data === undefined) body = <Skeleton height={180} />;
   else body = q.data ? <Profile p={q.data} /> : connect;
   return (
-    <aside className="gh-panel" aria-labelledby="gh-panel-title">
-      <header className="screen-head">
-        <div className="screen-titles">
-          <h2 id="gh-panel-title">GitHub</h2>
-          <p className="screen-question">{t("Tu actividad en GitHub")}</p>
+    <aside className="gh-panel card" aria-labelledby="gh-panel-title">
+      <header className="card-head gh-head">
+        <div className="gh-title">
+          <GithubMark />
+          <h2 id="gh-panel-title" className="card-title">
+            GitHub
+          </h2>
         </div>
+        {user && q.data && <span className="faint">{synced(q.data)}</span>}
       </header>
-      <Card>{body}</Card>
+      {body}
     </aside>
   );
 }

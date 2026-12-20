@@ -458,7 +458,7 @@ export const api = {
   settings: () => invoke<Settings>("get_settings"),
   saveSettings: (settings: SettingsPatch) => invoke<Settings>("set_settings", { settings }),
   /** Guarda la copia de ajustes en la carpeta de descargas; devuelve la ruta del archivo. */
-  exportSettingsFile: (contents: string) => invoke<string>("export_settings_file", { contents }),
+  exportSettingsFile: (contents: string) => invoke<string | null>("export_settings_file", { contents }),
   sourcesStatus: () => invoke<SourcesStatus>("sources_status"),
   /** Escaneo completo de las fuentes (sin vaciar la caché); al terminar llega `sources://status`. */
   rescanSources: () => invoke<void>("rescan_sources"),

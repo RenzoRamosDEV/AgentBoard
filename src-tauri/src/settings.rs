@@ -450,39 +450,15 @@ pub fn save_to(path: &Path, s: &Settings) -> Result<()> {
 
 /// Tope de la copia de ajustes exportada: una real ocupa unos pocos KB.
 pub const MAX_EXPORT_BYTES: usize = 1024 * 1024;
-const EXPORT_STEM: &str = "agentboard-ajustes";
-const EXPORT_MAX_COPIES: usize = 1000;
+pub const EXPORT_FILE_NAME: &str = "agentboard-settings.json";
 
-/// Escribe la copia de ajustes en `dir` sin pisar ninguna anterior: `agentboard-ajustes.json`,
-/// si ya existe `agentboard-ajustes (1).json`, y así sucesivamente.
-pub fn write_export(dir: &Path, contents: &str) -> Result<PathBuf> {
+/// Escribe la copia de ajustes en la ruta elegida en el diálogo de guardar, que ya pidió
+/// confirmación para sustituir un archivo existente.
+pub fn write_export(path: &Path, contents: &str) -> Result<()> {
     if contents.len() > MAX_EXPORT_BYTES {
         bail!("la copia de ajustes es demasiado grande");
     }
-    fs::create_dir_all(dir).with_context(|| format!("no se pudo crear {}", dir.display()))?;
-    for n in 0..EXPORT_MAX_COPIES {
-        let name = match n {
-            0 => format!("{EXPORT_STEM}.json"),
-            n => format!("{EXPORT_STEM} ({n}).json"),
-        };
-        let path = dir.join(name);
-        match fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                file.write_all(contents.as_bytes())
-                    .with_context(|| format!("no se pudo escribir {}", path.display()))?;
-                return Ok(path);
-            }
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            Err(e) => {
-                return Err(e).with_context(|| format!("no se pudo crear {}", path.display()))
-            }
-        }
-    }
-    bail!("hay demasiadas copias de ajustes en {}", dir.display())
+    fs::write(path, contents).with_context(|| format!("no se pudo escribir {}", path.display()))
 }
 
 pub fn load() -> Settings {
@@ -1308,21 +1284,28 @@ mod tests {
     }
 
     #[test]
-    fn la_copia_exportada_va_a_la_carpeta_sin_pisar_otra_anterior() {
+    fn la_copia_exportada_se_escribe_en_la_ruta_elegida_y_la_sustituye() {
         let dir = tempfile::tempdir().unwrap();
-        let primera = write_export(dir.path(), "{\"a\":1}").unwrap();
-        assert_eq!(primera, dir.path().join("agentboard-ajustes.json"));
-        let segunda = write_export(dir.path(), "{\"a\":2}").unwrap();
-        assert_eq!(segunda, dir.path().join("agentboard-ajustes (1).json"));
-        assert_eq!(std::fs::read_to_string(&primera).unwrap(), "{\"a\":1}");
-        assert_eq!(std::fs::read_to_string(&segunda).unwrap(), "{\"a\":2}");
+        let path = dir.path().join("mis-ajustes.json");
+        write_export(&path, "{\"a\":1}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":1}");
+        write_export(&path, "{\"a\":2}").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{\"a\":2}");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn la_copia_exportada_propone_un_nombre_json() {
+        assert_eq!(EXPORT_FILE_NAME, "agentboard-settings.json");
     }
 
     #[test]
     fn la_copia_exportada_rechaza_contenidos_de_mas_de_un_mib() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(write_export(dir.path(), &" ".repeat(MAX_EXPORT_BYTES)).is_ok());
-        assert!(write_export(dir.path(), &" ".repeat(MAX_EXPORT_BYTES + 1)).is_err());
-        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        let path = dir.path().join("a.json");
+        assert!(write_export(&path, &" ".repeat(MAX_EXPORT_BYTES)).is_ok());
+        let grande = dir.path().join("b.json");
+        assert!(write_export(&grande, &" ".repeat(MAX_EXPORT_BYTES + 1)).is_err());
+        assert!(!grande.exists());
     }
 }

@@ -38,7 +38,7 @@ function read(storage: Storage | null): Saved {
 export function loadLastGit(key: string, storage: Storage | null = browserStorage()): GitOverview | null {
   const g = read(storage)[key];
   // Un guardado de otra versión o dañado no debe tumbar la pantalla.
-  return g && Array.isArray(g.branches) && Array.isArray(g.commitsLatest) && Array.isArray(g.daily) ? g : null;
+  return g && Array.isArray(g.daily) && Array.isArray(g.skipped) ? g : null;
 }
 
 export function saveLastGit(key: string, data: GitOverview, storage: Storage | null = browserStorage()): void {

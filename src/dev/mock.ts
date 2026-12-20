@@ -108,32 +108,49 @@ function mockLatency(): number {
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
-/** Resumen de Git de ejemplo: ramas en los tres estados y un commit sin sesiones. */
+/** Resumen de Git de ejemplo. */
 function mockGitOverview() {
   const daily = Array.from({ length: 30 }, (_, i) => ({ ts: now - (29 - i) * DAY, commits: (i * 7) % 6, costUsd: 0.5 + ((i * 13) % 9) * 0.6 }));
-  const branch = (project: string, b: string, commits: number, costUsd: number, sessions: number, daysAgo: number, status: "active" | "merged" | "abandoned") => ({
-    projectKey: `/${project}`, project, branch: b, commits, costUsd, sessions, firstTs: now - (daysAgo + 6) * DAY, lastTs: now - daysAgo * DAY, status,
-  });
-  const commit = (i: number, subject: string, b: string | null, project: string, hoursAgo: number, costUsd: number | null) => ({
-    hash: `${(0x9f3a2c1 + i * 7919).toString(16)}e5b7d0a1c4f2`, shortHash: (0x9f3a2c1 + i * 7919).toString(16).slice(0, 7), subject, branch: b,
-    projectKey: `/${project}`, project, ts: now - hoursAgo * HOUR, costUsd,
-  });
   return {
     gitAvailable: true, repos: 4, commits: daily.reduce((a, d) => a + d.commits, 0), commitsPerDay: 2.4,
     activeBranches: 3, mergedBranches: 5, abandonedBranches: 1, costPerCommitUsd: 1.42,
     daily,
-    branches: [
-      branch("AgentBoard", "feat/v2-sesiones", 14, 38.6, 6, 0, "active"),
-      branch("tuio-web", "fix/pagos", 6, 27.4, 4, 3, "merged"),
-      branch("infra", "chore/modulos", 9, 24.9, 3, 5, "merged"),
-      branch("scripts", "spike/cache", 2, 3.1, 1, 21, "abandoned"),
-    ],
-    commitsLatest: [
-      commit(1, "feat(ui): barra lateral", "feat/v2-sesiones", "AgentBoard", 2, 4.12),
-      commit(2, "fix(pagos): reintento del cobro", "fix/pagos", "tuio-web", 27, 2.3),
-      commit(3, "docs: README", "main", "infra", 60, null),
-    ],
     skipped: [{ project: "legacy", reason: "no se pudo leer el repositorio" }],
+  };
+}
+
+/** Pull requests abiertas de ejemplo en dos repos; una en borrador y otra sin autor. */
+function mockPullRequests(filter: { from?: number; to?: number }) {
+  const pr = (project: string, owner: string, repo: string, number: number, title: string, author: string | null, hoursAgo: number, draft = false) => ({
+    project, owner, repo, number, title, author, createdAt: now - hoursAgo * HOUR, updatedAt: now - Math.floor(hoursAgo / 2) * HOUR, draft,
+    url: `https://github.com/${owner}/${repo}/pull/${number}`,
+  });
+  const all = [
+    pr("AgentBoard", "RenzoRamosDEV", "AgentBoard", 181, "feat(git): listar las pull requests abiertas", "octocat", 3),
+    pr("tuio-web", "tuio", "web", 512, "fix(pagos): reintento del cobro", "hubot", 30),
+    pr("AgentBoard", "RenzoRamosDEV", "AgentBoard", 176, "wip: barras de desplazamiento finas", null, 200, true),
+  ];
+  const pulls = all.filter((p) => (filter.from === undefined || p.createdAt >= filter.from) && (filter.to === undefined || p.createdAt < filter.to));
+  return { pulls, repos: 2, failures: [{ project: "infra", repo: "tuio/infra", reason: "not_found" }], authenticated: true, stale: false };
+}
+
+function mockPullRequestDetail(owner: string, repo: string, number: number) {
+  const row = mockPullRequests({}).pulls.find((p) => p.owner === owner && p.repo === repo && p.number === number);
+  return {
+    owner, repo, number, title: row?.title ?? `#${number}`, state: "open", draft: row?.draft ?? false, author: row?.author ?? null,
+    head: "feat/ejemplo", base: "main", createdAt: row?.createdAt ?? now - DAY, updatedAt: row?.updatedAt ?? now,
+    labels: [{ name: "enhancement", color: "a2eeef" }],
+    body: "## Qué\n\nLista las **pull requests** abiertas en la pantalla Git.\n\n- Filtra por periodo\n- Abre el detalle",
+    url: `https://github.com/${owner}/${repo}/pull/${number}`,
+    comments: [
+      { kind: "comment", author: "octocat", createdAt: now - 2 * HOUR, body: "¿Puedes añadir *pruebas*?", path: null },
+      { kind: "review", author: "hubot", createdAt: now - HOUR, body: "Este nombre no se entiende.", path: "src/screens/git/Git.tsx" },
+    ],
+    files: [
+      { filename: "src/screens/git/Git.tsx", status: "modified", additions: 40, deletions: 52, patch: "@@ -1,3 +1,3 @@\n-import { DataTable } from \"../../components/table\";\n+import { PullRequests } from \"./PullRequests\";\n context", truncated: false },
+      { filename: "docs/screenshots/git.png", status: "added", additions: 0, deletions: 0, patch: null, truncated: false },
+    ],
+    filesTruncated: false, fetchedAt: now, stale: false,
   };
 }
 
@@ -442,6 +459,10 @@ export function createMockHandler() {
         return { firstTs: now - 42 * DAY, calls: 3792, watchedFiles: 212, lastScan: now - 60_000 };
       case "get_git_overview":
         return mockGitOverview();
+      case "get_pull_requests":
+        return mockPullRequests((a.filter ?? {}) as { from?: number; to?: number });
+      case "get_pull_request_detail":
+        return mockPullRequestDetail(String(a.owner), String(a.repo), Number(a.number));
       case "get_github_profile":
         return mockGithubProfile();
       case "github_account":

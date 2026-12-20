@@ -23,9 +23,10 @@ export const LOADERS = {
   settings: () => import("../screens/settings/Settings").then(as("Settings")),
   project: () => import("../screens/project/ProjectDetail").then(as("ProjectDetail")),
   session: () => import("../screens/session/SessionDetail").then(as("SessionDetail")),
-} satisfies Record<Exclude<ScreenId, "overview"> | "project" | "session", Loader>;
+  pull: () => import("../screens/git/PullRequestDetail").then(as("PullRequestDetail")),
+} satisfies Record<Exclude<ScreenId, "overview"> | "project" | "session" | "pull", Loader>;
 
-const { project, session, ...lazyScreens } = LOADERS;
+const { project, session, pull, ...lazyScreens } = LOADERS;
 
 function lazyAll<K extends string>(loaders: Record<K, Loader>): Record<K, ComponentType<ScreenProps>> {
   const out = {} as Record<K, ComponentType<ScreenProps>>;
@@ -35,4 +36,4 @@ function lazyAll<K extends string>(loaders: Record<K, Loader>): Record<K, Compon
 
 export const SCREENS: Record<ScreenId, ComponentType<ScreenProps>> = { overview: Overview, ...lazyAll(lazyScreens) };
 
-export const DETAILS = { project: lazy(project), session: lazy(session) };
+export const DETAILS = { project: lazy(project), session: lazy(session), pull: lazy(pull) };

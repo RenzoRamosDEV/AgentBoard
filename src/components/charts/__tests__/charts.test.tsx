@@ -264,22 +264,41 @@ describe("Heatmap", () => {
 describe("ContributionCalendar", () => {
   const today = new Date(2026, 11, 12);
   const days = [
+    { date: "2025-12-29", count: 6 },
+    { date: "2026-01-01", count: 2 },
     { date: "2026-12-03", count: 12 },
     { date: "2026-12-04", count: 7 },
   ];
+  const cal = () => render(<ContributionCalendar days={days} today={today} lang="es" />);
 
-  it("26 semanas, nivel por día y anuncio del día con foco", () => {
-    render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+  it("año natural: 53 semanas, nivel por día y anuncio del día con foco", () => {
+    cal();
     const grid = screen.getByRole("grid", { name: /Contribuciones/ });
-    expect(grid.querySelectorAll("[role='gridcell']")).toHaveLength(26 * 7);
+    expect(grid.querySelectorAll("[role='gridcell']")).toHaveLength(53 * 7);
     const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
     expect(cell.getAttribute("data-level")).toBe("4");
     fireEvent.focus(cell);
     expect(screen.getByText("12 contribuciones el 3 dic 2026", { selector: "[aria-live]" })).toBeTruthy();
   });
 
+  it("los días del año anterior y los futuros son celdas vacías e inertes, sin «0 contribuciones»", () => {
+    const { container } = cal();
+    expect(screen.queryByRole("gridcell", { name: /29 dic 2025/ })).toBeNull();
+    expect(screen.queryByRole("gridcell", { name: /13 dic 2026/ })).toBeNull();
+    const blank = [...container.querySelectorAll<HTMLElement>(".cal-future")];
+    // 3 días de 2025 (29-31 dic) + 13 dic 2026 a 3 ene 2027 (22 días).
+    expect(blank).toHaveLength(3 + 22);
+    expect(blank.every((c) => c.getAttribute("aria-label") === "" && !c.title && c.tabIndex === -1 && !c.hasAttribute("tabindex"))).toBe(true);
+  });
+
+  it("los meses van de «ene» a «dic» sin el diciembre anterior", () => {
+    const { container } = cal();
+    const months = [...container.querySelectorAll(".cal-months span")].map((m) => m.textContent);
+    expect(months).toEqual(["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]);
+  });
+
   it("con las flechas se mueve al día siguiente", () => {
-    render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    cal();
     const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
     cell.focus();
     fireEvent.keyDown(cell, { key: "ArrowDown" });
@@ -288,8 +307,23 @@ describe("ContributionCalendar", () => {
     expect(document.activeElement?.getAttribute("aria-label")).toBe("0 contribuciones el 27 nov 2026");
   });
 
+  it("desde el 1 ene las flechas no salen hacia los huecos del año anterior", () => {
+    cal();
+    const first = screen.getByRole("gridcell", { name: "2 contribuciones el 1 ene 2026" });
+    first.focus();
+    fireEvent.focus(first);
+    fireEvent.keyDown(first, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
+    expect(first.tabIndex).toBe(0);
+    const week2 = screen.getByRole("gridcell", { name: "0 contribuciones el 8 ene 2026" });
+    week2.focus();
+    fireEvent.keyDown(week2, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(first);
+  });
+
   it("celdas y leyenda usan la escala del acento (--heat-N), que sigue al arcoíris", () => {
-    const { container } = render(<ContributionCalendar days={days} weeks={26} today={today} lang="es" />);
+    const { container } = cal();
     const cell = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
     expect(cell.style.background).toBe("var(--heat-4)");
     const legend = Array.from(container.querySelectorAll<HTMLElement>(".cal-legend .cal-cell")).map((c) => c.style.background);
@@ -297,8 +331,11 @@ describe("ContributionCalendar", () => {
     expect(container.innerHTML).not.toContain("--contrib");
   });
 
-  it.each([26, 53] as const)("%i semanas: columnas fluidas en meses y filas, para caber en la tarjeta", (weeks) => {
-    const { container } = render(<ContributionCalendar days={days} weeks={weeks} today={today} lang="es" />);
+  it.each([
+    [new Date(2026, 11, 12), 53],
+    [new Date(2040, 5, 1), 54],
+  ])("columnas fluidas en meses y filas, una por semana del año (%s)", (when, weeks) => {
+    const { container } = render(<ContributionCalendar days={[]} today={when} lang="es" />);
     // jsdom normaliza `minmax(0, 1fr)` a `0px`.
     const template = `repeat(${weeks}, minmax(0px, 1fr))`;
     expect((container.querySelector(".cal-months") as HTMLElement).style.gridTemplateColumns).toBe(template);
@@ -310,7 +347,7 @@ describe("ContributionCalendar", () => {
 
   it("el año va en un contenedor con scroll horizontal que empieza en la semana más reciente", () => {
     const width = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(700);
-    const { container } = render(<ContributionCalendar days={days} weeks={53} today={today} lang="es" />);
+    const { container } = cal();
     const scroller = container.querySelector(".cal-scroll") as HTMLElement;
     expect(scroller.contains(screen.getByRole("grid"))).toBe(true);
     expect(scroller.contains(container.querySelector(".cal-months"))).toBe(true);

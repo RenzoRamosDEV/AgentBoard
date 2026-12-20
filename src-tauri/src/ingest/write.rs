@@ -327,6 +327,10 @@ impl<'a> Writer<'a> {
                 let root = self.known_root(&root)?.unwrap_or(root);
                 let (name, repo_root) = project_of(&root);
                 self.run(INSERT_PROJECT, params![name, key, repo_root])?;
+                let merges = crate::project_merge::current();
+                if crate::project_merge::resolve(&merges, &repo_root) != repo_root {
+                    crate::project_merge::apply(self.tx, &merges)?;
+                }
                 self.tx
                     .prepare_cached(SELECT_PROJECT)?
                     .query_row([&key], |r| r.get(0))?
@@ -341,7 +345,7 @@ impl<'a> Writer<'a> {
         let key = project_path::key(root);
         let mut stmt = self
             .tx
-            .prepare_cached("SELECT repo_root FROM projects ORDER BY id")?;
+            .prepare_cached("SELECT COALESCE(own_root, repo_root) FROM projects ORDER BY id")?;
         let roots = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for known in roots {
             let known = known?;

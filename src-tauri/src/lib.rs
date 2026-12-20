@@ -13,6 +13,7 @@ pub mod insights;
 pub mod main_window;
 pub mod notifier;
 pub mod pricing;
+pub mod project_merge;
 pub mod project_path;
 pub mod providers;
 pub mod queries;
@@ -163,6 +164,7 @@ pub fn run() {
             });
             // Antes del escaneo inicial (lo pide el hilo de precios): ya escanea con la retención.
             ingest.set_retention(loaded.retention());
+            ingest.set_merges(loaded.project_merges.clone());
             // Liberación de la ventana principal tras un rato en la bandeja (y su recreación).
             app.manage(main_window::MainWindow::new(app.handle()));
             app.manage(AppState {
@@ -256,6 +258,9 @@ pub fn run() {
             commands::set_settings,
             commands::export_settings_file,
             commands::rebuild_cache,
+            commands::list_project_merges,
+            commands::merge_projects,
+            commands::separate_project,
             commands::rebuild_status,
             commands::sources_status,
             commands::rescan_sources,

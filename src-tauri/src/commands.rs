@@ -3,6 +3,7 @@
 use crate::db::ReadPool;
 use crate::ingest::now_ms;
 use crate::ingest_thread::{DataGeneration, IngestHandle, Origen, RebuildStatus};
+use crate::project_merge::{self, ProjectMerge};
 use crate::queries::{
     self, AgentRow, BreakdownRow, DataInfo, Filter, Point, ProjectRow, SeriesPoint, Summary,
 };
@@ -789,7 +790,7 @@ fn save_from_interface(
     path: &std::path::Path,
     mut patch: Map<String, Value>,
 ) -> anyhow::Result<(Settings, Settings)> {
-    for field in ["githubUser", "githubEmails", "githubToken"] {
+    for field in ["githubUser", "githubEmails", "githubToken", "projectMerges"] {
         patch.remove(field);
     }
     settings::update(path, |current| {
@@ -825,6 +826,47 @@ fn cache_mode_change(
 pub async fn rebuild_cache(state: tauri::State<'_, AppState>) -> CmdResult<()> {
     let ingest = state.ingest.clone();
     run_blocking(move || ingest.rebuild_cache().map_err(anyhow::Error::msg)).await
+}
+
+/// Fusiones de proyectos guardadas en los ajustes.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.list_project_merges", level = "info", skip_all)]
+pub async fn list_project_merges() -> CmdResult<Vec<ProjectMerge>> {
+    run_blocking(|| Ok(settings::load().project_merges)).await
+}
+
+/// Fusiona `from` (raíces de repo) en `into` y responde cuando la caché ya lo refleja.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.merge_projects", level = "info", skip_all)]
+pub async fn merge_projects(
+    state: tauri::State<'_, AppState>,
+    into: String,
+    from: Vec<String>,
+) -> CmdResult<Vec<ProjectMerge>> {
+    let known = with_reader(&state, project_merge::known_projects).await?;
+    let saved =
+        run_blocking(move || project_merge::save_merge(&settings_path()?, &known, &into, &from))
+            .await?;
+    apply_merges(&state, saved).await
+}
+
+/// Deshace la fusión de `from`: sus datos vuelven a su propio proyecto.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.separate_project", level = "info", skip_all)]
+pub async fn separate_project(
+    state: tauri::State<'_, AppState>,
+    from: String,
+) -> CmdResult<Vec<ProjectMerge>> {
+    let saved =
+        run_blocking(move || project_merge::save_separation(&settings_path()?, &from)).await?;
+    apply_merges(&state, saved).await
+}
+
+async fn apply_merges(state: &AppState, saved: Vec<ProjectMerge>) -> CmdResult<Vec<ProjectMerge>> {
+    let ingest = state.ingest.clone();
+    let merges = saved.clone();
+    run_blocking(move || ingest.apply_merges(merges).map_err(anyhow::Error::msg)).await?;
+    Ok(saved)
 }
 
 /// Estado de la reconstrucción de la caché; cada cambio llega también con `rebuild://status`.
@@ -1398,6 +1440,30 @@ mod tests {
         assert_eq!(saved.github_token, None);
         assert_eq!(saved.github_user.as_deref(), Some("octocat"));
         assert_eq!(saved.github_emails, vec!["yo@x.com".to_string()]);
+    }
+
+    #[test]
+    fn guardar_desde_la_interfaz_no_cambia_las_fusiones_de_proyectos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let merge = crate::project_merge::ProjectMerge {
+            from: "/b".into(),
+            from_name: "b".into(),
+            into: "/a".into(),
+            into_name: "a".into(),
+        };
+        let merged = Settings {
+            project_merges: vec![merge.clone()],
+            ..Settings::default()
+        };
+        settings::save_to(&path, &merged).unwrap();
+        let intruder = serde_json::from_value(serde_json::json!({
+            "language": "fr", "projectMerges": []
+        }))
+        .unwrap();
+        let (_, saved) = save_from_interface(&path, intruder).unwrap();
+        assert_eq!(saved.language, "fr");
+        assert_eq!(saved.project_merges, vec![merge]);
     }
 
     #[test]

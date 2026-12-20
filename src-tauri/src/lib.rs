@@ -50,6 +50,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let settings_path = settings::default_path();
             // Antes de nada que escriba o borre en la carpeta de datos: lo que haya en ella distingue

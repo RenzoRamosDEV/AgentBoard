@@ -716,18 +716,30 @@ pub async fn get_settings() -> CmdResult<Settings> {
     run_blocking(|| Ok(settings::load())).await
 }
 
-/// Guarda la copia de ajustes en la carpeta de descargas (o en la personal si no hay) y
-/// devuelve su ruta.
+/// Pide dónde guardar la copia de ajustes con el diálogo nativo (desde la carpeta de descargas)
+/// y la escribe allí. Devuelve la ruta, o `None` si se cancela el diálogo.
 #[tauri::command]
 #[tracing::instrument(name = "cmd.export_settings_file", level = "info", skip_all)]
-pub async fn export_settings_file(contents: String) -> CmdResult<String> {
+pub async fn export_settings_file(
+    app: tauri::AppHandle,
+    contents: String,
+) -> CmdResult<Option<String>> {
+    use tauri_plugin_dialog::DialogExt;
     run_blocking(move || {
-        let dir = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .ok_or_else(|| anyhow::anyhow!("no se encontró la carpeta de descargas"))?;
-        Ok(settings::write_export(&dir, &contents)?
-            .display()
-            .to_string())
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_file_name(settings::EXPORT_FILE_NAME)
+            .add_filter("JSON", &["json"]);
+        if let Some(dir) = dirs::download_dir().or_else(dirs::home_dir) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(choice) = dialog.blocking_save_file() else {
+            return Ok(None);
+        };
+        let path = choice.into_path()?;
+        settings::write_export(&path, &contents)?;
+        Ok(Some(path.display().to_string()))
     })
     .await
 }

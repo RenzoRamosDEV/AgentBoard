@@ -466,6 +466,8 @@ export function createMockHandler() {
         localStorage.setItem("mockSettings", JSON.stringify(saved));
         return saved;
       }
+      case "export_settings_file":
+        return downloadInBrowser(EXPORT_FILE_NAME, a.contents as string);
       case "rebuild_status":
         return rebuild;
       case "sources_status":
@@ -493,6 +495,17 @@ export function createMockHandler() {
     return null;
   };
   return handle;
+}
+
+const EXPORT_FILE_NAME = "agentboard-settings.json";
+
+/** Sin el diálogo nativo de guardar, el navegador descarga el archivo con su nombre propuesto. */
+function downloadInBrowser(name: string, contents: string): string {
+  const url = URL.createObjectURL(new Blob([contents], { type: "application/json" }));
+  const link = Object.assign(document.createElement("a"), { href: url, download: name });
+  link.click();
+  URL.revokeObjectURL(url);
+  return name;
 }
 
 export function installMocks() {

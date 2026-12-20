@@ -664,15 +664,25 @@ describe("Ajustes", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
 
-    it("«Descargar archivo» lo guarda en Descargas desde el backend y dice dónde", async () => {
-      const calls = backend({ export_settings_file: () => "/home/yo/Descargas/agentboard-ajustes.json" });
+    it("«Descargar archivo» guarda donde se elige en el diálogo del sistema y dice dónde", async () => {
+      const calls = backend({ export_settings_file: () => "/home/yo/Documentos/mis-ajustes.json" });
       renderScreen(Settings, { section: "copia", settings: { ...saved, githubUser: "octocat" } });
       fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
-      expect(await box().findByText("Guardado en /home/yo/Descargas/agentboard-ajustes.json")).toBeTruthy();
+      expect(await box().findByText("Guardado en /home/yo/Documentos/mis-ajustes.json")).toBeTruthy();
       const call = calls.find((c) => c.cmd === "export_settings_file")!;
       const out = JSON.parse(call.args.contents as string);
       expect(out.format).toBe("agentboard-settings");
       expect(call.args.contents).not.toContain("octocat");
+    });
+
+    it("cancelar el diálogo de guardar no muestra nada", async () => {
+      const calls = backend({ export_settings_file: () => null });
+      renderScreen(Settings, { section: "copia", settings: saved });
+      fireEvent.click(box().getByRole("button", { name: "Descargar archivo" }));
+      await waitFor(() => expect(calls.some((c) => c.cmd === "export_settings_file")).toBe(true));
+      await act(async () => {});
+      expect(box().queryByRole("status")).toBeNull();
+      expect(box().queryByRole("alert")).toBeNull();
     });
 
     it("si no se puede guardar el archivo lo dice", async () => {

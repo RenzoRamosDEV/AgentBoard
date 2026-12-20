@@ -4,6 +4,14 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.4.0 — 2026-12-20
+
+Menor: cambia lo que enseña la tarjeta de GitHub del Resumen; es compatible y no rompe nada de lo que ya funcionaba.
+
+### Cambiado
+- El calendario de contribuciones de la tarjeta de GitHub muestra el año en curso de enero a diciembre, con el año como título en lugar de «Último año». Los días anteriores al 1 de enero de la primera columna y los días que aún no han llegado se dejan en blanco y no se pueden seleccionar.
+- «Contribuciones» suma las del año en curso hasta hoy, igual que el calendario. Las rachas no cambian: la actual sigue contando los días de diciembre anterior si viene de antes del 1 de enero.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

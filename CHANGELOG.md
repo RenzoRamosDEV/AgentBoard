@@ -4,6 +4,20 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 2.3.0 — 2026-12-20
+
+Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.
+
+### Añadido
+- «Descargar archivo» en Ajustes › Copia de ajustes abre el diálogo «Guardar como» para elegir carpeta y nombre (por defecto `agentboard-settings.json`). Cancelar no hace nada y guardar encima de un archivo existente lo sustituye tras confirmarlo.
+
+### Cambiado
+- En pantallas grandes el contenido y la barra superior quedan centrados con el mismo ancho máximo; el buscador y «Actualizado hace…» van a la derecha de la barra.
+- La tarjeta de GitHub del Resumen pasa a ir encima de las cifras, en horizontal (perfil, estadísticas y actividad), y muestra directamente el último año completo. Se quita el botón «Año», que ya no hacía falta.
+
+### Corregido
+- El cuadro para pegar ajustes al importar ya no se sale del panel al agrandarlo.
+
 ## 2.2.0 — 2026-12-19
 
 Menor: añade una función nueva compatible; no rompe nada de lo que ya funcionaba.

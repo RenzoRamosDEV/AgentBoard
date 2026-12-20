@@ -4,7 +4,7 @@
  */
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
-import { REBUILD_STATUS, type AgentRow, type BreakdownRow, type Filter, type Point, type RebuildStatus } from "../lib/api";
+import { REBUILD_STATUS, type AgentRow, type BreakdownRow, type Filter, type Point, type ProjectMerge, type RebuildStatus } from "../lib/api";
 
 const DAY = 864e5;
 const now = Date.now();
@@ -209,6 +209,9 @@ export function createMockHandler() {
   const history = Math.max(0, Math.floor(Number(new URLSearchParams(location.search).get("history")) || 0));
   const longHistory = (f: { from?: number }) => history > 0 && f.from == null;
   let rebuild: RebuildStatus = { state: "idle" };
+  // Fusiones de proyectos de la sesión de desarrollo: los fusionados desaparecen del listado.
+  let merges: ProjectMerge[] = [];
+  const unmerged = <T extends { key: string }>(rows: T[]) => rows.filter((r) => !merges.some((m) => m.from === r.key));
   const setRebuild = (s: RebuildStatus) => {
     rebuild = s;
     void emit(REBUILD_STATUS, s);
@@ -383,7 +386,18 @@ export function createMockHandler() {
       case "refresh_prices":
         return { catalog: "live", updatedAt: Date.now() };
       case "list_project_summaries":
-        return mockProjects();
+        return unmerged(mockProjects());
+      case "list_project_merges":
+        return merges;
+      case "merge_projects": {
+        const nameOf = (key: string) => mockProjects().find((x) => x.key === key)?.name ?? key;
+        const into = a.into as string;
+        merges = [...merges, ...(a.from as string[]).map((from) => ({ from, fromName: nameOf(from), into, intoName: nameOf(into) }))];
+        return merges;
+      }
+      case "separate_project":
+        merges = merges.filter((m) => m.from !== a.from);
+        return merges;
       case "get_project_detail": {
         const proj = mockProjects().find((x) => x.key === a.key) ?? mockProjects()[0];
         const ses = sessions.filter((x) => `/${x.project}` === proj.key);

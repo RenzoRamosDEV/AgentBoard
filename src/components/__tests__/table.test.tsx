@@ -105,4 +105,23 @@ describe("DataTable", () => {
     expect(onSort).toHaveBeenCalledWith({ key: "name", desc: true });
     expect(bodyNames()[0]).toBe("p000");
   });
+  it("sin anchos ni diseño fijo no añade colgroup ni la clase table-fixed", () => {
+    render(<DataTable rows={rows(1)} columns={columns} rowKey={(r) => r.name} />);
+    const table = document.querySelector("table")!;
+    expect(table.querySelector("colgroup")).toBeNull();
+    expect(table.classList.contains("table-fixed")).toBe(false);
+  });
+
+  it("con anchos por columna y fixedLayout pinta un col por columna y fija el diseño", () => {
+    const sized: Column<Row>[] = [
+      { ...columns[0], width: "70%" },
+      { ...columns[1], width: "30%" },
+    ];
+    render(<DataTable rows={rows(1)} columns={sized} rowKey={(r) => r.name} fixedLayout expand={() => null} />);
+    const table = document.querySelector("table")!;
+    expect(table.classList.contains("table-fixed")).toBe(true);
+    const cols = [...table.querySelectorAll("colgroup > col")] as HTMLElement[];
+    expect(cols.map((c) => c.style.width)).toEqual(["", "70%", "30%"]);
+    expect(cols[0].className).toBe("col-expand");
+  });
 });

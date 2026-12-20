@@ -4,6 +4,16 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 3.0.0 — 2026-12-20
+
+Mayor: se elimina el servidor MCP `agentboard-mcp`, una interfaz pública que otros agentes podían tener registrada; quien lo usara deja de poder consultarlo.
+
+### Eliminado
+- El servidor MCP `agentboard-mcp` y sus 24 herramientas (`get_summary`, `get_insights`, `get_git_overview`…). Los instaladores ya no lo incluyen y las releases dejan de publicar los binarios sueltos `AgentBoard-MCP_<versión>_<sistema>`. Si lo tenías registrado en un agente (p. ej. `claude mcp add agentboard …`), quítalo de su configuración.
+- Al actualizar en Windows con el instalador `-setup.exe`, se borra el `agentboard-mcp.exe` que dejó la versión anterior (al reiniciar si estaba en uso).
+
+La pantalla «Servidores MCP», que muestra qué servidores MCP usan tus agentes, no cambia.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

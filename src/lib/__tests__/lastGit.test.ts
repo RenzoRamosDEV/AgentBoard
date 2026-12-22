@@ -26,8 +26,6 @@ const overview = (commits: number): GitOverview => ({
   abandonedBranches: 0,
   costPerCommitUsd: null,
   daily: [],
-  branches: [],
-  commitsLatest: [],
   skipped: [],
 });
 
@@ -74,8 +72,17 @@ describe("lastGit", () => {
     expect(loadLastGit("a", storage)).toBeNull();
     storage.setItem("agentboard.git.last", JSON.stringify({ a: { commits: 1 } }));
     expect(loadLastGit("a", storage)).toBeNull();
+    storage.setItem("agentboard.git.last", JSON.stringify({ a: { commits: 1, daily: [], branches: [], commitsLatest: [] } }));
+    expect(loadLastGit("a", storage)).toBeNull();
     expect(loadLastGit("a", null)).toBeNull();
     expect(() => saveLastGit("a", overview(1), null)).not.toThrow();
+  });
+
+  it("un resumen sin ramas ni últimos commits es válido", () => {
+    const storage = memoryStorage();
+    saveLastGit("a", overview(3), storage);
+    expect(loadLastGit("a", storage)).toEqual(overview(3));
+    expect(JSON.parse(storage.getItem("agentboard.git.last")!).a).not.toHaveProperty("branches");
   });
 
   it("si el almacenamiento falla al escribir no lanza", () => {

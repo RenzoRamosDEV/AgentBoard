@@ -57,6 +57,18 @@ Menor: cambia el aspecto de las barras de desplazamiento; es compatible y no rom
 ### Cambiado
 - Todas las barras de desplazamiento (ventana, tablas, calendario de GitHub, menús y cuadros de texto) son ahora una línea fina del color de acento del tema, que solo se ve mientras se desplaza y se oculta poco después de parar. El hueco que ocupan no cambia, así que el contenido no salta al aparecer o desaparecer.
 
+## 2.4.0 — 2026-12-20
+
+Menor: añade las pull requests a la pantalla Git; es compatible y no rompe nada de lo que ya funcionaba.
+
+### Añadido
+- La pantalla Git lista las pull requests abiertas (de cualquier autor) de los repos de GitHub de tus proyectos, sacados de su remoto `origin`: título, proyecto, repo y número, autor y fecha de creación. Respetan el periodo (por fecha de creación) y el filtro de proyectos, y avisan de los repos que no se pudieron consultar (por ejemplo, privados sin acceso).
+- «Mergear» abre la pull request en github.com, en el navegador; la app no fusiona nada.
+- Al pulsar una pull request se abre su detalle: estado, autor, ramas, fechas, etiquetas, descripción en Markdown, conversación y comentarios de revisión, y los archivos cambiados con su diff plegable (los muy grandes se recortan y enlazan a GitHub).
+
+### Cambiado
+- La pantalla Git ya no muestra las tablas «Ramas» y «Últimos commits»; los KPIs y el gráfico de commits y gasto siguen igual, y el servidor MCP sigue devolviendo ramas y últimos commits.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

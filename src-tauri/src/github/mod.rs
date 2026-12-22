@@ -9,6 +9,8 @@ pub mod device;
 pub(crate) mod http;
 pub mod identity;
 mod parse;
+pub mod pulls;
+pub mod remote;
 pub mod secrets;
 
 use cache::{CachedProfile, ProfileCache};
@@ -121,16 +123,13 @@ pub fn profile(
             }
             Ok(Some(profile))
         }
-        Err(failure) => {
-            let retryable = matches!(failure, Failure::Transient | Failure::RateLimited);
-            match cached {
-                Some(cached) if retryable => Ok(Some(GithubProfile {
-                    stale: true,
-                    ..cached.profile
-                })),
-                _ => Err(failure.into()),
-            }
-        }
+        Err(failure) => match cached {
+            Some(cached) if failure.is_retryable() => Ok(Some(GithubProfile {
+                stale: true,
+                ..cached.profile
+            })),
+            _ => Err(failure.into()),
+        },
     }
 }
 
@@ -146,7 +145,7 @@ impl From<Failure> for GithubError {
     }
 }
 
-fn checked(response: Result<HttpResponse, NetError>) -> Result<String, Failure> {
+pub(super) fn checked(response: Result<HttpResponse, NetError>) -> Result<String, Failure> {
     let response = response.map_err(|NetError| Failure::Transient)?;
     parse::classify(response.status, &response.body)?;
     Ok(response.body)

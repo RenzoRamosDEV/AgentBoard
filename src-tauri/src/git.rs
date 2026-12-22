@@ -4,6 +4,7 @@
 
 mod cache;
 mod cli;
+pub mod origins;
 #[cfg(test)]
 mod overview_tests;
 pub mod prewarm;

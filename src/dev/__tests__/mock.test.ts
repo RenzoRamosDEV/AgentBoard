@@ -17,12 +17,30 @@ afterEach(() => {
 });
 
 describe("datos de ejemplo de los contratos nuevos", () => {
-  it("Git: ramas en los tres estados y un commit sin sesiones", async () => {
+  it("Git: repos y serie diaria", async () => {
     const g = await api.gitOverview({});
     expect(g.repos).toBeGreaterThan(0);
-    expect(new Set(g.branches.map((b) => b.status))).toEqual(new Set(["active", "merged", "abandoned"]));
-    expect(g.commitsLatest.some((c) => c.costUsd === null)).toBe(true);
     expect(g.daily.length).toBeGreaterThan(0);
+  });
+
+  it("Pull requests: abiertas de varios proyectos, una en borrador y su detalle", async () => {
+    const list = await api.pullRequests({});
+    expect(new Set(list.pulls.map((p) => p.project)).size).toBeGreaterThan(1);
+    expect(list.pulls.some((p) => p.draft)).toBe(true);
+    const first = list.pulls[0];
+    const d = await api.pullRequestDetail(first.owner, first.repo, first.number);
+    expect([d.owner, d.repo, d.number, d.title]).toEqual([first.owner, first.repo, first.number, first.title]);
+    expect(d.files.some((f) => f.patch === null)).toBe(true);
+    expect(d.comments.length).toBeGreaterThan(0);
+  });
+
+  it("Pull requests: el periodo filtra por fecha de creación", async () => {
+    const all = await api.pullRequests({});
+    const from = Math.max(...all.pulls.map((p) => p.createdAt));
+    const recent = await api.pullRequests({ from });
+    expect(recent.pulls.length).toBeGreaterThan(0);
+    expect(recent.pulls.length).toBeLessThan(all.pulls.length);
+    expect(recent.pulls.every((p) => p.createdAt >= from)).toBe(true);
   });
 
   it("GitHub: perfil con 371 días", async () => {

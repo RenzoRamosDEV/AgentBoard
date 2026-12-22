@@ -14,6 +14,13 @@ pub enum Failure {
     Message(String),
 }
 
+impl Failure {
+    /// Red, 5xx o límite: vale la pena servir una copia anterior.
+    pub fn is_retryable(&self) -> bool {
+        matches!(self, Failure::Transient | Failure::RateLimited)
+    }
+}
+
 const INVALID_RESPONSE: &str = "respuesta de GitHub no válida";
 
 pub fn classify(status: u16, body: &str) -> Result<(), Failure> {
@@ -39,7 +46,7 @@ pub struct User {
     pub avatar_url: Option<String>,
 }
 
-fn invalid<E>(_: E) -> Failure {
+pub(super) fn invalid<E>(_: E) -> Failure {
     Failure::Message(INVALID_RESPONSE.into())
 }
 

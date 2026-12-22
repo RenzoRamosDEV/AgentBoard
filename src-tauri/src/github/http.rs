@@ -35,6 +35,7 @@ const API_PREFIX: &str = "https://api.github.com/";
 /// Device Flow: responde JSON con este `Accept` y nunca recibe el token.
 const LOGIN_PREFIX: &str = "https://github.com/login/";
 const MAX_JSON_BYTES: usize = 2 * 1024 * 1024;
+/// Calendario de contribuciones y páginas de archivos de una pull request (con sus parches).
 const MAX_CONTRIBUTIONS_BYTES: usize = 4 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -98,7 +99,7 @@ impl ReqwestGithubHttp {
 impl GithubHttp for ReqwestGithubHttp {
     fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
         let path = url.split_once('?').map_or(url, |(path, _)| path);
-        let limit = if path.ends_with("/contributions") {
+        let limit = if path.ends_with("/contributions") || path.ends_with("/files") {
             MAX_CONTRIBUTIONS_BYTES
         } else {
             MAX_JSON_BYTES
@@ -546,6 +547,20 @@ mod tests {
                 calendar_limit
             );
             assert!(client.get(&calendar_url(calendar_limit + 1), &[]).is_err());
+        }
+
+        #[test]
+        fn los_archivos_de_una_pull_request_tienen_el_tope_ancho() {
+            let client = ReqwestGithubHttp::new();
+            let limit = 4 * 1024 * 1024;
+            let files_url = |size| {
+                serve_body(size).replace("/ruta", "/repos/o/r/pulls/1/files?per_page=100&page=1")
+            };
+            assert_eq!(
+                client.get(&files_url(limit), &[]).unwrap().body.len(),
+                limit
+            );
+            assert!(client.get(&files_url(limit + 1), &[]).is_err());
         }
 
         #[test]

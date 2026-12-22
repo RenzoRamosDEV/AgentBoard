@@ -1,0 +1,31 @@
+{
+  "owner": "octo",
+  "repo": "hello",
+  "number": 12,
+  "title": "feat: añade el modo oscuro",
+  "state": "open",
+  "draft": false,
+  "author": "hubot",
+  "head": "feat/oscuro",
+  "base": "main",
+  "createdAt": 1796990400000,
+  "updatedAt": 1797076800000,
+  "labels": [
+    { "name": "enhancement", "color": "a2eeef" },
+    { "name": "ui", "color": "000000" }
+  ],
+  "body": "## Qué\n\nAñade el **modo oscuro**.",
+  "url": "https://github.com/octo/hello/pull/12",
+  "comments": [
+    { "kind": "comment", "author": null, "createdAt": 1796994000000, "body": "", "path": null },
+    { "kind": "comment", "author": "octocat", "createdAt": 1797069600000, "body": "¿Puedes añadir pruebas?", "path": null },
+    { "kind": "review", "author": "octocat", "createdAt": 1797073200000, "body": "Este color no contrasta.", "path": "src/theme.ts" }
+  ],
+  "files": [
+    { "filename": "src/theme.ts", "status": "modified", "additions": 10, "deletions": 2, "patch": "@@ -1,2 +1,10 @@\n-const a = 1;\n+const a = 2;", "truncated": false },
+    { "filename": "assets/logo.png", "status": "added", "additions": 0, "deletions": 0, "patch": null, "truncated": false }
+  ],
+  "filesTruncated": false,
+  "fetchedAt": 1797080400000,
+  "stale": false
+}

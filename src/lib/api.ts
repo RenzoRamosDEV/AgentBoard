@@ -328,32 +328,6 @@ export interface DeviceCode {
 /** Errores del inicio de sesión y de la cuenta. */
 export type LoginErrorCode = "expired" | "denied" | "offline" | "cancelled" | "unauthorized" | "keychain" | "unexpected";
 
-export type BranchStatus = "active" | "merged" | "abandoned";
-
-export interface GitBranchRow {
-  projectKey: string;
-  project: string;
-  branch: string;
-  commits: number;
-  costUsd: number;
-  sessions: number;
-  firstTs: number;
-  lastTs: number;
-  status: BranchStatus;
-}
-
-export interface GitCommitRow {
-  hash: string;
-  shortHash: string;
-  subject: string;
-  branch: string | null;
-  projectKey: string;
-  project: string;
-  ts: number;
-  /** `null` = sin sesiones de IA en esa rama desde el commit anterior. */
-  costUsd: number | null;
-}
-
 export interface GitDay {
   ts: number;
   commits: number;
@@ -370,11 +344,90 @@ export interface GitOverview {
   abandonedBranches: number;
   costPerCommitUsd: number | null;
   daily: GitDay[];
-  branches: GitBranchRow[];
-  commitsLatest: GitCommitRow[];
   skipped: { project: string; reason: string }[];
   /** Proyectos cuyos repos quedaron sin leer al agotarse el tiempo del informe. */
   unread?: string[];
+}
+
+/** Pull request abierta de un repo de GitHub de los proyectos; fechas en epoch ms. */
+export interface PullRequestRow {
+  project: string;
+  owner: string;
+  repo: string;
+  number: number;
+  title: string;
+  author: string | null;
+  createdAt: number;
+  updatedAt: number;
+  draft: boolean;
+  url: string;
+}
+
+/** `reason`: `not_found`, `unauthorized`, `rate_limited`, `offline` o un mensaje. */
+export interface PullRequestFailure {
+  project: string;
+  repo: string;
+  reason: string;
+}
+
+export interface PullRequestList {
+  pulls: PullRequestRow[];
+  /** Repos de GitHub distintos consultados. */
+  repos: number;
+  failures: PullRequestFailure[];
+  authenticated: boolean;
+  /** Copia anterior porque GitHub no respondió. */
+  stale: boolean;
+}
+
+/** La vista de detalle de una pull request. */
+export interface PullRef {
+  owner: string;
+  repo: string;
+  number: number;
+  title: string;
+}
+
+export interface PullComment {
+  kind: "comment" | "review";
+  author: string | null;
+  createdAt: number;
+  body: string;
+  /** Archivo de un comentario de revisión. */
+  path: string | null;
+}
+
+export interface PullFile {
+  filename: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  /** `null` en binarios o diffs que GitHub no devuelve. */
+  patch: string | null;
+  truncated: boolean;
+}
+
+export interface PullRequestDetail {
+  owner: string;
+  repo: string;
+  number: number;
+  title: string;
+  state: "open" | "closed" | "merged" | string;
+  draft: boolean;
+  author: string | null;
+  head: string;
+  base: string;
+  createdAt: number;
+  updatedAt: number;
+  labels: { name: string; color: string }[];
+  body: string | null;
+  url: string;
+  comments: PullComment[];
+  files: PullFile[];
+  /** Hay más archivos de los que GitHub devuelve. */
+  filesTruncated: boolean;
+  fetchedAt: number;
+  stale: boolean;
 }
 
 export interface ContributionDay {
@@ -478,4 +531,10 @@ export const api = {
   githubLogout: () => invoke<{ revokeUrl: string }>("github_logout"),
   /** Abre en el navegador del sistema la verificación o la revocación de la app. */
   githubOpen: (target: "device" | "revoke") => invoke<void>("github_open", { target }),
+  /** Pull requests abiertas de los repos de GitHub de los proyectos del filtro, por fecha de creación. */
+  pullRequests: (filter: Filter, force = false) => invoke<PullRequestList>("get_pull_requests", { filter, force }),
+  pullRequestDetail: (owner: string, repo: string, number: number, force = false) =>
+    invoke<PullRequestDetail>("get_pull_request_detail", { owner, repo, number, force }),
+  /** Abre la pull request en github.com, donde se mergea. */
+  openPullRequest: (owner: string, repo: string, number: number) => invoke<void>("github_open", { target: `pull:${owner}/${repo}/${number}` }),
 };

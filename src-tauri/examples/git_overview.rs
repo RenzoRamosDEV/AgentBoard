@@ -292,7 +292,7 @@ fn main() -> Result<()> {
                 ms(total),
                 o.repos,
                 o.commits,
-                o.branches.len(),
+                o.active_branches + o.merged_branches + o.abandoned_branches,
                 procs as f64 / repos.max(1) as f64,
                 ms(git_time),
                 ms(*reader.spent.lock().unwrap()),

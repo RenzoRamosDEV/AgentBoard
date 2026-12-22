@@ -56,13 +56,13 @@ binario nativo para Linux, Windows y macOS.
   blanca de subcomandos de lectura y 10 s de plazo con `kill` al vencer), y un `FakeGit` para las
   pruebas. `git/repo.rs` lee cada repo (rama por defecto, ramas locales, commits del periodo y su
   rama con `name-rev` por lotes de 200, ramas fusionadas con `for-each-ref --merged`) y
-  `git/report.rs` calcula en memoria la tabla de ramas, los KPIs, la serie diaria y el coste de
-  los últimos commits (la pantalla solo muestra los KPIs y la serie; las filas de ramas y commits
-  las usa el servidor MCP). `git/origins.rs` lee el remoto `origin` de cada carpeta raíz de los
-  proyectos del filtro para saber de qué repo de GitHub pedir las pull requests. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
+  `git/report.rs` calcula en memoria los KPIs (commits, estado de las ramas con commits propios
+  y coste medio por commit) y la serie diaria. `git/origins.rs` lee el remoto `origin` de cada
+  carpeta raíz de los proyectos del filtro para saber de qué repo de GitHub pedir las pull
+  requests. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
   emails de la cuenta de GitHub (solo cuenta esos commits; sin emails no lanza git) y el reloj, así
   que se prueba sin procesos ni repos reales. Los repos se agrupan por su carpeta raíz
-  (`rev-parse --show-toplevel`), que les da nombre. El comando no usa la caché de resultados: el estado
+  (`rev-parse --show-toplevel`). El comando no usa la caché de resultados: el estado
   de los repos cambia sin que cambie la base.
 - **GitHub (`github/`).** También *Ports and Adapters*: el puerto `GithubHttp` (`get`,
   `post_json`, `get_bytes`) tiene un adaptador real, `ReqwestGithubHttp` (8 s de plazo, sin

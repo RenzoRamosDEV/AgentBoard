@@ -1,6 +1,5 @@
-//! Coste en IA por rama y por commit de los repos locales: lee los repos de los proyectos con
-//! `git` en modo solo lectura (`GitCli`) y relaciona sus commits y ramas con las llamadas de las
-//! sesiones.
+//! Commits, ramas y coste en IA de los repos locales: lee los repos de los proyectos con `git`
+//! en modo solo lectura (`GitCli`) y relaciona sus commits con las llamadas de las sesiones.
 
 mod cache;
 mod cli;
@@ -28,40 +27,11 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BranchStatus {
     Active,
     Merged,
     Abandoned,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitBranchRow {
-    pub project_key: String,
-    pub project: String,
-    pub branch: String,
-    pub commits: i64,
-    pub cost_usd: f64,
-    pub sessions: i64,
-    pub first_ts: i64,
-    pub last_ts: i64,
-    pub status: BranchStatus,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GitCommitRow {
-    pub hash: String,
-    pub short_hash: String,
-    pub subject: String,
-    pub branch: Option<String>,
-    pub project_key: String,
-    pub project: String,
-    pub ts: i64,
-    /// `None` = ninguna sesión de IA coincide con el commit.
-    pub cost_usd: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -91,8 +61,6 @@ pub struct GitOverview {
     pub abandoned_branches: i64,
     pub cost_per_commit_usd: Option<f64>,
     pub daily: Vec<GitDay>,
-    pub branches: Vec<GitBranchRow>,
-    pub commits_latest: Vec<GitCommitRow>,
     pub skipped: Vec<SkippedRepo>,
     pub unread: Vec<String>,
 }
@@ -109,8 +77,6 @@ impl GitOverview {
             abandoned_branches: 0,
             cost_per_commit_usd: None,
             daily: Vec::new(),
-            branches: Vec::new(),
-            commits_latest: Vec::new(),
             skipped: Vec::new(),
             unread: Vec::new(),
         }
@@ -159,7 +125,7 @@ fn period_calls(
         .collect();
     let (w, args) = filter.sql("c.ts");
     let sql = format!(
-        "SELECT p.repo_root, s.git_branch, s.id, s.is_subagent, c.ts, c.cost_usd
+        "SELECT p.repo_root, c.ts, c.cost_usd
          FROM call_costs c
          JOIN sessions s ON s.id = c.session_id
          JOIN projects p ON p.id = s.project_id
@@ -169,11 +135,8 @@ fn period_calls(
     let rows = stmt.query_map(params_from_iter(args), |r| {
         Ok(Call {
             root: r.get(0)?,
-            branch: r.get(1)?,
-            session: r.get(2)?,
-            is_subagent: r.get(3)?,
-            ts: r.get(4)?,
-            cost_usd: r.get(5)?,
+            ts: r.get(1)?,
+            cost_usd: r.get(2)?,
         })
     })?;
     let mut calls = Vec::new();
@@ -337,12 +300,10 @@ fn collect(candidates: Vec<Candidate>, mut outcomes: Vec<Outcome>) -> Option<Col
                     let known: &mut ReadRepo = &mut out.repos[i];
                     known.folders.push(candidate.root);
                 } else if let Some(repo) = read.remove(&toplevel) {
-                    let project = folder_name(&toplevel).unwrap_or(candidate.project);
                     by_toplevel.insert(toplevel, out.repos.len());
                     out.repos.push(ReadRepo {
                         folders: vec![candidate.root.clone()],
                         root: candidate.root,
-                        project,
                         repo,
                     });
                 }
@@ -364,14 +325,6 @@ fn collect(candidates: Vec<Candidate>, mut outcomes: Vec<Outcome>) -> Option<Col
         });
     }
     Some(out)
-}
-
-/// Nombre de la carpeta raíz del repo tal y como lo escribe git (con su grafía), y no el del
-/// primer proyecto visto, que puede ser una subcarpeta o una clave de ruta en minúsculas.
-fn folder_name(toplevel: &str) -> Option<String> {
-    Path::new(toplevel)
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
 }
 
 /// Préstamo breve de una conexión de lectura.
@@ -494,12 +447,8 @@ pub fn overview_with<R: Reader + ?Sized>(
             ..GitOverview::empty()
         });
     }
-    let (calls, rows) = reader.read(|c| {
-        let calls = period_calls(c, filter, &repos)?;
-        let rows = report::branch_rows(&repos, &calls, now);
-        Ok((calls, rows))
-    })?;
-    let branches = rows;
+    let calls = reader.read(|c| period_calls(c, filter, &repos))?;
+    let statuses = report::branch_statuses(&repos, now);
     let daily = report::daily(
         &repos,
         &calls,
@@ -515,13 +464,11 @@ pub fn overview_with<R: Reader + ?Sized>(
         repos: repos.len() as i64,
         commits,
         commits_per_day: report::per_day(commits, daily.len()),
-        active_branches: report::count(&branches, BranchStatus::Active),
-        merged_branches: report::count(&branches, BranchStatus::Merged),
-        abandoned_branches: report::count(&branches, BranchStatus::Abandoned),
+        active_branches: report::count(&statuses, BranchStatus::Active),
+        merged_branches: report::count(&statuses, BranchStatus::Merged),
+        abandoned_branches: report::count(&statuses, BranchStatus::Abandoned),
         cost_per_commit_usd: (commits > 0).then(|| cost / commits as f64),
         daily,
-        branches,
-        commits_latest: report::latest_commits(&repos, &calls),
         skipped,
         unread,
     })
@@ -600,46 +547,13 @@ mod tests {
                 "gitAvailable": true, "repos": 0, "commits": 0, "commitsPerDay": 0.0,
                 "activeBranches": 0, "mergedBranches": 0, "abandonedBranches": 0,
                 "costPerCommitUsd": null,
-                "daily": [], "branches": [], "commitsLatest": [], "skipped": [], "unread": []
+                "daily": [], "skipped": [], "unread": []
             })
         );
     }
 
     #[test]
-    fn filas_de_rama_commit_y_dia_con_sus_nombres() {
-        let branch = serde_json::to_value(GitBranchRow {
-            project_key: "/r".into(),
-            project: "r".into(),
-            branch: "main".into(),
-            commits: 2,
-            cost_usd: 1.5,
-            sessions: 1,
-            first_ts: 10,
-            last_ts: 20,
-            status: BranchStatus::Merged,
-        })
-        .unwrap();
-        assert_eq!(
-            branch,
-            serde_json::json!({"projectKey": "/r", "project": "r", "branch": "main", "commits": 2,
-                "costUsd": 1.5, "sessions": 1, "firstTs": 10, "lastTs": 20, "status": "merged"})
-        );
-        let commit = serde_json::to_value(GitCommitRow {
-            hash: "abc123".into(),
-            short_hash: "abc".into(),
-            subject: "fix".into(),
-            branch: None,
-            project_key: "/r".into(),
-            project: "r".into(),
-            ts: 5,
-            cost_usd: None,
-        })
-        .unwrap();
-        assert_eq!(
-            commit,
-            serde_json::json!({"hash": "abc123", "shortHash": "abc", "subject": "fix", "branch": null,
-                "projectKey": "/r", "project": "r", "ts": 5, "costUsd": null})
-        );
+    fn filas_de_dia_y_repo_omitido_con_sus_nombres() {
         let day = serde_json::to_value(GitDay {
             ts: 1,
             commits: 3,
@@ -659,12 +573,6 @@ mod tests {
             skipped,
             serde_json::json!({"project": "r", "reason": "sin permisos"})
         );
-        for (s, name) in [
-            (BranchStatus::Active, "active"),
-            (BranchStatus::Abandoned, "abandoned"),
-        ] {
-            assert_eq!(serde_json::to_value(s).unwrap(), name);
-        }
     }
 
     #[test]

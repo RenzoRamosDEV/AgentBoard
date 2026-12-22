@@ -61,6 +61,26 @@ describe("Precios", () => {
     expect(await within(claude).findByText("claude-haiku-4-5")).toBeTruthy();
   });
 
+  it("un grupo por marca, sin «Otros» ni «OpenCode»: Claude, GPT y el resto en orden alfabético", async () => {
+    const rows = [
+      price("muse-spark-1.3", "litellm", 4),
+      price("deepseek-v4.1-flash-free", "free", 7, { costUsd: 0, opencode: true }),
+      price("gpt-6.2-sol", "litellm", 5),
+      price("muse-ember-1.1-free", "free", 2, { costUsd: 0, opencode: true }),
+      price("claude-sonnet-5-5", "litellm", 8),
+      price("muse-wonder-1.0", "litellm", 1),
+    ];
+    setup({ list_prices: () => rows });
+    renderScreen(Pricing);
+    await screen.findByText("Claude", { selector: "summary *" });
+    const titles = [...document.querySelectorAll("details.price-group .card-title")].map((e) => e.textContent);
+    expect(titles).toEqual(["Claude", "GPT", "DeepSeek", "Muse"]);
+    const muse = screen.getByText("Muse", { selector: "summary *" }).closest("details")!;
+    expect([...muse.querySelectorAll("tbody .mono")].map((e) => e.textContent)).toEqual(["muse-ember-1.1-free", "muse-spark-1.3", "muse-wonder-1.0"]);
+    expect(screen.queryByText("Otros")).toBeNull();
+    expect(screen.queryByText("OpenCode")).toBeNull();
+  });
+
   it("actualizar: «Actualizando…» girando e invalida al terminar", async () => {
     let resolve!: (v: unknown) => void;
     const calls = setup({ refresh_prices: () => new Promise((r) => (resolve = r)) });

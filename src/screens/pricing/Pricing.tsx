@@ -5,7 +5,7 @@ import { barWidth } from "../../lib/chart";
 import { useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
 import { msg, t, tn } from "../../lib/i18n";
-import { BRANDS, brandOf, compareModels, type Brand } from "../../lib/modelBrand";
+import { brandName, brandOf, compareBrands, compareModels } from "../../lib/modelBrand";
 import { filterKey, queryStore, retryQuery, useQuery } from "../../lib/query";
 import type { DashboardPart } from "../../lib/useData";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
@@ -33,7 +33,6 @@ const SOURCES: Record<PriceSource, string> = {
   missing: msg("Falta precio"),
 };
 const CATALOG: Record<PricingStatus["catalog"], string> = { live: "LiteLLM", cache: msg("Caché"), snapshot: msg("Integrado") };
-const BRAND_NAMES: Record<Brand, string> = { claude: "Claude", gpt: "GPT", opencode: "OpenCode", other: "Otros" };
 
 function SourceTag({ source }: { source: PriceSource }) {
   return (
@@ -60,18 +59,18 @@ const columns = (): Column<PriceRow>[] => [
 
 function Groups({ rows }: { rows: PriceRow[] }) {
   const priced = rows.filter((r) => r.source !== "missing");
+  const brands = [...new Set(priced.map((r) => brandOf(r.model)))].sort(compareBrands);
   return (
     <>
-      {BRANDS.map((brand) => {
+      {brands.map((brand) => {
         const byName = compareModels(brand);
-        const own = priced.filter((r) => brandOf(r) === brand).sort((a, b) => byName(a.model, b.model));
-        if (!own.length) return null;
+        const own = priced.filter((r) => brandOf(r.model) === brand).sort((a, b) => byName(a.model, b.model));
         const calls = own.reduce((a, r) => a + r.calls, 0);
         const cost = own.reduce((a, r) => a + r.costUsd, 0);
         return (
           <details key={brand} className="card price-group" open={calls > 0}>
             <summary className="card-head">
-              <span className="card-title">{BRAND_NAMES[brand] === "Otros" ? t("Otros") : BRAND_NAMES[brand]}</span>
+              <span className="card-title">{brandName(brand)}</span>
               <span className="card-subtitle">{`${tn(own.length, "{n} modelo", "{n} modelos")} · ${tn(calls, "{n} llamada", "{n} llamadas", { n: fmt.int(calls) })} · ${fmt.usd(cost)}`}</span>
             </summary>
             <DataTable rows={own} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={1000} fixedLayout />

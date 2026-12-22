@@ -33,4 +33,3 @@ modificarlo y redistribuirlo.
 
 - **[[Funcionalidad]]** — qué muestra la app y sus funciones de escritorio.
 - **[[Arquitectura]]** — cómo se montó el proyecto por dentro.
-- **[[Servidor MCP|Servidor-MCP]]** — cómo cualquier agente puede consultar los datos por MCP.

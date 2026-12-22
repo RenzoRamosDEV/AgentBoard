@@ -35,7 +35,6 @@ where
 /// Instala las trazas leyendo `AGENTBOARD_LOG`. Si ya hay un subscriber global no hace nada.
 pub fn init() {
     let env = std::env::var(ENV_VAR).ok();
-    // stdout queda reservado (p. ej. para el JSON-RPC del servidor MCP).
     let subscriber = subscriber_with_writer(filter_from(env.as_deref()), std::io::stderr);
     if tracing::subscriber::set_global_default(subscriber).is_err() {
         return;

@@ -43,13 +43,6 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --workspace -- -D warnings
 cargo test  --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
-El servidor MCP se compila y prueba aparte:
-
-```bash
-cargo build --manifest-path src-tauri/Cargo.toml -p agentboard-mcp
-cargo test  --manifest-path src-tauri/Cargo.toml -p agentboard-mcp
-```
-
 ### Trazas (`AGENTBOARD_LOG`)
 
 Sin configurar nada el backend solo escribe avisos y errores (nivel `warn`) en stderr. Para
@@ -166,7 +159,6 @@ src-tauri/src/
   pricing/            precios por modelo (USD / millón de tokens): catálogo de LiteLLM,
                       caché pricing-cache.json, descarga y refresco cada 24 h
   watcher.rs          vigilante de archivos en vivo
-src-tauri/mcp/        crate del servidor MCP (stdio, JSON-RPC)
 openspec/             propuestas y especificaciones
 ```
 

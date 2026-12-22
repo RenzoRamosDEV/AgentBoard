@@ -32,31 +32,6 @@ filtros de agentes y proyectos): el gasto desde las 00:00 y su variación frente
 misma hora, el ritmo de la última hora, el gasto por hora y la sesión activa (o la última de
 hoy) con enlace a su detalle. Se actualiza con cada relectura de los logs.
 
-## Avisos para agentes (MCP)
-
-La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave al menos
-(importante, aviso, información y lo que va bien), con su texto en español:
-
-| Aviso | Salta cuando |
-| --- | --- |
-| Compactaciones | Hay sesiones con 3 o más compactaciones de contexto |
-| Modelo caro en tareas sencillas | Opus o Fable en exploración/conversación, con ahorro estimado > 1 USD usando Sonnet 5 |
-| Herramienta que falla | ≥ 20 usos y > 10 % de error |
-| Servidor MCP que falla | ≥ 10 usos y > 10 % de error |
-| Comando que falla | ≥ 5 errores y ≥ 5 % (sin contar auxiliares como `echo`, `cd` o `grep`) |
-| Modelos sin precio | Algún modelo del periodo no tiene precio |
-| Cache hit bajo | Un modelo con ≥ 100 llamadas por debajo del 70 % |
-| 1-shot bajo / bueno | < 80 % o ≥ 95 %, con ≥ 20 turnos con ediciones |
-| Concentración | Un proyecto con ≥ 50 % del gasto, o un modelo con ≥ 70 % |
-| Sesión más cara | Supone ≥ 20 % del gasto o más de 5 USD |
-| Subagentes | Suman ≥ 20 % del gasto |
-| Ritmo alto | La última hora cuesta más del doble de la media por hora activa |
-| Fuera de horario | ≥ 30 % del gasto antes de las 9 o desde las 19 h |
-| Pico de gasto | Un día > 2× la media y > media + 2σ (con ≥ 5 días de actividad) |
-| Caída del cache hit / coste por sesión al alza | Frente al periodo anterior: > 3 puntos / > 30 % |
-| Agentes sin uso | Instalados pero sin llamadas en el periodo |
-| Ahorro por caché | La caché ahorró más de lo que se gastó |
-
 ## Métricas destacadas
 
 - **Cache hit** — proporción de tokens servidos desde caché sobre el total de entrada.
@@ -80,7 +55,7 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
 - **Catálogo de precios.** Los precios salen del catálogo público de LiteLLM: la app lo descarga
   en segundo plano como mucho una vez cada 24 h (o al pulsar «Actualizar precios»), lo guarda en
   `pricing-cache.json` y, sin red, usa la última caché o el catálogo integrado. Un catálogo nuevo
-  recalcula los costes al momento; el servidor MCP usa la misma caché sin descargar nada.
+  recalcula los costes al momento.
 - **Cuenta de GitHub.** <a id="cuenta-de-github"></a>En Ajustes → Cuenta de GitHub,
   «Conectar con GitHub» inicia el OAuth *Device Flow*: la app muestra un código («Copiar»,
   «Abrir GitHub» y una cuenta atrás hasta que caduca), lo escribes en

@@ -40,6 +40,16 @@ Menor: cambia lo que enseña la tarjeta de GitHub del Resumen; es compatible y n
 - El calendario de contribuciones de la tarjeta de GitHub muestra el año en curso de enero a diciembre, con el año como título en lugar de «Último año». Los días anteriores al 1 de enero de la primera columna y los días que aún no han llegado se dejan en blanco y no se pueden seleccionar.
 - «Contribuciones» suma las del año en curso hasta hoy, igual que el calendario. Las rachas no cambian: la actual sigue contando los días de diciembre anterior si viene de antes del 1 de enero.
 
+## 3.0.0 — 2026-12-20
+
+Mayor: se elimina el servidor MCP `agentboard-mcp`, una interfaz pública que otros agentes podían tener registrada; quien lo usara deja de poder consultarlo.
+
+### Eliminado
+- El servidor MCP `agentboard-mcp` y sus 24 herramientas (`get_summary`, `get_insights`, `get_git_overview`…). Los instaladores ya no lo incluyen y las releases dejan de publicar los binarios sueltos `AgentBoard-MCP_<versión>_<sistema>`. Si lo tenías registrado en un agente (p. ej. `claude mcp add agentboard …`), quítalo de su configuración.
+- Al actualizar en Windows con el instalador `-setup.exe`, se borra el `agentboard-mcp.exe` que dejó la versión anterior (al reiniciar si estaba en uso).
+
+La pantalla «Servidores MCP», que muestra qué servidores MCP usan tus agentes, no cambia.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

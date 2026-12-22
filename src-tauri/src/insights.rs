@@ -194,10 +194,6 @@ pub fn skills_and_agents(conn: &Connection, f: &Filter) -> Result<Vec<BreakdownR
 }
 
 /// Llamadas por servidor MCP (`mcp__<servidor>__<herramienta>`).
-pub fn mcp_servers(conn: &Connection, f: &Filter) -> Result<Vec<BreakdownRow>> {
-    mcp_servers_from(conn, f, crate::queries::source(conn, f, None)?)
-}
-
 pub(crate) fn mcp_servers_from(
     conn: &Connection,
     f: &Filter,

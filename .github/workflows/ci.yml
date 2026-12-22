@@ -61,7 +61,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # `generate_context!` (en lib.rs, que también compila el MCP) necesita ../dist.
+      # `generate_context!` (en lib.rs) necesita ../dist.
       - name: Frontend (genera dist)
         run: |
           npm ci
@@ -75,9 +75,9 @@ jobs:
       - name: Formato
         if: runner.os == 'Linux'
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-      - name: Clippy (app + MCP)
+      - name: Clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets --locked -- -D warnings
-      - name: Compilar app y servidor MCP
+      - name: Compilar app
         run: cargo build --manifest-path src-tauri/Cargo.toml --workspace --bins --locked
       - name: Tests
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace --locked

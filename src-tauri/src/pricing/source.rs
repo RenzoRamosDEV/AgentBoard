@@ -73,10 +73,9 @@ pub fn embedded_state() -> CatalogState {
     }
 }
 
-/// Catálogo con el que arrancan la app y el servidor MCP, sin red: la caché de la carpeta de
-/// datos sea cual sea su edad o, sin ella (o con otra versión de esquema), el embebido. Así los
-/// dos dan las mismas cifras y la app no recalcula al arrancar; si la caché está caducada, el
-/// refresco de fondo de la app la descarga después.
+/// Catálogo con el que arranca la app, sin red: la caché de la carpeta de datos sea cual sea su
+/// edad o, sin ella (o con otra versión de esquema), el embebido. Así la app no recalcula al
+/// arrancar; si la caché está caducada, el refresco de fondo la descarga después.
 pub fn startup_catalog(data_dir: Option<&Path>) -> CatalogState {
     match data_dir.and_then(read_cache) {
         Some(cache) => CatalogState::completed(cache.catalog, CatalogKind::Cache, cache.fetched_at),

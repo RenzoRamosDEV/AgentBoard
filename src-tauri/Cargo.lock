@@ -21,7 +21,7 @@ dependencies = [
 
 [[package]]
 name = "agentboard"
-version = "2.4.0"
+version = "3.0.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -46,19 +46,6 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
-]
-
-[[package]]
-name = "agentboard-mcp"
-version = "2.4.0"
-dependencies = [
- "agentboard",
- "anyhow",
- "chrono",
- "rusqlite",
- "serde_json",
- "tempfile",
- "tracing",
 ]
 
 [[package]]

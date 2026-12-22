@@ -36,6 +36,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         14,
         include_str!("../migrations/0014_huella_de_archivos.sql"),
     ),
+    (
+        15,
+        include_str!("../migrations/0015_fusiones_de_proyectos.sql"),
+    ),
 ];
 
 /// Versión de esquema que espera esta versión de la app (la de la última migración).

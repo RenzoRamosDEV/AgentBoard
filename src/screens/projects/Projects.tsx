@@ -10,6 +10,7 @@ import { Menu, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader } from "../common";
+import { MergeProjectsButton, ProjectMerges } from "./MergeProjects";
 
 const projectName = (r: ProjectSummary) => (r.key ? r.name : t("(sin proyecto)"));
 
@@ -134,6 +135,7 @@ export function Projects({ nav }: ScreenProps) {
           <>
             <input type="search" className="input" aria-label={t("Buscar proyecto")} placeholder={t("Buscar proyecto")} value={query} onChange={(e) => setQuery(e.target.value)} />
             <ColumnsMenu columns={all} visible={visible} onToggle={toggle} />
+            <MergeProjectsButton />
           </>
         }
       >
@@ -161,6 +163,7 @@ export function Projects({ nav }: ScreenProps) {
           )
         }
       </Card>
+      <ProjectMerges />
       <p className="note">{t("Haz clic en el nombre de un proyecto para ver su detalle. Las cabeceras con flechas ordenan la tabla.")}</p>
     </>
   );

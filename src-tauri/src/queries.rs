@@ -943,7 +943,7 @@ pub(crate) fn list_projects_from(
     let (inner, args) = cost_by(&scope, src, "project_id");
     // Varias carpetas (worktrees) pueden compartir repo: se agrupan por repo_root.
     let sql = format!(
-        "SELECT MIN(p.id), p.name, p.repo_root, COALESCE(SUM(x.cost), 0), COALESCE(SUM(x.n), 0)
+        "SELECT COALESCE(MIN(CASE WHEN p.own_root IS NULL THEN p.id END), MIN(p.id)), p.name, p.repo_root, COALESCE(SUM(x.cost), 0), COALESCE(SUM(x.n), 0)
          FROM projects p LEFT JOIN ({inner}) x ON x.id = p.id
          WHERE EXISTS (SELECT 1 FROM sessions s WHERE s.project_id = p.id)
          GROUP BY p.repo_root ORDER BY 4 DESC, 5 DESC, p.name"

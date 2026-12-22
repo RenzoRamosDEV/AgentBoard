@@ -202,6 +202,14 @@ export interface ProjectSummary {
   lastTs: number;
 }
 
+/** Proyecto (raíz de su repo) que cuenta como parte de otro, el principal. */
+export interface ProjectMerge {
+  from: string;
+  fromName: string;
+  into: string;
+  intoName: string;
+}
+
 /** Detalle de proyecto sin sus sesiones (se piden por páginas con `sessions`). */
 export interface ProjectDetail {
   project: ProjectSummary;
@@ -518,6 +526,10 @@ export const api = {
   /** Vacía la caché y relee todos los logs; si ya hay una reconstrucción en curso no lanza otra. */
   rebuildCache: () => invoke<void>("rebuild_cache"),
   rebuildStatus: () => invoke<RebuildStatus>("rebuild_status"),
+  projectMerges: () => invoke<ProjectMerge[]>("list_project_merges"),
+  /** Fusiona `from` en `into` (raíces de repo); responde cuando los datos ya lo reflejan. */
+  mergeProjects: (into: string, from: string[]) => invoke<ProjectMerge[]>("merge_projects", { into, from }),
+  separateProject: (from: string) => invoke<ProjectMerge[]>("separate_project", { from }),
   gitOverview: (filter: Filter) => invoke<GitOverview>("get_git_overview", { filter, tz: tzName() }),
   /** `null` = sin cuenta de GitHub. */
   githubProfile: (force = false) => invoke<GithubProfile | null>("get_github_profile", { force }),

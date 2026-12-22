@@ -69,6 +69,16 @@ Menor: añade las pull requests a la pantalla Git; es compatible y no rompe nada
 ### Cambiado
 - La pantalla Git ya no muestra las tablas «Ramas» y «Últimos commits»; los KPIs y el gráfico de commits y gasto siguen igual, y el servidor MCP sigue devolviendo ramas y últimos commits.
 
+## 2.4.0 — 2026-12-20
+
+Menor: añade una función nueva compatible; no rompe nada de lo que ya funcionaba.
+
+### Añadido
+- «Fusionar proyectos» en Proyectos: cuando un worktree de otra herramienta (Orca, `../repo-feature`…) sale como proyecto aparte, se elige el proyecto principal y los que se le suman, con vista previa de sesiones y coste, y tras confirmar todo lo suyo (sesiones, coste, tokens, actividad, herramientas, Git) cuenta en el principal en todas las vistas, filtros y exportaciones. Las fusiones se guardan en los ajustes de AgentBoard sin tocar los logs de los agentes, y «Separar» devuelve cada proyecto tal como estaba.
+
+### Cambiado
+- La caché sube de versión: al abrir esta versión se vuelve a leer una vez todo el historial de logs.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

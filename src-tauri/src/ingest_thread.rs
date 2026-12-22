@@ -10,6 +10,7 @@ use crate::db::{CacheMode, Checkpoint, ReadPool, SharedReaders, Storage, Target}
 use crate::derived::Touched;
 use crate::ingest::{self, BatchHooks, Retention, ScanStats};
 use crate::pricing::source::{CatalogState, PricingStatus};
+use crate::project_merge::ProjectMerge;
 use crate::providers::Provider;
 use anyhow::Result;
 use rusqlite::Connection;
@@ -44,6 +45,8 @@ pub enum Job {
     Reconstruir(Option<CacheMode>, Option<Reply>),
     /// Qué hacer en los escaneos siguientes con lo leído de logs que desaparecen.
     Retencion(Retention),
+    /// Fusiones de proyectos vigentes: se aplican a la caché y a lo que se lea después.
+    Fusiones(Vec<ProjectMerge>, Option<Reply>),
 }
 
 /// Contador que sube tras cada transacción confirmada por el escritor (lote, precios…). Una
@@ -208,6 +211,22 @@ impl IngestHandle {
                 self.tracker.set(RebuildStatus::Failed { error: e.clone() });
             }
         })
+    }
+
+    /// Fusiones vigentes para los escaneos siguientes, sin esperar (al arrancar).
+    pub fn set_merges(&self, merges: Vec<ProjectMerge>) {
+        let _ = self.jobs.send(Job::Fusiones(merges, None));
+    }
+
+    /// Aplica las fusiones a la caché y espera a que estén confirmadas (bloquea: desde un
+    /// comando, dentro de `spawn_blocking`).
+    pub fn apply_merges(&self, merges: Vec<ProjectMerge>) -> Result<(), String> {
+        let (tx, rx) = mpsc::channel();
+        self.jobs
+            .send(Job::Fusiones(merges, Some(tx)))
+            .map_err(|_| "el hilo de ingesta no está en marcha".to_string())?;
+        rx.recv()
+            .map_err(|_| "el hilo de ingesta no respondió".to_string())?
     }
 
     pub fn rebuild_status(&self) -> RebuildStatus {
@@ -390,6 +409,9 @@ impl BatchHooks for Between<'_> {
                     );
                     checkpoint_after_write(conn, self.target, self.readers);
                 }
+                Job::Fusiones(merges, reply) => {
+                    apply_merges(conn, merges, reply, self.generation, self.on_change);
+                }
                 other => self.deferred.push_back(other),
             }
         }
@@ -420,6 +442,37 @@ fn sync_catalog(
         }
         Ok(false) => {}
         Err(e) => tracing::error!("agentboard: no se pudieron sincronizar los precios: {e:#}"),
+    }
+    if let Some(reply) = reply {
+        let _ = reply.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
+    }
+}
+
+/// Publica las fusiones para la ingesta y las aplica a la caché en una transacción; avisa solo si
+/// cambió algo, antes de responder.
+fn apply_merges(
+    conn: &Connection,
+    merges: Vec<ProjectMerge>,
+    reply: Option<Reply>,
+    generation: &DataGeneration,
+    on_change: &mut OnChange,
+) {
+    crate::project_merge::set_current(merges.clone());
+    let result = conn
+        .unchecked_transaction()
+        .map_err(anyhow::Error::from)
+        .and_then(|tx| {
+            let changed = crate::project_merge::apply(&tx, &merges)?;
+            tx.commit()?;
+            Ok(changed)
+        });
+    match &result {
+        Ok(true) => {
+            generation.bump();
+            on_change(generation.get(), &Touched::everything());
+        }
+        Ok(false) => {}
+        Err(e) => tracing::error!("agentboard: no se pudieron aplicar las fusiones: {e:#}"),
     }
     if let Some(reply) = reply {
         let _ = reply.send(result.map(|_| ()).map_err(|e| format!("{e:#}")));
@@ -575,6 +628,16 @@ fn run(
                 state.retention = r;
                 continue;
             }
+            Job::Fusiones(merges, reply) => {
+                apply_merges(
+                    &state.storage.writer,
+                    merges,
+                    reply,
+                    generation,
+                    &mut *state.on_change,
+                );
+                continue;
+            }
             Job::Reconstruir(mode, reply) => {
                 tracker.set(RebuildStatus::Running);
                 let result = rebuild(&mut state, mode, generation);
@@ -605,6 +668,13 @@ fn run(
                 Job::SincronizarPrecios { candidate, reply } => {
                     state.sync_prices(candidate, reply, generation)
                 }
+                Job::Fusiones(merges, reply) => apply_merges(
+                    &state.storage.writer,
+                    merges,
+                    reply,
+                    generation,
+                    &mut *state.on_change,
+                ),
                 other => later.push_back(other),
             }
         }
@@ -793,6 +863,55 @@ mod tests {
                 [],
             )
             .unwrap();
+    }
+
+    fn group_of(fx: &Fixture, id: i64) -> (String, String) {
+        db::ReadPool::open(&fx.target, 1)
+            .unwrap()
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT repo_root, name FROM projects WHERE id = ?1",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn las_fusiones_se_aplican_en_la_cache_y_avisan_solo_si_cambian() {
+        let _current = crate::project_merge::lock_current_for_tests();
+        let (fx, writer) = fixture(&[]);
+        writer
+            .writer
+            .execute_batch(
+                "INSERT INTO projects (id,name,cwd,repo_root) VALUES
+                   (1,'a','/hilo/a','/hilo/a'),(2,'b','/hilo/b','/hilo/b');",
+            )
+            .unwrap();
+        let generation = Arc::new(DataGeneration::default());
+        let handle = spawn(writer, Vec::new(), generation.clone(), |_, _| {});
+        let merges = vec![crate::project_merge::ProjectMerge {
+            from: "/hilo/b".into(),
+            from_name: "b".into(),
+            into: "/hilo/a".into(),
+            into_name: "a".into(),
+        }];
+
+        let before = generation.get();
+        handle.apply_merges(merges.clone()).unwrap();
+        assert!(generation.get() > before);
+        assert_eq!(group_of(&fx, 2), ("/hilo/a".into(), "a".into()));
+        assert_eq!(crate::project_merge::current(), merges);
+
+        let merged = generation.get();
+        handle.apply_merges(merges).unwrap();
+        assert_eq!(generation.get(), merged);
+
+        handle.apply_merges(Vec::new()).unwrap();
+        assert!(generation.get() > merged);
+        assert_eq!(group_of(&fx, 2), ("/hilo/b".into(), "b".into()));
+        assert_eq!(crate::project_merge::current(), vec![]);
     }
 
     #[test]

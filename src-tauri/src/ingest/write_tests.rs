@@ -673,3 +673,49 @@ fn no_guarda_texto_de_mensajes() {
     assert!(!dump.contains("SECRETO"));
     assert_eq!(count(&conn, "SELECT COUNT(*) FROM events"), 0);
 }
+
+#[test]
+fn una_carpeta_nueva_de_un_proyecto_fusionado_va_al_principal() {
+    let _current = crate::project_merge::lock_current_for_tests();
+    let (_d, file, p, mut conn) = setup();
+    crate::project_merge::set_current(vec![crate::project_merge::ProjectMerge {
+        from: "/fusion-solo-test/repo-wt".into(),
+        from_name: "repo-wt".into(),
+        into: "/fusion-solo-test/repo".into(),
+        into_name: "repo".into(),
+    }]);
+    for (session, cwd) in [
+        ("s1", "/fusion-solo-test/repo"),
+        ("s2", "/fusion-solo-test/repo-wt"),
+        ("s3", "/fusion-solo-test/repo-wt/.claude/worktrees/x"),
+    ] {
+        let path = file.with_file_name(format!("{session}.jsonl"));
+        let text = line(session, 1, "2026-09-25T10:00:00Z")
+            .replace("\"s1\"", &format!("\"{session}\""))
+            .replace("/h/Proyectos/AgentBoard", cwd);
+        fs::write(&path, text + "\n").unwrap();
+        ingest_file(&mut conn, &p, &path).unwrap();
+    }
+    crate::project_merge::set_current(Vec::new());
+
+    let rows = crate::queries::list_projects(&conn, &Default::default()).unwrap();
+    let seen: Vec<(String, String, i64)> =
+        rows.into_iter().map(|r| (r.name, r.cwd, r.calls)).collect();
+    assert_eq!(
+        seen,
+        vec![("repo".into(), "/fusion-solo-test/repo".into(), 3)]
+    );
+    assert_eq!(
+        crate::project_merge::known_projects(&conn).unwrap(),
+        vec![
+            crate::project_merge::Project {
+                root: "/fusion-solo-test/repo".into(),
+                name: "repo".into()
+            },
+            crate::project_merge::Project {
+                root: "/fusion-solo-test/repo-wt".into(),
+                name: "repo-wt".into()
+            },
+        ]
+    );
+}

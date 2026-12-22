@@ -50,6 +50,10 @@ pub struct Settings {
     pub github_user: Option<String>,
     /// Emails verificados y noreply de la cuenta, en minúsculas: identifican los commits propios.
     pub github_emails: Vec<String>,
+    /// Proyectos que cuentan como parte de otro; solo los cambian los comandos de fusión. Sin
+    /// fusiones no se escribe, así un `settings.json` sin ellas no cambia.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub project_merges: Vec<crate::project_merge::ProjectMerge>,
     /// Token en texto plano de versiones anteriores: se lee para migrarlo al almacén de
     /// credenciales del sistema y nunca se vuelve a escribir.
     #[serde(skip_serializing)]
@@ -73,6 +77,7 @@ impl std::fmt::Debug for Settings {
             .field("theme", &self.theme)
             .field("github_user", &self.github_user)
             .field("github_emails", &self.github_emails)
+            .field("project_merges", &self.project_merges)
             .field("github_token", &MaskedToken(self.github_token.is_some()))
             .finish()
     }
@@ -149,6 +154,7 @@ impl Default for Settings {
             theme: NEW_INSTALL_THEME.into(),
             github_user: None,
             github_emails: Vec::new(),
+            project_merges: Vec::new(),
             github_token: None,
         }
     }
@@ -217,6 +223,7 @@ impl Settings {
                 bail!("el presupuesto de {} debe ser mayor que 0", b.label);
             }
         }
+        crate::project_merge::validate(&self.project_merges)?;
         Ok(())
     }
 }

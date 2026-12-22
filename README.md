@@ -115,6 +115,12 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 **compactaciones de contexto** marcadas, cada turno con su actividad y coste, y la latencia
 **p50 / p95** de cada herramienta.
 
+Las carpetas de un mismo repo se agrupan solas (incluidos los worktrees de `.claude/worktrees/`).
+Si un worktree de otra herramienta (Orca, `../repo-feature`…) sale como proyecto aparte,
+**Fusionar proyectos** (en Proyectos) lo cuenta como parte de un proyecto principal en todas las
+vistas, filtros y exportaciones. La fusión vive en los ajustes de AgentBoard: los logs de los
+agentes no se tocan y cada fusión se deshace con **Separar**.
+
 ### Precios y presupuestos
 
 - Modelos agrupados en secciones plegables (**Claude**, **GPT**, **OpenCode** y **Otros**),

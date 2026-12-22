@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { barGap, barWidth, contribLevel, heatLevel, axisScale, movingAverage7, sparkPaths, stackedAreaPaths, stackedMax, topAndRest, slotBar } from "../chart";
+import { barGap, barWidth, contribLevel, axisScale, movingAverage7, sparkPaths, stackedAreaPaths, stackedMax, topAndRest, slotBar } from "../chart";
 
 describe("axisScale", () => {
   it.each([
@@ -88,23 +88,6 @@ describe("barGap", () => {
     [100, 2],
     [101, 1],
   ])("%s barras → %s px", (n, gap) => expect(barGap(n)).toBe(gap));
-});
-
-describe("heatLevel", () => {
-  it.each([
-    [0, 0],
-    [0.19, 1],
-    [0.2, 2],
-    [0.44, 2],
-    [0.45, 3],
-    [0.69, 3],
-    [0.7, 4],
-    [1, 4],
-  ])("fracción %s → nivel %s", (f, level) => expect(heatLevel(f * 10, 10)).toBe(level));
-
-  it("con máximo 0 todo es nivel 0", () => expect(heatLevel(0, 0)).toBe(0));
-  it("el máximo $10 y una celda de $5 → nivel 3", () => expect(heatLevel(5, 10)).toBe(3));
-  it("un valor positivo minúsculo no es nivel 0", () => expect(heatLevel(0.001, 10)).toBe(1));
 });
 
 describe("contribLevel", () => {

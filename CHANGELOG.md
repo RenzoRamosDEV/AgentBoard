@@ -11,6 +11,13 @@ Parche: corrige un detalle visual sin añadir funciones.
 ### Corregido
 - En el Resumen todas las tarjetas de cifras (Ritmo de gasto, Sesiones, Llamadas al modelo, Tokens, Acierto de caché…) llevan el borde de color de acento, no solo «Gasto total». El resto de tarjetas mantiene el borde gris.
 
+## 2.4.0 — 2026-12-20
+
+Menor: quita una tarjeta visible de «Por actividad», como se hizo con el botón «Año» en la 2.3.0; los datos, los ajustes y las herramientas MCP siguen igual, así que no rompe nada de lo que ya funcionaba.
+
+### Cambiado
+- «Por actividad» muestra solo la tabla «Actividades»: se quita el mapa de calor «Actividad por día» / «Actividad por semana». La pantalla ya no pide la serie diaria por actividad, así que carga algo más rápido.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

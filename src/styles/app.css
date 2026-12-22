@@ -350,6 +350,9 @@ textarea.input { max-width: 100%; resize: vertical; }
 .table tbody th { font-weight: 400; color: var(--text-primary); }
 .table tbody td { color: var(--text-secondary); }
 .table .num { text-align: right; }
+.table-fixed { table-layout: fixed; }
+.table-fixed th, .table-fixed td { overflow: hidden; text-overflow: ellipsis; }
+.table-fixed thead th { white-space: normal; }
 .table tbody tr:hover th, .table tbody tr:hover td { background: var(--surface-2); }
 .table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: none; }
 .table tfoot td { border-top: 1px solid var(--border); border-bottom: none; color: var(--text-primary); font-weight: 600; }

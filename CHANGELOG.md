@@ -18,6 +18,13 @@ Menor: quita una tarjeta visible de «Por actividad», como se hizo con el botó
 ### Cambiado
 - «Por actividad» muestra solo la tabla «Actividades»: se quita el mapa de calor «Actividad por día» / «Actividad por semana». La pantalla ya no pide la serie diaria por actividad, así que carga algo más rápido.
 
+## 2.3.1 — 2026-12-20
+
+Parche: corrige un fallo visual sin añadir funciones.
+
+### Corregido
+- En Precios, las tablas de cada familia de modelos (Claude, GPT, OpenCode, Otros) y la de «Requiere atención» comparten ahora los mismos anchos de columna, así Entrada, Salida, Caché, Origen, Llamadas y Coste quedan alineadas de una tabla a otra. Los nombres de modelo demasiado largos se recortan con «…» y muestran el nombre completo al pasar el ratón.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

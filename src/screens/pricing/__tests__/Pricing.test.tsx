@@ -116,4 +116,21 @@ describe("Precios", () => {
     expect(marker.style.left).toBe(`${Math.round((Math.min(projected, 250) / 250) * 1000) / 10}%`);
     expect(marker.getAttribute("title")).toBe(`Proyección: $${projected.toFixed(2)}`);
   });
+  it("todas las tablas de precios comparten diseño fijo y los mismos anchos de columna", async () => {
+    setup();
+    renderScreen(Pricing);
+    fireEvent.click(await screen.findByRole("switch", { name: "Mostrar modelos sin usar" }));
+    await screen.findByText("claude-haiku-4-5");
+    const tables = [...document.querySelectorAll("table")];
+    expect(tables.length).toBeGreaterThanOrEqual(3);
+    const widths = (t: Element) => [...t.querySelectorAll("colgroup > col")].map((c) => (c as HTMLElement).style.width);
+    const first = widths(tables[0]);
+    expect(first).toHaveLength(9);
+    expect(first.reduce((a, w) => a + parseFloat(w), 0)).toBe(100);
+    for (const t of tables) {
+      expect(t.classList.contains("table-fixed")).toBe(true);
+      expect(widths(t)).toEqual(first);
+    }
+    expect(screen.getByText("claude-haiku-4-5").getAttribute("title")).toBe("claude-haiku-4-5");
+  });
 });

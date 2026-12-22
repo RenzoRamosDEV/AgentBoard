@@ -49,13 +49,13 @@ function SourceTag({ source }: { source: PriceSource }) {
 }
 
 const columns = (): Column<PriceRow>[] => [
-  { key: "model", label: t("Modelo"), sortValue: (r) => r.model, render: (r) => <span className="mono">{r.model}</span> },
+  { key: "model", label: t("Modelo"), width: "21%", sortValue: (r) => r.model, render: (r) => <span className="mono" title={r.model}>{r.model}</span> },
   ...PRICE_LABELS.map(
-    (label, i): Column<PriceRow> => ({ key: `p${i}`, label: t(label), align: "right", sortValue: (r) => r.prices?.[i] ?? -1, render: (r) => (r.prices ? `$${r.prices[i].toFixed(2)}` : "—") }),
+    (label, i): Column<PriceRow> => ({ key: `p${i}`, label: t(label), align: "right", width: "9%", sortValue: (r) => r.prices?.[i] ?? -1, render: (r) => (r.prices ? `$${r.prices[i].toFixed(2)}` : "—") }),
   ),
-  { key: "source", label: t("Origen"), sortValue: (r) => r.source, render: (r) => <SourceTag source={r.source} /> },
-  { key: "calls", label: t("Llamadas"), align: "right", sortValue: (r) => r.calls, render: (r) => (r.calls ? fmt.int(r.calls) : "—") },
-  { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
+  { key: "source", label: t("Origen"), width: "14%", sortValue: (r) => r.source, render: (r) => <SourceTag source={r.source} /> },
+  { key: "calls", label: t("Llamadas"), align: "right", width: "9%", sortValue: (r) => r.calls, render: (r) => (r.calls ? fmt.int(r.calls) : "—") },
+  { key: "cost", label: t("Coste"), align: "right", width: "11%", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
 ];
 
 function Groups({ rows }: { rows: PriceRow[] }) {
@@ -74,7 +74,7 @@ function Groups({ rows }: { rows: PriceRow[] }) {
               <span className="card-title">{BRAND_NAMES[brand] === "Otros" ? t("Otros") : BRAND_NAMES[brand]}</span>
               <span className="card-subtitle">{`${tn(own.length, "{n} modelo", "{n} modelos")} · ${tn(calls, "{n} llamada", "{n} llamadas", { n: fmt.int(calls) })} · ${fmt.usd(cost)}`}</span>
             </summary>
-            <DataTable rows={own} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={900} />
+            <DataTable rows={own} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={1000} fixedLayout />
           </details>
         );
       })}
@@ -206,7 +206,7 @@ export function Pricing({ nav, settings }: ScreenProps) {
         <>
           {missing.length > 0 && (
             <Card title={t("Requiere atención")} subtitle={t("Modelos sin precio conocido: sus llamadas no suman al total")}>
-              <DataTable rows={missing} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={900} />
+              <DataTable rows={missing} columns={columns()} rowKey={(r) => r.model} paginate={false} minWidth={1000} fixedLayout />
             </Card>
           )}
           <div className="price-toolbar">

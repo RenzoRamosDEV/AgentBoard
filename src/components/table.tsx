@@ -12,6 +12,8 @@ export interface Column<R> {
   /** Título accesible si `label` no es texto. */
   title?: string;
   className?: string;
+  /** Ancho CSS de la columna (p. ej. "20%"); con `fixedLayout` lo respeta exactamente. */
+  width?: string;
 }
 
 export interface Sort {
@@ -63,6 +65,8 @@ export function DataTable<R>(p: {
   defaultSort?: Sort;
   paginate?: boolean;
   minWidth?: number;
+  /** Anchos de columna fijos: varias tablas con las mismas columnas quedan alineadas. */
+  fixedLayout?: boolean;
   totals?: Record<string, ReactNode>;
   expand?: (row: R) => ReactNode;
   onRowClick?: (row: R) => void;
@@ -118,8 +122,16 @@ export function DataTable<R>(p: {
             : undefined
         }
       >
-        <table className="table" style={p.minWidth ? { minWidth: `${p.minWidth}px` } : undefined}>
+        <table className={p.fixedLayout ? "table table-fixed" : "table"} style={p.minWidth ? { minWidth: `${p.minWidth}px` } : undefined}>
           {p.caption && <caption className="sr-only">{p.caption}</caption>}
+          {p.columns.some((c) => c.width) && (
+            <colgroup>
+              {p.expand && <col className="col-expand" />}
+              {p.columns.map((c) => (
+                <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+              ))}
+            </colgroup>
+          )}
           <thead>
             <tr>
               {p.expand && <th aria-hidden className="col-expand" />}

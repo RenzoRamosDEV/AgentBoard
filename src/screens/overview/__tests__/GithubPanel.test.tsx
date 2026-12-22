@@ -43,7 +43,7 @@ describe("Panel de GitHub", () => {
     const p = panel();
     expect(within(p).getByText("@octocat")).toBeTruthy();
     expect(p.querySelectorAll(".identicon rect").length).toBeGreaterThan(0);
-    for (const s of ["Hola", "8", "1.2K", "1,234", "4 días", "21 días", "Sincronizado hace 5 min"]) expect(p.textContent).toContain(s);
+    for (const s of ["Hola", "8", "1.2K", "357", "4 días", "21 días", "Sincronizado hace 5 min"]) expect(p.textContent).toContain(s);
   });
 
   it("avatar de GitHub redondo con el login como texto alternativo", async () => {
@@ -62,25 +62,40 @@ describe("Panel de GitHub", () => {
     expect(panel().querySelector(".identicon")).not.toBeNull();
   });
 
-  it("el calendario de la tarjeta enseña el último año entero, sin botón ni diálogo «Año»", async () => {
+  it("el calendario de la tarjeta enseña el año en curso de enero a diciembre, sin botón ni diálogo «Año»", async () => {
     mount(() => profile);
     const grid = await screen.findByRole("grid");
     expect(grid.querySelectorAll("[role=gridcell]").length).toBe(53 * 7);
-    expect(panel().querySelector(".gh-cal-head")!.textContent).toBe("Último año");
+    expect(panel().querySelector(".gh-cal-head")!.textContent).toBe("2026");
+    const months = [...panel().querySelectorAll(".cal-months span")].map((m) => m.textContent);
+    expect(months[0]).toBe("ene");
+    expect(months.filter((m) => m === "dic")).toHaveLength(1);
+    expect(months.at(-1)).toBe("dic");
     expect(screen.queryByRole("button", { name: "Año" })).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it.each([
-    ["en", "Past year"],
-    ["pt", "Último ano"],
-    ["fr", "Dernière année"],
-  ] as const)("título del calendario traducido (%s)", async (lang, text) => {
+    ["en", "Jan"],
+    ["pt", "jan"],
+    ["fr", "janv"],
+  ] as const)("título con el año y meses traducidos (%s)", async (lang, first) => {
     await loadLanguage(lang);
     setLang(lang);
     mount(() => profile);
     await screen.findByRole("grid");
-    expect(panel().querySelector(".gh-cal-head")!.textContent).toBe(text);
+    expect(panel().querySelector(".gh-cal-head")!.textContent).toBe("2026");
+    expect(panel().querySelector(".cal-months span")!.textContent).toBe(first);
+  });
+
+  it("una caché con solo días del año pasado no rompe la vista: calendario vacío y 0 contribuciones", async () => {
+    const lastYear = days.map((d) => ({ ...d, date: d.date.replace(/^2026/, "2025").replace(/^2025-12/, "2024-12") }));
+    mount(() => ({ ...profile, days: lastYear, totalLastYear: 999, stale: true }));
+    const grid = await screen.findByRole("grid");
+    expect(grid.querySelectorAll("[role=gridcell]").length).toBe(53 * 7);
+    expect(within(grid).queryAllByRole("gridcell", { name: /[1-9]\d* contribuci/ })).toHaveLength(0);
+    const tiles = [...panel().querySelectorAll(".gh-stats > .gh-stat")];
+    expect(tiles[2].querySelector(".kpi-value")!.textContent).toBe("0");
   });
 
   it.each([
@@ -141,10 +156,10 @@ describe("Panel de GitHub", () => {
     expect(body.querySelector(".gh-who")!.textContent).toContain("@octocat");
     const tiles = [...body.querySelectorAll(".gh-stats > .gh-stat")];
     expect(tiles.map((d) => d.querySelector(".kpi-label")!.textContent)).toEqual(["Repos públicos", "Seguidores", "Contribuciones", "Racha actual", "Racha máxima"]);
-    expect(tiles.map((d) => d.querySelector(".kpi-value")!.textContent)).toEqual(["8", "1.2K", "1,234", "4 días", "21 días"]);
+    expect(tiles.map((d) => d.querySelector(".kpi-value")!.textContent)).toEqual(["8", "1.2K", "357", "4 días", "21 días"]);
     const cal = body.querySelector(".gh-cal")!;
     expect(cal.querySelector("[role=grid]")).not.toBeNull();
-    expect(cal.querySelector(".gh-cal-head")!.textContent).toBe("Último año");
+    expect(cal.querySelector(".gh-cal-head")!.textContent).toBe("2026");
   });
 
   it("mientras carga, el hueco tiene la altura del cuerpo horizontal", async () => {

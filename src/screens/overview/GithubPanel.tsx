@@ -7,6 +7,7 @@ import { identicon } from "../../lib/identicon";
 import { retryQuery, useQuery } from "../../lib/query";
 import { EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { ContributionCalendar } from "../../components/charts";
+import { yearTotal } from "../../lib/calendar";
 import { GithubMark } from "../../components/GithubMark";
 import { useGithubAccount } from "../../lib/githubAccount";
 
@@ -51,7 +52,7 @@ function Profile({ p }: { p: GithubProfile }) {
   const stats: [string, string][] = [
     [t("Repos públicos"), fmt.int(p.publicRepos)],
     [t("Seguidores"), fmt.compact(p.followers)],
-    [p.approximate ? t("Contribuciones (aprox.)") : t("Contribuciones"), fmt.int(p.totalLastYear)],
+    [p.approximate ? t("Contribuciones (aprox.)") : t("Contribuciones"), fmt.int(yearTotal(p.days, today))],
     [t("Racha actual"), days(p.currentStreak)],
     [t("Racha máxima"), days(p.longestStreak)],
   ];
@@ -77,9 +78,9 @@ function Profile({ p }: { p: GithubProfile }) {
       </dl>
       <div className="gh-cal">
         <div className="gh-cal-head">
-          <span className="card-subtitle">{t("Último año")}</span>
+          <span className="card-subtitle">{today.getFullYear()}</span>
         </div>
-        <ContributionCalendar days={p.days} weeks={53} today={today} lang={getLang()} />
+        <ContributionCalendar days={p.days} today={today} lang={getLang()} />
       </div>
     </div>
   );

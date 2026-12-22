@@ -258,7 +258,6 @@ export default {
   "Contribuciones (aprox.)": "Contributions (approx.)",
   "Racha actual": "Current streak",
   "Racha máxima": "Longest streak",
-  "Último año": "Past year",
   "Sin conexión · actualizado {ago}": "Offline · updated {ago}",
   "Sincronizado {ago}": "Synced {ago}",
   "Conecta GitHub": "Connect GitHub",

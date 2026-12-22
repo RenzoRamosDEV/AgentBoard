@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { ContributionDay } from "../../lib/api";
-import { dayLabels, monthLabels, weeks as buildWeeks } from "../../lib/calendar";
+import { dayLabels, monthLabels, yearWeeks } from "../../lib/calendar";
 import { contribLevel } from "../../lib/chart";
 import { fmt } from "../../lib/format";
 import { t, tn, type Lang } from "../../lib/i18n";
@@ -10,10 +10,12 @@ const MOVES: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 7
 
 const localDate = (iso: string) => new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))).getTime();
 
-/** Calendario de contribuciones: semanas en columnas (lunes arriba), navegable con las flechas. */
-export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 53; today: Date; lang: Lang }) {
-  const ws = useMemo(() => buildWeeks(p.days, p.weeks, p.today), [p.days, p.weeks, p.today]);
+/** Calendario de contribuciones del año de `today` (enero a diciembre): semanas en columnas (lunes arriba), navegable con las flechas. */
+export function ContributionCalendar(p: { days: ContributionDay[]; today: Date; lang: Lang }) {
+  const ws = useMemo(() => yearWeeks(p.days, p.today), [p.days, p.today]);
+  const weeks = ws.length;
   const cells = ws.flat();
+  const firstPast = cells.findIndex((c) => c.count !== null);
   const lastPast = cells.reduce((a, c, i) => (c.count !== null ? i : a), 0);
   const [active, setActive] = useState(lastPast);
   const [announce, setAnnounce] = useState("");
@@ -22,7 +24,7 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
   useLayoutEffect(() => {
     const el = scroller.current!;
     el.scrollLeft = el.scrollWidth;
-  }, [p.weeks]);
+  }, [weeks]);
   const label = (i: number) => {
     const c = cells[i];
     return c.count === null ? "" : tn(c.count, "{n} contribución el {fecha}", "{n} contribuciones el {fecha}", { n: fmt.int(c.count), fecha: fmt.date(localDate(c.date)) });
@@ -32,15 +34,15 @@ export function ContributionCalendar(p: { days: ContributionDay[]; weeks: 26 | 5
     if (!d) return;
     e.preventDefault();
     const next = i + d;
-    if (next < 0 || next > lastPast) return;
+    if (next < firstPast || next > lastPast) return;
     setActive(next);
     refs.current[next]?.focus();
   };
   const months = monthLabels(ws, p.lang);
   const days = dayLabels(p.lang);
-  const columns = { gridTemplateColumns: `repeat(${p.weeks}, minmax(0, 1fr))` };
+  const columns = { gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` };
   return (
-    <div className="calendar" style={{ "--weeks": p.weeks } as CSSProperties}>
+    <div className="calendar" style={{ "--weeks": weeks } as CSSProperties}>
       <div ref={scroller} className="cal-scroll">
         <div className="cal-inner">
           <div className="cal-months" style={columns}>

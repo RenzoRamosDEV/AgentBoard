@@ -1,48 +1,100 @@
 import { describe, expect, it } from "vitest";
-import { dayLabels, monthLabels, weeks } from "../calendar";
+import { dayLabels, monthLabels, yearTotal, yearWeeks } from "../calendar";
 
-const today = new Date(2026, 11, 12, 15); // sábado 12 dic 2026
 const day = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+const counts = (w: { count: number | null }[]) => w.map((c) => c.count);
 
-describe("weeks", () => {
-  it("26 semanas de lunes a domingo con la de hoy al final", () => {
-    const w = weeks([], 26, today);
-    expect(w).toHaveLength(26);
-    expect(w.every((x) => x.length === 7)).toBe(true);
-    expect(w[25][0].date).toBe(day(2026, 12, 7)); // lunes de esta semana
-    expect(w[25][5].date).toBe(day(2026, 12, 12)); // hoy, sábado
-    expect(w[0][0].date).toBe(day(2026, 6, 15));
-  });
-
-  it("53 semanas para el año", () => {
-    const w = weeks([], 53, today);
+describe("yearWeeks", () => {
+  it("2026 (1 ene en jueves): de la semana del 1 ene a la del 31 dic, lunes a domingo", () => {
+    const w = yearWeeks([], new Date(2026, 11, 20, 15));
     expect(w).toHaveLength(53);
-    expect(w[0][0].date).toBe(day(2025, 12, 8));
+    expect(w.every((x) => x.length === 7)).toBe(true);
+    expect(w[0][0].date).toBe(day(2025, 12, 29));
+    expect(w[0][3].date).toBe(day(2026, 1, 1));
+    expect(w[52][3].date).toBe(day(2026, 12, 31));
+    expect(w[52][6].date).toBe(day(2027, 1, 3));
   });
 
-  it("cuenta por día; sin dato es 0 y los días futuros quedan vacíos", () => {
-    const w = weeks([{ date: day(2026, 12, 3), count: 12 }], 2, today);
-    expect(w[0][3]).toEqual({ date: day(2026, 12, 3), count: 12 });
-    expect(w[1][0].count).toBe(0);
-    expect(w[1][6]).toEqual({ date: day(2026, 12, 13), count: null });
+  it("los días de diciembre anterior en la primera columna quedan vacíos aunque haya datos", () => {
+    const w = yearWeeks([{ date: day(2025, 12, 29), count: 5 }, { date: day(2026, 1, 1), count: 3 }], new Date(2026, 11, 20));
+    expect(counts(w[0])).toEqual([null, null, null, 3, 0, 0, 0]);
   });
 
-  it("con hoy en domingo la semana actual está completa", () => {
-    const w = weeks([], 1, new Date(2026, 11, 13));
-    expect(w[0].map((c) => c.count)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+  it("hoy a mitad de año: hasta hoy cuenta (sin dato es 0) y los días futuros quedan vacíos", () => {
+    const w = yearWeeks([{ date: day(2026, 6, 15), count: 7 }, { date: day(2026, 6, 16), count: 9 }], new Date(2026, 5, 15, 23));
+    expect(w[24][0]).toEqual({ date: day(2026, 6, 15), count: 7 });
+    expect(w[23][6]).toEqual({ date: day(2026, 6, 14), count: 0 });
+    expect(w[24][1]).toEqual({ date: day(2026, 6, 16), count: null });
+    expect(w[52][3].count).toBeNull();
+  });
+
+  it("hoy es 31 dic: el 31 cuenta y los días del año siguiente quedan vacíos", () => {
+    const w = yearWeeks([{ date: day(2026, 12, 31), count: 2 }, { date: day(2027, 1, 1), count: 4 }], new Date(2026, 11, 31));
+    expect(counts(w[52])).toEqual([0, 0, 0, 2, null, null, null]);
+  });
+
+  it("hoy es 1 ene: solo ese día cuenta", () => {
+    const w = yearWeeks([{ date: day(2025, 12, 31), count: 8 }], new Date(2026, 0, 1));
+    const live = w.flat().filter((c) => c.count !== null);
+    expect(live).toEqual([{ date: day(2026, 1, 1), count: 0 }]);
+  });
+
+  it("1 ene en lunes (2029): sin huecos al principio; el 31 dic abre la última columna", () => {
+    const w = yearWeeks([], new Date(2029, 11, 31));
+    expect(w).toHaveLength(53);
+    expect(w[0][0]).toEqual({ date: day(2029, 1, 1), count: 0 });
+    expect(counts(w[52])).toEqual([0, null, null, null, null, null, null]);
+  });
+
+  it("1 ene en domingo (2023): seis huecos y el año acaba justo en domingo", () => {
+    const w = yearWeeks([], new Date(2023, 11, 31));
+    expect(w).toHaveLength(53);
+    expect(counts(w[0])).toEqual([null, null, null, null, null, null, 0]);
+    expect(w[52][6]).toEqual({ date: day(2023, 12, 31), count: 0 });
+  });
+
+  it("bisiesto 2028: incluye el 29 feb y termina en domingo 31 dic", () => {
+    const w = yearWeeks([{ date: day(2028, 2, 29), count: 1 }], new Date(2028, 11, 31));
+    expect(w).toHaveLength(53);
+    expect(w[0][5].date).toBe(day(2028, 1, 1));
+    expect(w[9][1]).toEqual({ date: day(2028, 2, 29), count: 1 });
+    expect(w[52][6].date).toBe(day(2028, 12, 31));
+  });
+
+  it("bisiesto que empieza en domingo (2040) necesita 54 columnas", () => {
+    const w = yearWeeks([], new Date(2040, 5, 1));
+    expect(w).toHaveLength(54);
+    expect(w[53][0].date).toBe(day(2040, 12, 31));
   });
 });
 
+describe("yearTotal", () => {
+  const days = [
+    { date: day(2025, 12, 31), count: 5 },
+    { date: day(2026, 1, 1), count: 2 },
+    { date: day(2026, 6, 15), count: 3 },
+    { date: day(2026, 6, 16), count: 7 },
+  ];
+  it("suma solo los días del año en curso hasta hoy", () => expect(yearTotal(days, new Date(2026, 5, 15))).toBe(5));
+  it("sin días es 0", () => expect(yearTotal([], new Date(2026, 5, 15))).toBe(0));
+  it("datos de otro año no cuentan", () => expect(yearTotal(days, new Date(2027, 0, 1))).toBe(0));
+});
+
 describe("monthLabels", () => {
-  it("una etiqueta en la columna donde cambia el mes", () => {
-    const labels = monthLabels(weeks([], 26, today), "es");
-    expect(labels.map((l) => l.label)).toEqual(["jun", "jul", "ago", "sep", "oct", "nov", "dic"]);
+  it("de enero a diciembre, con «ene» en la primera columna aunque empiece en diciembre", () => {
+    const labels = monthLabels(yearWeeks([], new Date(2026, 11, 20)), "es");
+    expect(labels.map((l) => l.label)).toEqual(["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]);
     expect(labels[0].col).toBe(0);
-    // 6 jul 2026 es el primer lunes de julio: semana 3
-    expect(labels[1].col).toBe(3);
+    // 2 feb 2026 es el primer lunes de febrero: semana 5
+    expect(labels[1]).toEqual({ col: 5, label: "feb" });
+    expect(labels[11]).toEqual({ col: 49, label: "dic" });
   });
 
-  it("en inglés", () => expect(monthLabels(weeks([], 5, today), "en").map((l) => l.label)).toEqual(["Nov", "Dec"]));
+  it("en inglés, con el año empezando en lunes", () => {
+    const labels = monthLabels(yearWeeks([], new Date(2029, 0, 1)), "en");
+    expect(labels[0]).toEqual({ col: 0, label: "Jan" });
+    expect(labels).toHaveLength(12);
+  });
 });
 
 describe("dayLabels", () => {

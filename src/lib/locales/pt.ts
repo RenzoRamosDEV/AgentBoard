@@ -250,7 +250,6 @@ export default {
   "Contribuciones (aprox.)": "Contribuições (aprox.)",
   "Racha actual": "Sequência atual",
   "Racha máxima": "Maior sequência",
-  "Último año": "Último ano",
   "Sin conexión · actualizado {ago}": "Sem conexão · atualizado {ago}",
   "Sincronizado {ago}": "Sincronizado {ago}",
   "Conecta GitHub": "Conecte o GitHub",

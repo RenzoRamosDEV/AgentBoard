@@ -714,3 +714,25 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .with-icon { display: inline-flex; align-items: center; gap: 8px; }
 .empty-title.with-icon { justify-content: center; }
 .gh-user-code { font-size: 1.75rem; font-weight: 600; letter-spacing: 0.12em; }
+
+/* ---------- Barras de desplazamiento ---------- */
+/* Una línea fina con el acento, solo mientras se desplaza (`data-scrolling`, ver lib/scrollActivity.ts).
+   Sin transición: los pseudo-elementos webkit no la animan de forma fiable. */
+
+*::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+*::-webkit-scrollbar-button { display: none; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--radius-pill);
+}
+[data-scrolling]::-webkit-scrollbar-thumb { background-color: var(--accent-line); }
+
+/* En Chromium ≥121 las propiedades estándar desactivan las webkit: solo para motores sin ellas. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  [data-scrolling] { scrollbar-color: var(--accent-line) transparent; }
+}

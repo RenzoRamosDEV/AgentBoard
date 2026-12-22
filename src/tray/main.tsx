@@ -4,10 +4,12 @@ import ReactDOM from "react-dom/client";
 import "../styles/base";
 import { bootLanguage, paintInitialTheme, safeStorage } from "../lib/boot";
 import { reflectVisibility } from "../lib/live";
+import { trackScrollActivity } from "../lib/scrollActivity";
 import { TrayWindow } from "./TrayWindow";
 import { RootBoundary } from "../components/ErrorBoundary";
 
 reflectVisibility(document);
+trackScrollActivity(document);
 const storage = safeStorage();
 paintInitialTheme(storage, document.documentElement);
 // En `npm run dev` (o en la build `perf`) desde un navegador, fuera de Tauri, se usan datos de ejemplo.

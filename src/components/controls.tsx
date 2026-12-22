@@ -17,7 +17,7 @@ export function Kpi(p: {
   partial?: string;
 }) {
   return (
-    <div className={`kpi ${p.highlight ? "kpi-money" : ""}`}>
+    <div className="kpi">
       <span className="kpi-label">{p.label}</span>
       <span className="kpi-row">
         <span className={`kpi-value ${p.large ? "kpi-value-lg" : ""} ${p.highlight ? "kpi-value-accent" : ""}`}>{p.value}</span>

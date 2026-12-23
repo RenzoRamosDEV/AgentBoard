@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
-import { api, type Settings, type SettingsPatch } from "../lib/api";
+import { api, type PullRef, type Settings, type SettingsPatch } from "../lib/api";
 import { filterStore, useFilter } from "../lib/filterStore";
 import { LangContext, loadLanguage, rememberLang, resolveLang, setLang, t, type Lang } from "../lib/i18n";
 import { subscribeApp, type Listen } from "../lib/live";
@@ -23,6 +23,7 @@ export interface Nav {
   openSession(id: string): void;
   /** Abre Ajustes en una sección (`#apariencia`, `#presupuesto`…). */
   openSettings(section?: string): void;
+  openPullRequest(pull: PullRef): void;
 }
 
 export interface ScreenProps {
@@ -30,15 +31,26 @@ export interface ScreenProps {
   projectKey?: string;
   sessionId?: string;
   section?: string;
+  pull?: PullRef;
   settings: Settings | null;
   saveSettings: (patch: SettingsPatch) => Promise<Settings>;
 }
 
-type View = { screen: ScreenId; project?: { key: string; name: string }; sessionId?: string; section?: string };
+type View = { screen: ScreenId; project?: { key: string; name: string }; sessionId?: string; section?: string; pull?: PullRef };
 
 const RECENT_SESSIONS = 10;
 
 function Crumbs({ view, nav, onProject }: { view: View; nav: Nav; onProject: () => void }) {
+  if (view.pull)
+    return (
+      <nav className="crumbs" aria-label={t("Migas")}>
+        <button type="button" className="link" onClick={() => nav.go("git")}>
+          {t("Git")}
+        </button>
+        <span aria-hidden>›</span>
+        <span aria-current="page">{`#${view.pull.number} ${view.pull.title}`}</span>
+      </nav>
+    );
   if (!view.project && !view.sessionId) return null;
   return (
     <nav className="crumbs" aria-label={t("Migas")}>
@@ -68,7 +80,7 @@ function Crumbs({ view, nav, onProject }: { view: View; nav: Nav; onProject: () 
 }
 
 /** Identidad de la vista: al cambiar, el límite de errores de la pantalla empieza de cero. */
-const viewKey = (v: View) => [v.screen, v.project?.key ?? "", v.sessionId ?? ""].join("|");
+const viewKey = (v: View) => [v.screen, v.project?.key ?? "", v.sessionId ?? "", v.pull ? `${v.pull.owner}/${v.pull.repo}#${v.pull.number}` : ""].join("|");
 
 /** Proyectos del filtro y sesiones recientes; solo se piden con la paleta abierta. */
 function PaletteHost({ onPick, onClose }: { onPick: (a: PaletteAction) => void; onClose: () => void }) {
@@ -93,7 +105,7 @@ export function AppShell({
   initialLang,
 }: {
   screens: Record<ScreenId, ComponentType<ScreenProps>>;
-  details: { project: ComponentType<ScreenProps>; session: ComponentType<ScreenProps> };
+  details: { project: ComponentType<ScreenProps>; session: ComponentType<ScreenProps>; pull: ComponentType<ScreenProps> };
   listen: Listen;
   storage: Storage | null;
   initialSettings: Settings | null;
@@ -160,6 +172,7 @@ export function AppShell({
         saveScreen("settings", storage);
         setView({ screen: "settings", section });
       },
+      openPullRequest: (pull) => setView({ screen: "git", pull }),
     }),
     [storage],
   );
@@ -196,8 +209,8 @@ export function AppShell({
     [nav],
   );
 
-  const Screen = view.sessionId ? details.session : view.project ? details.project : screens[view.screen];
-  const props: ScreenProps = { nav, projectKey: view.project?.key, sessionId: view.sessionId, section: view.section, settings, saveSettings };
+  const Screen = view.pull ? details.pull : view.sessionId ? details.session : view.project ? details.project : screens[view.screen];
+  const props: ScreenProps = { nav, projectKey: view.project?.key, sessionId: view.sessionId, section: view.section, pull: view.pull, settings, saveSettings };
 
   return (
     <LangContext.Provider value={lang}>

@@ -2,7 +2,7 @@
 
 use super::cli::FakeGit;
 use super::repo::fake::{readable, refs_out, strs};
-use super::repo::{log_args, merged_args, IS_REPO, NAME_REV, PARENTS, REFS};
+use super::repo::{log_args, merged_args, IS_REPO, NAME_REV, REFS};
 use super::*;
 use crate::queries::Filter;
 use crate::tz;
@@ -89,6 +89,10 @@ impl World {
 /// Repo git legible sin ramas ni commits.
 fn git_repo(git: FakeGit, root: &str) -> FakeGit {
     readable(git, root)
+}
+
+fn strs_vec(args: &[&str]) -> Vec<String> {
+    args.iter().map(|a| a.to_string()).collect()
 }
 
 fn roots_invoked(git: &FakeGit) -> Vec<String> {
@@ -259,7 +263,7 @@ fn un_repo_cuyo_log_vence_el_plazo_se_omite_y_el_resto_sale_completo() {
         .with(
             &ok,
             &log,
-            Ok(format!("c1\x1f{}\x1f\x1fyo@x.com\x1fs\n", NOW / 1000 - 60)),
+            Ok(format!("c1\x1f{}\x1fyo@x.com\n", NOW / 1000 - 60)),
         )
         .with(&slow, &log, Err(GitError::Timeout));
     let o = w.overview(&git, &Filter::default());
@@ -309,7 +313,6 @@ struct RepoGit<'a> {
 struct FakeCommit<'a> {
     hash: &'a str,
     ts: i64,
-    parent: Option<&'a str>,
     email: &'a str,
     branch: Option<&'a str>,
 }
@@ -348,7 +351,6 @@ impl<'a> RepoGit<'a> {
         self.commits.push(FakeCommit {
             hash,
             ts,
-            parent: None,
             email,
             branch,
         });
@@ -366,16 +368,7 @@ impl<'a> RepoGit<'a> {
         let log: String = self
             .commits
             .iter()
-            .map(|c| {
-                format!(
-                    "{}\x1f{}\x1f{}\x1f{}\x1fasunto {}\n",
-                    c.hash,
-                    c.ts / 1000,
-                    c.parent.unwrap_or(""),
-                    c.email,
-                    c.hash
-                )
-            })
+            .map(|c| format!("{}\x1f{}\x1f{}\n", c.hash, c.ts / 1000, c.email))
             .collect();
         let names: String = self
             .commits
@@ -424,130 +417,8 @@ impl World {
     }
 }
 
-fn branch_rows(o: &GitOverview) -> Vec<(String, i64, f64)> {
-    o.branches
-        .iter()
-        .map(|b| {
-            (
-                b.branch.clone(),
-                b.commits,
-                (b.cost_usd * 100.0).round() / 100.0,
-            )
-        })
-        .collect()
-}
-
 #[test]
-fn el_coste_de_la_rama_respeta_el_filtro_de_agentes_y_no_sus_commits() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    w.session_call("sc", "claude-code", 1, Some("feat/a"), NOW - 2 * HOUR, 2.0);
-    w.session_call("sx", "codex", 1, Some("feat/a"), NOW - HOUR, 3.0);
-    let git = RepoGit::new(&root)
-        .branch("feat/a", NOW - HOUR)
-        .commit("c1", NOW - 3 * HOUR, Some("feat/a"))
-        .commit("c2", NOW - HOUR, Some("feat/a"))
-        .fake(FakeGit::default());
-    let all = w.overview(&git, &Filter::default());
-    assert_eq!(branch_rows(&all), vec![("feat/a".into(), 2, 5.0)]);
-    let codex = Filter {
-        agents: Some(vec!["codex".into()]),
-        ..Filter::default()
-    };
-    assert_eq!(
-        branch_rows(&w.overview(&git, &codex)),
-        vec![("feat/a".into(), 2, 3.0)]
-    );
-}
-
-#[test]
-fn los_subagentes_suman_coste_pero_no_cuentan_como_sesion() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    w.session_call(
-        "main",
-        "claude-code",
-        1,
-        Some("feat/a"),
-        NOW - 2 * HOUR,
-        1.0,
-    );
-    w.session("sub", "claude-code", 1, Some("feat/a"), true);
-    w.call("msub", "sub", NOW - HOUR, 0.5);
-    let git = RepoGit::new(&root)
-        .branch("feat/a", NOW)
-        .commit("c1", NOW - 3 * HOUR, Some("feat/a"))
-        .fake(FakeGit::default());
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(o.branches.len(), 1);
-    let row = &o.branches[0];
-    assert_eq!((row.sessions, row.cost_usd, row.commits), (1, 1.5, 1));
-    assert_eq!(
-        (row.project_key.as_str(), row.project.as_str()),
-        (root.as_str(), "atlas")
-    );
-}
-
-#[test]
-fn las_sesiones_sin_llamadas_en_el_periodo_no_cuentan() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    w.session_call(
-        "vieja",
-        "claude-code",
-        1,
-        Some("feat/a"),
-        NOW - 10 * DAY,
-        7.0,
-    );
-    w.session_call("nueva", "claude-code", 1, Some("feat/a"), NOW - HOUR, 1.0);
-    let git = RepoGit::new(&root)
-        .branch("feat/a", NOW)
-        .commit("c1", NOW - 2 * HOUR, Some("feat/a"))
-        .fake(FakeGit::default());
-    let filter = Filter {
-        from: Some(NOW - DAY),
-        ..Filter::default()
-    };
-    let o = w.overview(&git, &filter);
-    assert_eq!((o.branches[0].sessions, o.branches[0].cost_usd), (1, 1.0));
-}
-
-#[test]
-fn primera_y_ultima_actividad_combinan_llamadas_y_commits() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    w.session_call("s", "claude-code", 1, Some("feat/a"), NOW - 4 * HOUR, 1.0);
-    w.session_call("s", "claude-code", 1, Some("feat/a"), NOW - 2 * HOUR, 1.0);
-    w.session_call("t", "claude-code", 1, Some("feat/b"), NOW - 3 * HOUR, 1.0);
-    let git = RepoGit::new(&root)
-        .branch("feat/a", NOW)
-        .branch("feat/b", NOW)
-        .commit("a1", NOW - 3 * HOUR, Some("feat/a"))
-        .commit("a2", NOW - HOUR, Some("feat/a"))
-        .commit("b1", NOW - 5 * HOUR, Some("feat/b"))
-        .fake(FakeGit::default());
-    let o = w.overview(&git, &Filter::default());
-    let spans: Vec<(&str, i64, i64)> = o
-        .branches
-        .iter()
-        .map(|b| (b.branch.as_str(), b.first_ts, b.last_ts))
-        .collect();
-    assert_eq!(
-        spans,
-        vec![
-            ("feat/a", NOW - 4 * HOUR, NOW - HOUR),
-            ("feat/b", NOW - 5 * HOUR, NOW - 3 * HOUR)
-        ]
-    );
-}
-
-#[test]
-fn la_tabla_excluye_ramas_borradas_la_por_defecto_y_las_inactivas() {
+fn los_kpis_de_ramas_excluyen_ramas_borradas_la_por_defecto_y_las_inactivas() {
     let w = World::new();
     let root = w.root("atlas");
     w.project(1, "atlas", &root);
@@ -565,33 +436,11 @@ fn la_tabla_excluye_ramas_borradas_la_por_defecto_y_las_inactivas() {
         .commit("m1", NOW - HOUR, Some("main"))
         .fake(FakeGit::default());
     let o = w.overview(&git, &Filter::default());
-    assert!(o.branches.is_empty(), "{:?}", o.branches);
+    assert_eq!(
+        (o.active_branches, o.merged_branches, o.abandoned_branches),
+        (0, 0, 0)
+    );
     assert_eq!(o.commits, 1);
-}
-
-#[test]
-fn la_tabla_se_ordena_por_coste_despues_por_ultima_actividad_y_despues_por_nombre() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    w.session_call("s1", "claude-code", 1, Some("cara"), NOW - 3 * HOUR, 5.0);
-    w.session_call("s2", "claude-code", 1, Some("reciente"), NOW - HOUR, 2.0);
-    w.session_call("s3", "claude-code", 1, Some("antigua"), NOW - 2 * HOUR, 2.0);
-    w.session_call("s4", "claude-code", 1, Some("b"), NOW - 2 * HOUR, 0.0);
-    w.session_call("s5", "claude-code", 1, Some("a"), NOW - 2 * HOUR, 0.0);
-    let mut repo = RepoGit::new(&root);
-    let hashes = ["ca", "cb", "cantigua", "creciente", "ccara"];
-    for (name, hash) in ["a", "b", "antigua", "reciente", "cara"]
-        .into_iter()
-        .zip(hashes)
-    {
-        repo = repo
-            .branch(name, NOW)
-            .commit(hash, NOW - 5 * HOUR, Some(name));
-    }
-    let o = w.overview(&repo.fake(FakeGit::default()), &Filter::default());
-    let names: Vec<&str> = o.branches.iter().map(|b| b.branch.as_str()).collect();
-    assert_eq!(names, ["cara", "reciente", "antigua", "a", "b"]);
 }
 
 #[test]
@@ -771,164 +620,6 @@ fn las_llamadas_de_proyectos_sin_repo_no_cuentan() {
     assert_eq!(o.daily.iter().map(|d| d.cost_usd).sum::<f64>(), 1.0);
 }
 
-impl<'a> RepoGit<'a> {
-    fn commit_after(
-        self,
-        hash: &'a str,
-        ts: i64,
-        parent: &'a str,
-        branch: Option<&'a str>,
-    ) -> Self {
-        self.commit(hash, ts, branch)
-            .set_last(|c| c.parent = Some(parent))
-    }
-
-    fn set_last(mut self, f: impl FnOnce(&mut FakeCommit<'a>)) -> Self {
-        f(self.commits.last_mut().unwrap());
-        self
-    }
-}
-
-/// Respuesta a la lectura de fechas de padres: `hash\x1fsegundos` de cada `(hash, ms)`.
-fn with_parents(git: FakeGit, root: &str, parents: &[(&str, i64)]) -> FakeGit {
-    let out: String = parents
-        .iter()
-        .map(|(h, ts)| format!("{h}\x1f{}\n", ts / 1000))
-        .collect();
-    git.with_prefix(root, PARENTS, Ok(out))
-}
-
-fn parent_lookups(git: &FakeGit) -> Vec<Vec<String>> {
-    git.calls()
-        .into_iter()
-        .map(|(_, args)| args)
-        .filter(|args| args.starts_with(&strs_vec(PARENTS)))
-        .collect()
-}
-
-fn strs_vec(args: &[&str]) -> Vec<String> {
-    args.iter().map(|a| a.to_string()).collect()
-}
-
-fn latest_costs(o: &GitOverview) -> Vec<(&str, Option<f64>)> {
-    o.commits_latest
-        .iter()
-        .map(|c| {
-            (
-                c.hash.as_str(),
-                c.cost_usd.map(|v| (v * 100.0).round() / 100.0),
-            )
-        })
-        .collect()
-}
-
-#[test]
-fn coste_de_los_commits_de_atlas_api() {
-    let w = World::new();
-    let root = w.root("atlas-api");
-    w.project(1, "atlas-api", &root);
-    let day = tz::day_start(NOW, &chrono_tz::UTC);
-    let at = |h: i64, m: i64| day + h * HOUR + m * MIN;
-    w.session_call("s", "claude-code", 1, Some("feat/a"), at(10, 5), 0.40);
-    w.session_call("s", "claude-code", 1, Some("feat/a"), at(10, 30), 0.60);
-    w.session_call("s", "claude-code", 1, Some("feat/a"), at(11, 10), 1.00);
-    let repo = RepoGit::new(&root)
-        .branch("feat/a", at(11, 30))
-        .commit_after("c1", at(10, 20), "p1", Some("feat/a"))
-        .commit_after("c2", at(11, 30), "c1", Some("feat/a"))
-        .commit_after("c3", at(9, 30), "p3", None);
-    let git = with_parents(
-        repo.fake(FakeGit::default()),
-        &root,
-        &[("p1", at(9, 0)), ("p3", at(8, 0))],
-    );
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(
-        latest_costs(&o),
-        vec![("c2", Some(1.60)), ("c1", Some(0.40)), ("c3", None)]
-    );
-    assert_eq!(
-        parent_lookups(&git),
-        vec![[strs_vec(PARENTS), vec!["p1".into()]].concat()]
-    );
-    let c2 = &o.commits_latest[0];
-    assert_eq!(
-        c2,
-        &GitCommitRow {
-            hash: "c2".into(),
-            short_hash: "c2".into(),
-            subject: "asunto c2".into(),
-            branch: Some("feat/a".into()),
-            project_key: root.clone(),
-            project: "atlas-api".into(),
-            ts: at(11, 30),
-            cost_usd: c2.cost_usd,
-        }
-    );
-}
-
-#[test]
-fn ventanas_de_coste_en_sus_limites() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.project(1, "atlas", &root);
-    let t = NOW - DAY;
-    w.session_call("s", "claude-code", 1, Some("feat/a"), t - 10 * DAY, 1.0);
-    w.session_call("s", "claude-code", 1, Some("feat/a"), t, 2.0);
-    w.session_call("z", "claude-code", 1, Some("feat/cero"), t, 0.0);
-    w.session_call("b", "claude-code", 1, Some("feat/b"), t - HOUR, 4.0);
-    w.session_call("b", "claude-code", 1, Some("feat/b"), t + HOUR, 8.0);
-    let repo = RepoGit::new(&root)
-        .branch("feat/a", t)
-        .branch("feat/cero", t)
-        .branch("feat/b", t + HOUR)
-        .branch("feat/vacia", t)
-        .commit("raiz", t, Some("feat/a"))
-        .commit("cero", t, Some("feat/cero"))
-        .commit_after("b2", t + HOUR, "b1", Some("feat/b"))
-        .commit_after("b1", t - HOUR, "raiz", Some("feat/b"))
-        .commit_after("vacia", t, "raiz", Some("feat/vacia"));
-    let git = repo.fake(FakeGit::default());
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(
-        latest_costs(&o),
-        vec![
-            ("b2", Some(8.0)),
-            ("cero", Some(0.0)),
-            ("raiz", Some(3.0)),
-            ("vacia", None),
-            ("b1", None),
-        ]
-    );
-    assert!(parent_lookups(&git).is_empty());
-}
-
-#[test]
-fn el_informe_muestra_15_commits_y_lee_las_fechas_de_todos_los_padres_en_una_sola_lectura() {
-    let w = World::new();
-    let root = w.root("atlas");
-    w.active_project(1, "atlas", &root);
-    let hashes: Vec<String> = (0..60).map(|i| format!("{i:040x}")).collect();
-    let parents: Vec<String> = (0..60).map(|i| format!("p{i:039x}")).collect();
-    let mut repo = RepoGit::new(&root).branch("feat/a", NOW);
-    for (i, (h, p)) in hashes.iter().zip(&parents).enumerate() {
-        let ts = NOW - DAY + (i as i64 / 2) * MIN;
-        repo = repo.commit_after(h, ts, p, Some("feat/a"));
-    }
-    let git = repo.fake(FakeGit::default());
-    let git = with_parents(git, &root, &[]);
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(o.commits, 60);
-    assert_eq!(o.commits_latest.len(), 15);
-    assert_eq!(o.commits_latest[0].hash, hashes[58]);
-    assert_eq!(o.commits_latest[1].hash, hashes[59]);
-    assert_eq!(o.commits_latest[0].short_hash, &hashes[58][..7]);
-    let lookups = parent_lookups(&git);
-    assert_eq!(lookups.len(), 1);
-    // Los padres de los 60 commits, no solo de los 15 mostrados: sirven a cualquier subperiodo.
-    assert_eq!(lookups[0].len(), PARENTS.len() + 60);
-}
-
 #[test]
 fn diez_repos_con_500_commits_caben_en_el_presupuesto_de_tiempo_e_invocaciones() {
     const REPOS: i64 = 10;
@@ -952,14 +643,8 @@ fn diez_repos_con_500_commits_caben_en_el_presupuesto_de_tiempo_e_invocaciones()
         );
         let mut repo = RepoGit::new(root).branch("feat/a", NOW);
         let ours = &hashes[r];
-        repo = repo.commit(&ours[0], NOW - DAY, Some("feat/a"));
-        for i in 1..COMMITS {
-            repo = repo.commit_after(
-                &ours[i],
-                NOW - DAY + i as i64 * MIN,
-                &ours[i - 1],
-                Some("feat/a"),
-            );
+        for (i, hash) in ours.iter().enumerate() {
+            repo = repo.commit(hash, NOW - DAY + i as i64 * MIN, Some("feat/a"));
         }
         git = repo.fake(git);
     }
@@ -991,70 +676,9 @@ fn dos_carpetas_del_mismo_repo_git_se_leen_una_sola_vez() {
         .with(&sub, IS_REPO, Ok(format!("true\n{top}\n")));
     let o = w.overview(&git, &Filter::default());
     assert_eq!((o.repos, o.commits), (1, 1));
-    assert_eq!(branch_rows(&o), vec![("feat/a".into(), 1, 3.0)]);
-    assert_eq!(o.branches[0].sessions, 2);
-    assert_eq!(o.commits_latest[0].cost_usd, Some(3.0));
+    assert_eq!(o.merged_branches, 1);
     assert_eq!(o.cost_per_commit_usd, Some(3.0));
     assert_eq!(git.calls().iter().filter(|(r, _)| r == &sub).count(), 1);
-}
-
-#[test]
-fn el_repo_se_nombra_por_su_carpeta_raiz_con_su_grafia() {
-    let w = World::new();
-    let (top, sub) = (w.root("AgentBoard"), w.root("AgentBoard/src-tauri"));
-    // El proyecto de la raíz con nombre en minúsculas (clave de ruta) y el de la subcarpeta.
-    w.project(1, "agentboard", &top);
-    w.project(2, "src-tauri", &sub);
-    w.session_call("s2", "claude-code", 2, Some("feat/a"), NOW - HOUR, 2.0);
-    let repo = |git: FakeGit| {
-        RepoGit::new(&top)
-            .branch("feat/a", NOW - HOUR)
-            .commit("c1", NOW - HOUR, Some("feat/a"))
-            .fake(git)
-    };
-    // Solo la subcarpeta tiene sesiones: es la primera (y única) carpeta vista del repo.
-    let git = repo(readable(FakeGit::default(), &sub))
-        .with(&sub, IS_REPO, Ok(format!("true\n{top}\n")))
-        .with(
-            &sub,
-            REFS,
-            Ok(refs_out(&[("feat/a", (NOW - HOUR) / 1000)], None)),
-        )
-        .with(
-            &sub,
-            &strs(&log_args(&Filter::default())),
-            Ok(format!(
-                "c1\x1f{}\x1f\x1f{OWN}\x1fasunto c1\n",
-                (NOW - HOUR) / 1000
-            )),
-        )
-        .with_prefix(&sub, &["log", "--branches"], Ok(String::new()))
-        .with_prefix(&sub, NAME_REV, Ok("c1 feat/a\n".into()));
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(o.branches[0].project, "AgentBoard");
-    assert_eq!(o.commits_latest[0].project, "AgentBoard");
-    // Con sesiones también en la raíz manda el nombre de la carpeta, no el del proyecto.
-    w.session_call("s1", "claude-code", 1, Some("feat/a"), NOW - 2 * HOUR, 1.0);
-    let git = repo(FakeGit::default()).with(&sub, IS_REPO, Ok(format!("true\n{top}\n")));
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(o.repos, 1);
-    assert_eq!(o.branches[0].project, "AgentBoard");
-    assert_eq!(o.commits_latest[0].project, "AgentBoard");
-}
-
-#[test]
-fn una_rama_sin_llamadas_cuesta_cero_positivo() {
-    let w = World::new();
-    let root = w.root("a");
-    w.active_project(1, "a", &root);
-    let git = RepoGit::new(&root)
-        .branch("feat/a", NOW)
-        .commit("c1", NOW - HOUR, Some("feat/a"))
-        .fake(FakeGit::default());
-    let o = w.overview(&git, &Filter::default());
-    assert_eq!(o.branches.len(), 1);
-    let json = serde_json::to_string(&o.branches).unwrap();
-    assert!(!json.contains("-0.0"), "{json}");
 }
 
 mod own_emails {
@@ -1088,7 +712,7 @@ mod own_emails {
             &["583231+octocat@users.noreply.github.com", "YO@x.com"],
         );
         assert_eq!(o.commits, 2);
-        assert_eq!(branch_rows(&o), vec![("feat/a".to_string(), 2, 1.0)]);
+        assert_eq!(o.active_branches, 1);
     }
 
     #[test]
@@ -1122,8 +746,7 @@ mod own_emails {
             .commit_by("c2", NOW - 2 * HOUR, Some("feat/ajena"), "otro@x.com")
             .fake(FakeGit::default());
         let o = w.overview(&git, &Filter::default());
-        assert_eq!(branch_rows(&o), vec![("feat/a".to_string(), 1, 1.0)]);
-        assert_eq!(o.active_branches, 1);
+        assert_eq!((o.commits, o.active_branches), (1, 1));
     }
 
     #[test]

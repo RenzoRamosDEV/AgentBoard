@@ -843,7 +843,7 @@ fn main() -> Result<()> {
         _ => {}
     }
     // Escritor: en la caché de `--cache` (en disco, WAL), en memoria compartida si hay que medir
-    // lectores aparte, o en una base privada en memoria (como la Fase 1 y el servidor MCP).
+    // lectores aparte, o en una base privada en memoria (como la Fase 1).
     let storage = match &args.cache {
         Some(path) => Some(db::Storage::open(db::CacheMode::Disco(path.clone()))?),
         None if args.phase == Phase::Contention => Some(db::Storage::open(db::CacheMode::Memoria)?),

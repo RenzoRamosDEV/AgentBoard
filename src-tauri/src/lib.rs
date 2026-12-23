@@ -4,7 +4,6 @@ pub mod alerts;
 pub mod commands;
 pub mod db;
 pub mod derived;
-pub mod findings;
 pub mod git;
 pub mod github;
 pub mod ingest;
@@ -13,6 +12,7 @@ pub mod insights;
 pub mod main_window;
 pub mod notifier;
 pub mod pricing;
+pub mod project_merge;
 pub mod project_path;
 pub mod providers;
 pub mod queries;
@@ -163,6 +163,7 @@ pub fn run() {
             });
             // Antes del escaneo inicial (lo pide el hilo de precios): ya escanea con la retención.
             ingest.set_retention(loaded.retention());
+            ingest.set_merges(loaded.project_merges.clone());
             // Liberación de la ventana principal tras un rato en la bandeja (y su recreación).
             app.manage(main_window::MainWindow::new(app.handle()));
             app.manage(AppState {
@@ -176,9 +177,9 @@ pub fn run() {
                 tray: tray.clone(),
             });
 
-            // Precios y escaneo inicial, fuera del camino de la ventana. Mismo catálogo que el
-            // servidor MCP (la caché sea cual sea su edad o el embebido); el escaneo inicial se
-            // pide cuando la ingesta ya ha aplicado los precios.
+            // Precios y escaneo inicial, fuera del camino de la ventana. El catálogo es la caché
+            // sea cual sea su edad o el embebido; el escaneo inicial se pide cuando la ingesta
+            // ya ha aplicado los precios.
             let handle = app.handle().clone();
             startup::in_background("startup-prices", move || {
                 startup::prices_then_scan(
@@ -241,6 +242,8 @@ pub fn run() {
             commands::github_account,
             commands::github_logout,
             commands::github_open,
+            commands::get_pull_requests,
+            commands::get_pull_request_detail,
             commands::list_agents,
             commands::list_projects,
             commands::get_data_info,
@@ -256,6 +259,9 @@ pub fn run() {
             commands::set_settings,
             commands::export_settings_file,
             commands::rebuild_cache,
+            commands::list_project_merges,
+            commands::merge_projects,
+            commands::separate_project,
             commands::rebuild_status,
             commands::sources_status,
             commands::rescan_sources,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pone la misma versión en todos los manifiestos (frontend, app Tauri y servidor MCP).
+# Pone la misma versión en todos los manifiestos (frontend y app Tauri).
 # El workflow de Release lo usa para compilar cada build con la versión que publica.
 # Uso: scripts/set-version.sh <versión>   (p. ej. 2.0.1, sin «v»)
 set -euo pipefail
@@ -10,7 +10,7 @@ cd "$(dirname "$0")/.."
 for f in package.json src-tauri/tauri.conf.json; do
   perl -0pi -e 's/^  "version": "[^"]*"/  "version": "'"$V"'"/m' "$f"
 done
-for f in src-tauri/Cargo.toml src-tauri/mcp/Cargo.toml; do
+for f in src-tauri/Cargo.toml; do
   perl -0pi -e 's/^version = "[^"]*"/version = "'"$V"'"/m' "$f"
 done
 

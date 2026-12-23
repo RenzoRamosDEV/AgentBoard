@@ -40,18 +40,17 @@ fn golden_world() -> (World, FakeGit) {
     w.session_call("s8", "claude-code", 6, None, NOW - DAY, 1.0);
     // Como con git real, leer el repo desde su subcarpeta da lo mismo que desde su raíz.
     let git = [&atlas, &sub].iter().fold(FakeGit::default(), |git, root| {
-        let git = RepoGit::new(root)
+        RepoGit::new(root)
             .branch("feat/a", NOW - 3 * DAY)
             .branch("feat/b", NOW - HOUR)
             .branch("spike/old", NOW - 40 * DAY)
             .merged("feat/a")
             .commit("a1", NOW - 10 * DAY, Some("feat/a"))
-            .commit_after("a2", NOW - 3 * DAY, "a1", Some("feat/a"))
-            .commit_after("b1", NOW - HOUR, "p0", Some("feat/b"))
+            .commit("a2", NOW - 3 * DAY, Some("feat/a"))
+            .commit("b1", NOW - HOUR, Some("feat/b"))
             .commit("o1", NOW - 41 * DAY, Some("spike/old"))
             .commit("m1", NOW - 2 * DAY, Some("main"))
-            .fake(git);
-        with_parents(git, root, &[("p0", NOW - 5 * DAY)])
+            .fake(git)
     });
     let git = git.with(&sub, IS_REPO, Ok(format!("true\n{atlas}\n")));
     let git = RepoGit::new(&beta)
@@ -131,7 +130,7 @@ fn calls_with_branches(n: usize) -> usize {
     }
     let git = repo.fake(FakeGit::default());
     let o = w.overview(&git, &Filter::default());
-    assert_eq!(o.branches.len(), n);
+    assert_eq!(o.active_branches, n as i64);
     git.calls().len()
 }
 

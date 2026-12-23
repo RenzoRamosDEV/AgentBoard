@@ -29,7 +29,6 @@ describe("finalName", () => {
   it.each([
     ["ya renombrado", "AgentBoard-App_2.1.0_linux_x86_64.AppImage"],
     ["firma ya renombrada", "AgentBoard-App_2.1.0_windows_x64.msi.sig"],
-    ["MCP suelto", "AgentBoard-MCP_2.1.0_windows_x64.exe"],
     ["manifiesto", "latest.json"],
     ["exe que no es instalador", "AgentBoard_2.1.0_x64.exe"],
     ["desconocido", "notas.txt"],
@@ -56,9 +55,6 @@ const INSTALLERS = [
   "AgentBoard-App_2.1.0_linux_x86_64.rpm",
   "AgentBoard-App_2.1.0_macos_universal.dmg",
   "AgentBoard-App_2.1.0_macos_universal.app.tar.gz",
-  "AgentBoard-MCP_2.1.0_linux_x86_64",
-  "AgentBoard-MCP_2.1.0_windows_x64.exe",
-  "AgentBoard-MCP_2.1.0_macos_universal",
 ];
 
 const assets = (sigs = SIGS, installers = INSTALLERS) => [

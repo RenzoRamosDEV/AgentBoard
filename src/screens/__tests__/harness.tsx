@@ -60,7 +60,7 @@ export const SETTINGS: Settings = {
 };
 
 export function fakeNav() {
-  return { go: vi.fn<Nav["go"]>(), openProject: vi.fn<Nav["openProject"]>(), openSession: vi.fn<Nav["openSession"]>(), openSettings: vi.fn<Nav["openSettings"]>() };
+  return { go: vi.fn<Nav["go"]>(), openProject: vi.fn<Nav["openProject"]>(), openSession: vi.fn<Nav["openSession"]>(), openSettings: vi.fn<Nav["openSettings"]>(), openPullRequest: vi.fn<Nav["openPullRequest"]>() };
 }
 
 export function renderScreen(Screen: ComponentType<ScreenProps>, props: Partial<ScreenProps> = {}) {

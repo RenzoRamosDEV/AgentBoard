@@ -4,6 +4,35 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 3.0.0 — 2026-12-22
+
+Mayor: se elimina el servidor MCP `agentboard-mcp`, una interfaz pública que otros agentes podían tener registrada; quien lo usara deja de poder consultarlo. Recoge además las funciones y correcciones preparadas como 2.3.1 y 2.4.0, que no se publicaron por separado.
+
+### Añadido
+- La pantalla Git lista las pull requests abiertas (de cualquier autor) de los repos de GitHub de tus proyectos, sacados de su remoto `origin`: título, proyecto, repo y número, autor y fecha de creación. Respetan el periodo (por fecha de creación) y el filtro de proyectos, y avisan de los repos que no se pudieron consultar (por ejemplo, privados sin acceso).
+- «Mergear» abre la pull request en github.com, en el navegador; la app no fusiona nada.
+- Al pulsar una pull request se abre su detalle: estado, autor, ramas, fechas, etiquetas, descripción en Markdown, conversación y comentarios de revisión, y los archivos cambiados con su diff plegable (los muy grandes se recortan y enlazan a GitHub).
+- «Fusionar proyectos» en Proyectos: cuando un worktree de otra herramienta (Orca, `../repo-feature`…) sale como proyecto aparte, se elige el proyecto principal y los que se le suman, con vista previa de sesiones y coste, y tras confirmar todo lo suyo (sesiones, coste, tokens, actividad, herramientas, Git) cuenta en el principal en todas las vistas, filtros y exportaciones. Las fusiones se guardan en los ajustes de AgentBoard sin tocar los logs de los agentes, y «Separar» devuelve cada proyecto tal como estaba.
+
+### Cambiado
+- La pantalla Git ya no muestra las tablas «Ramas» y «Últimos commits»; los KPIs y el gráfico de commits y gasto siguen igual.
+- En Precios cada marca tiene su propio grupo (Claude, GPT, Gemini, DeepSeek, Grok, Qwen, Kimi, GLM, Mistral, Llama…), deducido del nombre del modelo aunque lleve el prefijo del proveedor (`openrouter/deepseek/…`). Las marcas que no conoce toman la primera palabra del nombre (por ejemplo, `muse-spark-1.3` va a «Muse»). Desaparecen los grupos «OpenCode» y «Otros»: el agente desde el que se usó un modelo ya no decide su grupo. Claude y GPT van primero y el resto en orden alfabético.
+- «Por actividad» muestra solo la tabla «Actividades»: se quita el mapa de calor «Actividad por día» / «Actividad por semana». La pantalla ya no pide la serie diaria por actividad, así que carga algo más rápido.
+- El calendario de contribuciones de la tarjeta de GitHub muestra el año en curso de enero a diciembre, con el año como título en lugar de «Último año». Los días anteriores al 1 de enero de la primera columna y los días que aún no han llegado se dejan en blanco y no se pueden seleccionar.
+- «Contribuciones» suma las del año en curso hasta hoy, igual que el calendario. Las rachas no cambian: la actual sigue contando los días de diciembre anterior si viene de antes del 1 de enero.
+- Todas las barras de desplazamiento (ventana, tablas, calendario de GitHub, menús y cuadros de texto) son ahora una línea fina del color de acento del tema, que solo se ve mientras se desplaza y se oculta poco después de parar. El hueco que ocupan no cambia, así que el contenido no salta al aparecer o desaparecer.
+- La caché sube de versión: al abrir esta versión se vuelve a leer una vez todo el historial de logs.
+
+### Corregido
+- En el Resumen todas las tarjetas de cifras (Ritmo de gasto, Sesiones, Llamadas al modelo, Tokens, Acierto de caché…) llevan el borde de color de acento, no solo «Gasto total». El resto de tarjetas mantiene el borde gris.
+- En Precios, las tablas de cada marca y la de «Requiere atención» comparten ahora los mismos anchos de columna, así Entrada, Salida, Caché, Origen, Llamadas y Coste quedan alineadas de una tabla a otra. Los nombres de modelo demasiado largos se recortan con «…» y muestran el nombre completo al pasar el ratón.
+
+### Eliminado
+- El servidor MCP `agentboard-mcp` y sus 24 herramientas (`get_summary`, `get_insights`, `get_git_overview`…). Los instaladores ya no lo incluyen y las releases dejan de publicar los binarios sueltos `AgentBoard-MCP_<versión>_<sistema>`. Si lo tenías registrado en un agente (p. ej. `claude mcp add agentboard …`), quítalo de su configuración.
+- Al actualizar en Windows con el instalador `-setup.exe`, se borra el `agentboard-mcp.exe` que dejó la versión anterior (al reiniciar si estaba en uso).
+
+La pantalla «Servidores MCP», que muestra qué servidores MCP usan tus agentes, no cambia.
+
 ## 2.3.0 — 2026-12-20
 
 Menor: añade el diálogo «Guardar como» y reorganiza el Resumen; es compatible y no rompe nada de lo que ya funcionaba.

@@ -1,16 +1,48 @@
 /** Marca de un modelo y orden dentro de ella, para la tabla de precios. */
 
-export const BRANDS = ["claude", "gpt", "opencode", "other"] as const;
-
-export type Brand = (typeof BRANDS)[number];
+/** Clave de la marca: la de la tabla o, si no la conoce, la primera palabra del nombre. */
+export type Brand = string;
 
 const OPENAI = /^(gpt-|codex-|o\d+(-|$))/;
 
-/** Claude y OpenAI se reconocen por el nombre; el resto, por haberse usado desde OpenCode. */
-export function brandOf({ model, opencode }: { model: string; opencode: boolean }): Brand {
-  if (model.startsWith("claude-")) return "claude";
-  if (OPENAI.test(model)) return "gpt";
-  return opencode ? "opencode" : "other";
+/** Las marcas conocidas, por cómo empieza el nombre del modelo. */
+const KNOWN: { brand: Brand; name: string; pattern: RegExp }[] = [
+  { brand: "claude", name: "Claude", pattern: /^claude-/ },
+  { brand: "gpt", name: "GPT", pattern: OPENAI },
+  { brand: "gemini", name: "Gemini", pattern: /^gem(ini|ma)/ },
+  { brand: "deepseek", name: "DeepSeek", pattern: /^deepseek/ },
+  { brand: "grok", name: "Grok", pattern: /^grok/ },
+  { brand: "qwen", name: "Qwen", pattern: /^qwen/ },
+  { brand: "kimi", name: "Kimi", pattern: /^(kimi|moonshot)/ },
+  { brand: "glm", name: "GLM", pattern: /^glm/ },
+  { brand: "mistral", name: "Mistral", pattern: /^(mistral|codestral|devstral)/ },
+  { brand: "llama", name: "Llama", pattern: /^llama/ },
+];
+
+const position = (list: string[], x: string) => {
+  const i = list.indexOf(x);
+  return i < 0 ? list.length : i;
+};
+
+/** Claude y GPT van delante; el resto, en orden alfabético para que los grupos no cambien de sitio con el uso. */
+const PINNED: Brand[] = ["claude", "gpt"];
+
+/** El nombre sin el prefijo del proveedor o del enrutador (`openrouter/deepseek/deepseek-chat`). */
+const bareName = (model: string) => model.slice(model.lastIndexOf("/") + 1).toLowerCase();
+
+/** La marca sale del nombre del modelo, no del agente que lo usó. */
+export function brandOf(model: string): Brand {
+  const name = bareName(model);
+  return KNOWN.find((k) => k.pattern.test(name))?.brand ?? name.match(/\p{L}+/u)?.[0] ?? name;
+}
+
+/** Las marcas son nombres propios y no se traducen. */
+export function brandName(brand: Brand): string {
+  return KNOWN.find((k) => k.brand === brand)?.name ?? brand.charAt(0).toUpperCase() + brand.slice(1);
+}
+
+export function compareBrands(a: Brand, b: Brand): number {
+  return position(PINNED, a) - position(PINNED, b) || a.localeCompare(b);
 }
 
 interface Parts {
@@ -27,11 +59,6 @@ const CLAUDE_FAMILIES = ["fable", "mythos", "opus", "sonnet", "haiku"];
 const GPT_VARIANTS = ["astra", "sol", "terra", "luna", "pro", "", "mini", "nano"];
 /** Posición de los nombres que no encajan en la forma de su marca: detrás de todos. */
 const UNKNOWN = 99;
-
-const position = (list: string[], x: string) => {
-  const i = list.indexOf(x);
-  return i < 0 ? list.length : i;
-};
 
 const numbers = (v: string) => v.split(".").map(Number);
 
@@ -83,8 +110,8 @@ function newestFirst(a: number[], b: number[]): number {
 export function compareModels(brand: Brand): (a: string, b: string) => number {
   const parts = brand === "claude" ? claudeParts : brand === "gpt" ? gptParts : otherParts;
   return (a, b) => {
-    const x = parts(a);
-    const y = parts(b);
+    const x = parts(bareName(a));
+    const y = parts(bareName(b));
     return (
       x.rank - y.rank ||
       x.family.localeCompare(y.family) ||

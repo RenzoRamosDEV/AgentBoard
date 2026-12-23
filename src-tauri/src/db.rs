@@ -36,6 +36,10 @@ const MIGRATIONS: &[(i64, &str)] = &[
         14,
         include_str!("../migrations/0014_huella_de_archivos.sql"),
     ),
+    (
+        15,
+        include_str!("../migrations/0015_fusiones_de_proyectos.sql"),
+    ),
 ];
 
 /// Versión de esquema que espera esta versión de la app (la de la última migración).
@@ -417,7 +421,7 @@ fn prepare(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Base privada en memoria, sin lectores aparte (servidor MCP, tests, `perf_scan`).
+/// Base privada en memoria, sin lectores aparte (tests, `perf_scan`).
 pub fn open_in_memory() -> Result<Connection> {
     let conn = Connection::open_in_memory()?;
     configure_writer(&conn, false)?;

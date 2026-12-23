@@ -3,6 +3,7 @@
 use crate::db::ReadPool;
 use crate::ingest::now_ms;
 use crate::ingest_thread::{DataGeneration, IngestHandle, Origen, RebuildStatus};
+use crate::project_merge::{self, ProjectMerge};
 use crate::queries::{
     self, AgentRow, BreakdownRow, DataInfo, Filter, Point, ProjectRow, SeriesPoint, Summary,
 };
@@ -287,12 +288,8 @@ fn github_profile_for(
     now: i64,
 ) -> CmdResult<Option<crate::github::GithubProfile>> {
     use crate::github::cache::{MemoryCache, ModeCache};
-    let settings = settings.clone().normalized();
     let cache = ModeCache::new(data_dir, memory_only, MemoryCache::global());
-    let account = match (settings.github_user, store.get()) {
-        (Some(login), Ok(Some(token))) => Some(crate::github::Account { login, token }),
-        _ => None,
-    };
+    let account = connected_account(settings, store);
     crate::github::profile(http, &cache, account.as_ref(), force, now).map_err(|e| e.to_string())
 }
 
@@ -400,14 +397,153 @@ fn login_cancel_for(slot: &LoginSlot) {
     cancel_session(&mut lock(slot));
 }
 
-/// Las únicas URLs que la app abre en el navegador del sistema.
+/// `owner/repo/número` validados como página de una pull request en github.com.
+fn pull_page_url(path: &str) -> Option<String> {
+    let mut parts = path.split('/');
+    let (owner, repo, number) = (parts.next()?, parts.next()?, parts.next()?);
+    let number: i64 = number.parse().ok().filter(|n| *n > 0)?;
+    let repo = crate::github::remote::RepoId::new(owner, repo)?;
+    parts
+        .next()
+        .is_none()
+        .then(|| crate::github::pulls::pull_url(&repo, number))
+}
+
+/// Las únicas URLs que la app abre en el navegador del sistema: las del inicio de sesión y las
+/// de las pull requests de los proyectos.
 fn github_url(target: &str) -> CmdResult<String> {
     use crate::github::device;
     match target {
         "device" => Ok(device::VERIFICATION_URI.to_string()),
         "revoke" => Ok(device::revoke_url()),
-        _ => Err(device::LoginError::Unexpected.to_string()),
+        _ => target
+            .strip_prefix("pull:")
+            .and_then(pull_page_url)
+            .ok_or_else(|| device::LoginError::Unexpected.to_string()),
     }
+}
+
+/// Cuenta conectada: login de los ajustes y token del almacén. Sin ella, las peticiones a GitHub
+/// van sin autenticar y solo ven repos públicos.
+fn connected_account(
+    settings: &Settings,
+    store: &dyn crate::github::secrets::SecretStore,
+) -> Option<crate::github::Account> {
+    match (settings.clone().normalized().github_user, store.get()) {
+        (Some(login), Ok(Some(token))) => Some(crate::github::Account { login, token }),
+        _ => None,
+    }
+}
+
+fn github_token(
+    settings: &Settings,
+    store: &dyn crate::github::secrets::SecretStore,
+) -> Option<String> {
+    connected_account(settings, store).map(|account| account.token)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pull_requests_for<R: crate::git::Reader + ?Sized>(
+    reader: &R,
+    git: &dyn crate::git::GitCli,
+    store: &dyn crate::github::secrets::SecretStore,
+    settings: &Settings,
+    http: &dyn crate::github::http::GithubHttp,
+    cache: &crate::github::pulls::PullCache,
+    filter: &Filter,
+    force: bool,
+    now: i64,
+) -> anyhow::Result<crate::github::pulls::PullRequestList> {
+    let repos = crate::git::origins::origin_repos(reader, git, filter)?;
+    let token = github_token(settings, store);
+    Ok(crate::github::pulls::open_pulls(
+        http,
+        token.as_deref(),
+        cache,
+        &repos,
+        (filter.from, filter.to),
+        force,
+        now,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pull_detail_for(
+    store: &dyn crate::github::secrets::SecretStore,
+    settings: &Settings,
+    http: &dyn crate::github::http::GithubHttp,
+    cache: &crate::github::pulls::PullCache,
+    owner: &str,
+    repo: &str,
+    number: i64,
+    force: bool,
+    now: i64,
+) -> CmdResult<crate::github::pulls::PullRequestDetail> {
+    use crate::github::GithubError;
+    let repo = crate::github::remote::RepoId::new(owner, repo)
+        .ok_or_else(|| GithubError::NotFound.to_string())?;
+    let token = github_token(settings, store);
+    crate::github::pulls::pull_detail(http, token.as_deref(), cache, &repo, number, force, now)
+        .map_err(|e| e.to_string())
+}
+
+/// Pull requests descargadas durante la vida de la app; nunca en disco.
+static PULL_CACHE: std::sync::LazyLock<crate::github::pulls::PullCache> =
+    std::sync::LazyLock::new(crate::github::pulls::PullCache::default);
+
+/// Pull requests abiertas de los repos de GitHub de los proyectos del filtro.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_pull_requests", level = "info", skip_all)]
+pub async fn get_pull_requests(
+    state: tauri::State<'_, AppState>,
+    filter: Option<Filter>,
+    force: bool,
+) -> CmdResult<crate::github::pulls::PullRequestList> {
+    use crate::pricing::source::Clock;
+    let filter = filter.unwrap_or_default();
+    let readers = state.readers.clone();
+    run_blocking(move || {
+        let pool = current(&readers)?;
+        pull_requests_for(
+            &*pool,
+            &crate::git::ProcessGit::default(),
+            &crate::github::secrets::KeyringStore::default(),
+            &settings::load(),
+            &crate::github::http::ReqwestGithubHttp::new(),
+            &PULL_CACHE,
+            &filter,
+            force,
+            crate::pricing::http::SystemClock.now_ms(),
+        )
+    })
+    .await
+}
+
+/// Detalle de una pull request: descripción, comentarios y archivos con su diff.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.get_pull_request_detail", level = "info", skip_all)]
+pub async fn get_pull_request_detail(
+    owner: String,
+    repo: String,
+    number: i64,
+    force: bool,
+) -> CmdResult<crate::github::pulls::PullRequestDetail> {
+    use crate::pricing::source::Clock;
+    run_blocking(move || {
+        pull_detail_for(
+            &crate::github::secrets::KeyringStore::default(),
+            &settings::load(),
+            &crate::github::http::ReqwestGithubHttp::new(),
+            &PULL_CACHE,
+            &owner,
+            &repo,
+            number,
+            force,
+            crate::pricing::http::SystemClock.now_ms(),
+        )
+        .map_err(anyhow::Error::msg)
+    })
+    .await
 }
 
 fn settings_path() -> anyhow::Result<std::path::PathBuf> {
@@ -503,6 +639,7 @@ fn login_logout_for(
 ) -> Result<String, crate::github::device::LoginError> {
     let mut current = lock(slot);
     cancel_session(&mut current);
+    PULL_CACHE.clear();
     crate::github::account::logout(store, path, data_dir, memory)
 }
 
@@ -789,7 +926,7 @@ fn save_from_interface(
     path: &std::path::Path,
     mut patch: Map<String, Value>,
 ) -> anyhow::Result<(Settings, Settings)> {
-    for field in ["githubUser", "githubEmails", "githubToken"] {
+    for field in ["githubUser", "githubEmails", "githubToken", "projectMerges"] {
         patch.remove(field);
     }
     settings::update(path, |current| {
@@ -825,6 +962,47 @@ fn cache_mode_change(
 pub async fn rebuild_cache(state: tauri::State<'_, AppState>) -> CmdResult<()> {
     let ingest = state.ingest.clone();
     run_blocking(move || ingest.rebuild_cache().map_err(anyhow::Error::msg)).await
+}
+
+/// Fusiones de proyectos guardadas en los ajustes.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.list_project_merges", level = "info", skip_all)]
+pub async fn list_project_merges() -> CmdResult<Vec<ProjectMerge>> {
+    run_blocking(|| Ok(settings::load().project_merges)).await
+}
+
+/// Fusiona `from` (raíces de repo) en `into` y responde cuando la caché ya lo refleja.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.merge_projects", level = "info", skip_all)]
+pub async fn merge_projects(
+    state: tauri::State<'_, AppState>,
+    into: String,
+    from: Vec<String>,
+) -> CmdResult<Vec<ProjectMerge>> {
+    let known = with_reader(&state, project_merge::known_projects).await?;
+    let saved =
+        run_blocking(move || project_merge::save_merge(&settings_path()?, &known, &into, &from))
+            .await?;
+    apply_merges(&state, saved).await
+}
+
+/// Deshace la fusión de `from`: sus datos vuelven a su propio proyecto.
+#[tauri::command]
+#[tracing::instrument(name = "cmd.separate_project", level = "info", skip_all)]
+pub async fn separate_project(
+    state: tauri::State<'_, AppState>,
+    from: String,
+) -> CmdResult<Vec<ProjectMerge>> {
+    let saved =
+        run_blocking(move || project_merge::save_separation(&settings_path()?, &from)).await?;
+    apply_merges(&state, saved).await
+}
+
+async fn apply_merges(state: &AppState, saved: Vec<ProjectMerge>) -> CmdResult<Vec<ProjectMerge>> {
+    let ingest = state.ingest.clone();
+    let merges = saved.clone();
+    run_blocking(move || ingest.apply_merges(merges).map_err(anyhow::Error::msg)).await?;
+    Ok(saved)
 }
 
 /// Estado de la reconstrucción de la caché; cada cambio llega también con `rebuild://status`.
@@ -1316,6 +1494,159 @@ mod tests {
                 assert_eq!(github_url(other), Err("unexpected".to_string()), "{other}");
             }
         }
+
+        #[test]
+        fn una_pull_request_valida_abre_su_pagina_en_github() {
+            assert_eq!(
+                github_url("pull:octo/hello.app/12"),
+                Ok("https://github.com/octo/hello.app/pull/12".to_string())
+            );
+            for bad in [
+                "pull:",
+                "pull:octo/hello",
+                "pull:octo/hello/0",
+                "pull:octo/hello/-1",
+                "pull:octo/hello/12x",
+                "pull:octo/hello/12/files",
+                "pull:../hello/12",
+                "pull:octo/../12",
+                "pull:evil.test/x/1",
+                "pull:octo/he llo/1",
+                "pull:octo/hello/99999999999999999999",
+                "PULL:octo/hello/1",
+            ] {
+                assert_eq!(github_url(bad), Err("unexpected".to_string()), "{bad}");
+            }
+        }
+    }
+
+    mod pull_requests {
+        use super::*;
+        use crate::github::http::FakeGithubHttp;
+        use crate::github::pulls::PullCache;
+        use crate::github::secrets::MemorySecretStore;
+
+        const NOW: i64 = 1_797_080_400_000;
+        const LIST: &str =
+            "https://api.github.com/repos/octo/hello/pulls?state=open&per_page=100&page=1";
+
+        fn world() -> (Connection, tempfile::TempDir, crate::git::FakeGit) {
+            let conn = crate::db::open_in_memory().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().to_string_lossy().into_owned();
+            conn.execute(
+                "INSERT INTO projects (id,name,cwd,repo_root) VALUES (1,'hello',?1,?1)",
+                [&root],
+            )
+            .unwrap();
+            let git = crate::git::FakeGit::default().with(
+                &root,
+                crate::git::origins::ORIGIN_URL,
+                Ok("git@github.com:octo/hello.git\n".into()),
+            );
+            (conn, dir, git)
+        }
+
+        fn settings(user: Option<&str>) -> Settings {
+            Settings {
+                github_user: user.map(str::to_string),
+                ..Settings::default()
+            }
+        }
+
+        fn http() -> FakeGithubHttp {
+            FakeGithubHttp::default().on_get(
+                LIST,
+                200,
+                include_str!("github/fixtures/pulls-open.json"),
+            )
+        }
+
+        #[test]
+        fn con_cuenta_pide_las_prs_del_origin_con_el_token() {
+            let (conn, _dir, git) = world();
+            let http = http();
+            let got = pull_requests_for(
+                &conn,
+                &git,
+                &MemorySecretStore::with("gho_x"),
+                &settings(Some("octocat")),
+                &http,
+                &PullCache::default(),
+                &Filter::default(),
+                false,
+                NOW,
+            )
+            .unwrap();
+            assert_eq!((got.pulls.len(), got.authenticated), (2, true));
+            assert_eq!(got.pulls[0].project, "hello");
+            assert!(http.requests()[0]
+                .headers
+                .contains(&("Authorization", "Bearer gho_x".to_string())));
+        }
+
+        #[test]
+        fn sin_cuenta_o_sin_token_pide_de_forma_anonima() {
+            for (user, store) in [
+                (None, MemorySecretStore::with("gho_x")),
+                (Some("octocat"), MemorySecretStore::default()),
+            ] {
+                let (conn, _dir, git) = world();
+                let http = http();
+                let got = pull_requests_for(
+                    &conn,
+                    &git,
+                    &store,
+                    &settings(user),
+                    &http,
+                    &PullCache::default(),
+                    &Filter::default(),
+                    false,
+                    NOW,
+                )
+                .unwrap();
+                assert!(!got.authenticated);
+                assert_eq!(got.pulls.len(), 2);
+                assert!(http.requests()[0]
+                    .headers
+                    .iter()
+                    .all(|(k, _)| *k != "Authorization"));
+            }
+        }
+
+        #[test]
+        fn el_detalle_valida_owner_y_repo_antes_de_pedir() {
+            let http = FakeGithubHttp::default();
+            let got = pull_detail_for(
+                &MemorySecretStore::with("gho_x"),
+                &settings(Some("octocat")),
+                &http,
+                &PullCache::default(),
+                "../x",
+                "hello",
+                1,
+                false,
+                NOW,
+            );
+            assert_eq!(got, Err("not_found".to_string()));
+            assert!(http.requests().is_empty());
+        }
+
+        #[test]
+        fn el_detalle_devuelve_el_codigo_de_error() {
+            let got = pull_detail_for(
+                &MemorySecretStore::with("gho_x"),
+                &settings(Some("octocat")),
+                &FakeGithubHttp::default(),
+                &PullCache::default(),
+                "octo",
+                "hello",
+                12,
+                false,
+                NOW,
+            );
+            assert_eq!(got, Err("offline".to_string()));
+        }
     }
 
     #[test]
@@ -1398,6 +1729,30 @@ mod tests {
         assert_eq!(saved.github_token, None);
         assert_eq!(saved.github_user.as_deref(), Some("octocat"));
         assert_eq!(saved.github_emails, vec!["yo@x.com".to_string()]);
+    }
+
+    #[test]
+    fn guardar_desde_la_interfaz_no_cambia_las_fusiones_de_proyectos() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let merge = crate::project_merge::ProjectMerge {
+            from: "/b".into(),
+            from_name: "b".into(),
+            into: "/a".into(),
+            into_name: "a".into(),
+        };
+        let merged = Settings {
+            project_merges: vec![merge.clone()],
+            ..Settings::default()
+        };
+        settings::save_to(&path, &merged).unwrap();
+        let intruder = serde_json::from_value(serde_json::json!({
+            "language": "fr", "projectMerges": []
+        }))
+        .unwrap();
+        let (_, saved) = save_from_interface(&path, intruder).unwrap();
+        assert_eq!(saved.language, "fr");
+        assert_eq!(saved.project_merges, vec![merge]);
     }
 
     #[test]

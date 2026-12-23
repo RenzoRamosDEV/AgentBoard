@@ -14,10 +14,10 @@ y su gráfico, y una vista ampliada al pulsarlo. Todo respeta los filtros activo
 | **Daily Activity** | Cuánto se gasta cada día. |
 | **By Agent** | Qué agente se usa más y cuánto cuesta cada uno. |
 | **By Project** | Coste por proyecto (y por rama al elegir un proyecto), con el *overhead* de contexto. |
-| **Proyectos** | Una fila por proyecto (agrupando worktrees): agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste, con búsqueda y vistas rápidas. Su detalle muestra el coste acumulado por día, actividades, modelos, ramas, latencia de herramientas y sus sesiones; cada sesión abre su propio detalle (coste acumulado con las compactaciones, turnos y latencia). |
+| **Proyectos** | Una fila por proyecto (agrupando worktrees): agentes, ramas, modelo principal, sesiones, tiempo activo, turnos, compactaciones y coste, con búsqueda y vistas rápidas. Su detalle muestra el coste acumulado por día, actividades, modelos, ramas, latencia de herramientas y sus sesiones; cada sesión abre su propio detalle (coste acumulado con las compactaciones, turnos y latencia). **Fusionar proyectos** junta en un proyecto principal los que en realidad son el mismo (worktrees de otras herramientas): elige el principal y los demás, con vista previa de sesiones y coste, y confirma; desde entonces todo lo suyo cuenta en el principal en todas las vistas y filtros. Las fusiones se guardan en los ajustes (los logs no se tocan) y «Separar» deshace cada una. |
 | **By Activity** | Reparto por tipo de actividad: coding, testing, debugging, exploración, conversación, etc. |
 | **By Model** | Coste, cache hit y llamadas por modelo. |
-| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits de la cuenta de GitHub conectada (por los emails de la cuenta; sin cuenta pide conectarla) y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, tabla de ramas y los 50 últimos commits con el coste de las llamadas de su rama desde el commit anterior. |
+| **Git** | Cuánto cuesta en IA cada rama y cada commit de los repos locales de los proyectos: commits de la cuenta de GitHub conectada (por los emails de la cuenta; sin cuenta pide conectarla) y su media diaria, ramas activas, fusionadas (ancestro de la rama por defecto) y abandonadas (sin commits en 30 días), coste por commit y por rama fusionada, serie diaria de commits y coste, y las pull requests abiertas (de cualquier autor) de los repos de GitHub de los proyectos: título, proyecto, repo y número, autor, fecha de creación (la que filtra el periodo) y «Mergear», que la abre en GitHub. Cada una abre su detalle: estado, autor, ramas, fechas, etiquetas, descripción en Markdown, conversación y comentarios de revisión, y los archivos cambiados con su diff plegable (los muy grandes se recortan y enlazan a GitHub). |
 | **Tools** | Uso y porcentaje de error por herramienta nativa. |
 | **Shell Commands** | Comandos de shell más ejecutados. |
 | **Skills & Agents** | Skills y subagentes invocados. |
@@ -31,31 +31,6 @@ Junto al gasto diario, la portada muestra siempre lo de hoy (sea cual sea el per
 filtros de agentes y proyectos): el gasto desde las 00:00 y su variación frente a ayer hasta la
 misma hora, el ritmo de la última hora, el gasto por hora y la sesión activa (o la última de
 hoy) con enlace a su detalle. Se actualiza con cada relectura de los logs.
-
-## Avisos para agentes (MCP)
-
-La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave al menos
-(importante, aviso, información y lo que va bien), con su texto en español:
-
-| Aviso | Salta cuando |
-| --- | --- |
-| Compactaciones | Hay sesiones con 3 o más compactaciones de contexto |
-| Modelo caro en tareas sencillas | Opus o Fable en exploración/conversación, con ahorro estimado > 1 USD usando Sonnet 5 |
-| Herramienta que falla | ≥ 20 usos y > 10 % de error |
-| Servidor MCP que falla | ≥ 10 usos y > 10 % de error |
-| Comando que falla | ≥ 5 errores y ≥ 5 % (sin contar auxiliares como `echo`, `cd` o `grep`) |
-| Modelos sin precio | Algún modelo del periodo no tiene precio |
-| Cache hit bajo | Un modelo con ≥ 100 llamadas por debajo del 70 % |
-| 1-shot bajo / bueno | < 80 % o ≥ 95 %, con ≥ 20 turnos con ediciones |
-| Concentración | Un proyecto con ≥ 50 % del gasto, o un modelo con ≥ 70 % |
-| Sesión más cara | Supone ≥ 20 % del gasto o más de 5 USD |
-| Subagentes | Suman ≥ 20 % del gasto |
-| Ritmo alto | La última hora cuesta más del doble de la media por hora activa |
-| Fuera de horario | ≥ 30 % del gasto antes de las 9 o desde las 19 h |
-| Pico de gasto | Un día > 2× la media y > media + 2σ (con ≥ 5 días de actividad) |
-| Caída del cache hit / coste por sesión al alza | Frente al periodo anterior: > 3 puntos / > 30 % |
-| Agentes sin uso | Instalados pero sin llamadas en el periodo |
-| Ahorro por caché | La caché ahorró más de lo que se gastó |
 
 ## Métricas destacadas
 
@@ -80,7 +55,7 @@ La herramienta MCP `get_insights` calcula avisos sobre el filtro, del más grave
 - **Catálogo de precios.** Los precios salen del catálogo público de LiteLLM: la app lo descarga
   en segundo plano como mucho una vez cada 24 h (o al pulsar «Actualizar precios»), lo guarda en
   `pricing-cache.json` y, sin red, usa la última caché o el catálogo integrado. Un catálogo nuevo
-  recalcula los costes al momento; el servidor MCP usa la misma caché sin descargar nada.
+  recalcula los costes al momento.
 - **Cuenta de GitHub.** <a id="cuenta-de-github"></a>En Ajustes → Cuenta de GitHub,
   «Conectar con GitHub» inicia el OAuth *Device Flow*: la app muestra un código («Copiar»,
   «Abrir GitHub» y una cuenta atrás hasta que caduca), lo escribes en
@@ -143,4 +118,6 @@ subcomandos de lectura (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `mer
 repos, sin pedir credenciales ni abrir consolas, y con 10 s como máximo por invocación. Solo se
 leen las carpetas `repo_root` de los proyectos que existen como directorio; un repo que vence el
 plazo o da error se omite (y se avisa) sin afectar al resto, y sin git instalado el apartado lo
-indica.
+indica. Las pull requests salen del remoto `origin` de cada carpeta raíz (solo los de
+`github.com`, en https o ssh) y se piden a la API REST de GitHub con el token de la cuenta
+conectada, o sin él si no hay cuenta (entonces solo se ven las de repos públicos).

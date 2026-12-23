@@ -6,7 +6,7 @@ import { NAV_GROUPS } from "../../lib/nav";
 describe("registro de pantallas", () => {
   it("una entrada por cada pantalla de la navegación y los dos detalles", () => {
     expect(Object.keys(SCREENS).sort()).toEqual(NAV_GROUPS.flatMap((g) => g.items.map((i) => i.id)).sort());
-    expect(Object.keys(DETAILS).sort()).toEqual(["project", "session"]);
+    expect(Object.keys(DETAILS).sort()).toEqual(["project", "pull", "session"]);
   });
 
   it("el Resumen se carga de entrada y el resto bajo demanda", () => {

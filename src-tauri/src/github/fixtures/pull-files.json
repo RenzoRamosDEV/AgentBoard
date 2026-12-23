@@ -1,0 +1,19 @@
+[
+  {
+    "sha": "1",
+    "filename": "src/theme.ts",
+    "status": "modified",
+    "additions": 10,
+    "deletions": 2,
+    "changes": 12,
+    "patch": "@@ -1,2 +1,10 @@\n-const a = 1;\n+const a = 2;"
+  },
+  {
+    "sha": "2",
+    "filename": "assets/logo.png",
+    "status": "added",
+    "additions": 0,
+    "deletions": 0,
+    "changes": 0
+  }
+]

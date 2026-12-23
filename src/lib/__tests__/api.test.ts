@@ -72,4 +72,20 @@ describe("cuenta de GitHub", () => {
       { cmd: "github_open", args: { target: "revoke" } },
     ]);
   });
+
+  it("pull requests: lista, detalle y abrir en GitHub", async () => {
+    const calls = fakeIpc(() => null);
+    await api.pullRequests({ from: 1 });
+    await api.pullRequests({}, true);
+    await api.pullRequestDetail("octo", "hello", 12);
+    await api.pullRequestDetail("octo", "hello", 12, true);
+    await api.openPullRequest("octo", "hello", 12);
+    expect(calls).toEqual([
+      { cmd: "get_pull_requests", args: { filter: { from: 1 }, force: false } },
+      { cmd: "get_pull_requests", args: { filter: {}, force: true } },
+      { cmd: "get_pull_request_detail", args: { owner: "octo", repo: "hello", number: 12, force: false } },
+      { cmd: "get_pull_request_detail", args: { owner: "octo", repo: "hello", number: 12, force: true } },
+      { cmd: "github_open", args: { target: "pull:octo/hello/12" } },
+    ]);
+  });
 });

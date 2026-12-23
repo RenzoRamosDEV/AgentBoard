@@ -194,8 +194,6 @@ textarea.input { max-width: 100%; resize: vertical; }
 .card-subtitle { margin: 2px 0 0; font-size: var(--fs-label); color: var(--text-label); }
 .card-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .card-danger { --card-edge: var(--error); }
-/* Solo la tarjeta del gasto principal lleva el borde de acento: el ámbar señala dinero. */
-.kpi-money { --card-edge: var(--accent); }
 
 .empty-state, .error-state {
   display: flex;
@@ -218,6 +216,7 @@ textarea.input { max-width: 100%; resize: vertical; }
   border-radius: var(--radius-card);
   background: var(--surface-1);
   border: 1px solid transparent;
+  --card-edge: var(--accent);
 }
 .kpi-label { font-size: var(--fs-label); color: var(--text-label); }
 .kpi-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -351,6 +350,9 @@ textarea.input { max-width: 100%; resize: vertical; }
 .table tbody th { font-weight: 400; color: var(--text-primary); }
 .table tbody td { color: var(--text-secondary); }
 .table .num { text-align: right; }
+.table-fixed { table-layout: fixed; }
+.table-fixed th, .table-fixed td { overflow: hidden; text-overflow: ellipsis; }
+.table-fixed thead th { white-space: normal; }
 .table tbody tr:hover th, .table tbody tr:hover td { background: var(--surface-2); }
 .table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: none; }
 .table tfoot td { border-top: 1px solid var(--border); border-bottom: none; color: var(--text-primary); font-weight: 600; }
@@ -408,16 +410,6 @@ textarea.input { max-width: 100%; resize: vertical; }
 .hbar-track { height: 8px; border-radius: var(--radius-pill); background: var(--surface-2); overflow: hidden; }
 .hbar-fill { display: block; height: 100%; border-radius: inherit; }
 .hbar-text { color: var(--text-primary); font-weight: 500; }
-
-.heatmap-wrap { display: flex; flex-direction: column; gap: 8px; }
-.heatmap-scroll { overflow-x: auto; }
-.heatmap { display: flex; flex-direction: column; gap: 3px; width: max-content; }
-.heat-ticks { display: grid; gap: 3px; height: 14px; font-size: 11px; line-height: 14px; color: var(--text-muted); }
-.heat-ticks span { white-space: nowrap; }
-.heat-row { display: grid; gap: 3px; align-items: center; }
-.heat-label { font-size: var(--fs-label); color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.heat-cell { width: 12px; height: 12px; border-radius: var(--radius-xs); }
-.heat-foot { display: flex; justify-content: flex-end; font-size: var(--fs-label); color: var(--text-label); }
 
 /* Celdas fluidas entre 6 px (si no caben, scroll) y 11 px: 14 px de días + 8 o 13 px por semana. */
 .calendar { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: calc(14px + var(--weeks) * 13px); }
@@ -534,6 +526,18 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .menu-search { width: 100%; height: 34px; margin-bottom: 4px; }
 .menu-all { width: 100%; margin-top: 4px; justify-content: flex-start; }
 
+/* Fusionar proyectos */
+.merge-group { border: 0; padding: 0; margin: 0 0 12px; min-width: 0; }
+.merge-group legend { padding: 0; margin-bottom: 6px; font-size: var(--fs-label); color: var(--text-label); }
+.merge-group .input { width: 100%; height: 32px; margin-bottom: 4px; }
+.merge-list { max-height: 180px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius-nav); padding: 2px; }
+.merge-option { height: auto; min-height: 34px; padding: 4px 8px; }
+.merge-option-text { display: flex; flex-direction: column; min-width: 0; }
+.merge-option-text .muted { font-size: var(--fs-label); }
+.dialog p.merge-preview { color: var(--text-primary); }
+.merge-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.merge-item { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; font-size: var(--fs-small); }
+
 .palette {
   width: min(620px, calc(100vw - 48px));
   border-radius: 14px;
@@ -620,7 +624,34 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .session-head h1 { margin: 0; font-size: 22px; font-weight: 600; }
 .session-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .warn-text { color: var(--warning); cursor: help; }
-.commit-subject { display: inline-block; max-width: 360px; vertical-align: bottom; }
+/* Git · pull requests */
+.pr-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); max-width: 520px; }
+.pr-title > .ellipsis { flex: 1 1 100%; }
+.pr-title > .faint { font-size: var(--fs-small); }
+.pr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.pr-dates { display: grid; grid-template-columns: auto 1fr; gap: var(--space-1) var(--space-3); margin: 0; font-size: var(--fs-small); color: var(--text-muted); }
+.pr-dates dd { margin: 0; color: var(--text-secondary); }
+.pr-comment { padding: var(--space-3) 0; border-top: 1px solid var(--border); }
+.pr-comment:first-child { border-top: 0; padding-top: 0; }
+.pr-comment > header { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
+.pr-counts { display: inline-flex; gap: var(--space-1); font-size: var(--fs-small); }
+.diff-add-count { color: var(--success); }
+.diff-del-count { color: var(--error); }
+.pr-file { border-top: 1px solid var(--border); }
+.pr-file > summary { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; cursor: pointer; }
+.pr-file > summary > .mono { flex: 1; }
+.diff { margin: 0 0 var(--space-3); padding: var(--space-2) 0; max-height: 480px; overflow: auto; background: var(--surface-2); border-radius: var(--radius-control); font: var(--fs-small) / 1.5 var(--font-mono); }
+.diff > div { padding: 0 var(--space-3); white-space: pre; }
+.diff-add { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+.diff-del { color: var(--error); background: color-mix(in srgb, var(--error) 10%, transparent); }
+.diff-hunk { color: var(--info); }
+.markdown { overflow-wrap: anywhere; }
+.markdown > :first-child { margin-top: 0; }
+.markdown > :last-child { margin-bottom: 0; }
+.markdown pre { padding: var(--space-3); overflow: auto; background: var(--surface-2); border-radius: var(--radius-control); }
+.markdown code { font-family: var(--font-mono); font-size: 0.92em; }
+.markdown blockquote { margin: 0; padding-left: var(--space-3); border-left: 3px solid var(--border-strong); color: var(--text-secondary); }
+.md-link { color: var(--accent); text-decoration: underline; cursor: help; }
 .tool-list { list-style: none; margin: 0; padding: 4px 0 4px 32px; display: grid; gap: 8px; font-size: var(--fs-small); max-width: 640px; }
 .tool-list li { display: grid; grid-template-columns: 220px 1fr 70px; align-items: center; gap: 12px; }
 .tool-list li > :last-child { text-align: right; font-variant-numeric: tabular-nums; }
@@ -722,3 +753,25 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .with-icon { display: inline-flex; align-items: center; gap: 8px; }
 .empty-title.with-icon { justify-content: center; }
 .gh-user-code { font-size: 1.75rem; font-weight: 600; letter-spacing: 0.12em; }
+
+/* ---------- Barras de desplazamiento ---------- */
+/* Una línea fina con el acento, solo mientras se desplaza (`data-scrolling`, ver lib/scrollActivity.ts).
+   Sin transición: los pseudo-elementos webkit no la animan de forma fiable. */
+
+*::-webkit-scrollbar { width: 6px; height: 6px; background: transparent; }
+*::-webkit-scrollbar-button { display: none; }
+*::-webkit-scrollbar-track { background: transparent; }
+*::-webkit-scrollbar-corner { background: transparent; }
+*::-webkit-scrollbar-thumb {
+  background-color: transparent;
+  border: 1.5px solid transparent;
+  background-clip: padding-box;
+  border-radius: var(--radius-pill);
+}
+[data-scrolling]::-webkit-scrollbar-thumb { background-color: var(--accent-line); }
+
+/* En Chromium ≥121 las propiedades estándar desactivan las webkit: solo para motores sin ellas. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+  [data-scrolling] { scrollbar-color: var(--accent-line) transparent; }
+}

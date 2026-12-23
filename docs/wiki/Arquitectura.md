@@ -31,8 +31,7 @@ binario nativo para Linux, Windows y macOS.
   rastrearse y sus filas se quedan; uno sustituido o encogido se desvincula de sus sesiones y se
   relee de cero, y lo nuevo se suma por id sin duplicar. Desactivar la opción no borra lo
   conservado; «Reconstruir caché» sí. El hilo de ingesta recibe la política al arrancar y al
-  guardar los ajustes (`IngestHandle::set_retention`). El servidor MCP lee los logs a memoria al
-  arrancar, así que no ve lo conservado.
+  guardar los ajustes (`IngestHandle::set_retention`).
 - **Providers.** Cada agente es un módulo en `providers/` que implementa el trait `Provider`:
   detecta si el agente está instalado, dice dónde están sus logs y parsea sus registros a unos
   tipos comunes (sesiones, llamadas, turnos, usos de herramienta). Las fuentes pueden ser JSONL
@@ -57,11 +56,13 @@ binario nativo para Linux, Windows y macOS.
   blanca de subcomandos de lectura y 10 s de plazo con `kill` al vencer), y un `FakeGit` para las
   pruebas. `git/repo.rs` lee cada repo (rama por defecto, ramas locales, commits del periodo y su
   rama con `name-rev` por lotes de 200, ramas fusionadas con `for-each-ref --merged`) y
-  `git/report.rs` calcula en memoria la tabla de ramas, los KPIs, la serie diaria y el coste de
-  los últimos commits. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
+  `git/report.rs` calcula en memoria los KPIs (commits, estado de las ramas con commits propios
+  y coste medio por commit) y la serie diaria. `git/origins.rs` lee el remoto `origin` de cada
+  carpeta raíz de los proyectos del filtro para saber de qué repo de GitHub pedir las pull
+  requests. `git::overview(conn, git, filtro, emails, tz, now)` recibe la CLI, los
   emails de la cuenta de GitHub (solo cuenta esos commits; sin emails no lanza git) y el reloj, así
   que se prueba sin procesos ni repos reales. Los repos se agrupan por su carpeta raíz
-  (`rev-parse --show-toplevel`), que les da nombre. El comando no usa la caché de resultados: el estado
+  (`rev-parse --show-toplevel`). El comando no usa la caché de resultados: el estado
   de los repos cambia sin que cambie la base.
 - **GitHub (`github/`).** También *Ports and Adapters*: el puerto `GithubHttp` (`get`,
   `post_json`, `get_bytes`) tiene un adaptador real, `ReqwestGithubHttp` (8 s de plazo, sin
@@ -76,6 +77,12 @@ binario nativo para Linux, Windows y macOS.
   GraphQL, `calendar.rs` normaliza los días y calcula rachas,
   `avatar.rs` valida y codifica el avatar como data URL, y `cache.rs` define el puerto
   `ProfileCache` con `DiskCache` (`github-cache.json`, escritura atómica) y `MemoryCache`.
+  `remote.rs` saca `owner/repo` de la URL del remoto (https, ssh o `git://`, solo `github.com`,
+  con owner y nombre validados) y `pulls.rs` pide las pull requests abiertas (paginadas de 100 en
+  100, hasta 10 páginas) y el detalle de una (la PR, sus comentarios, sus comentarios de revisión y
+  sus archivos, con los parches recortados a 20 000 bytes), con una caché en memoria de 5 minutos
+  que sirve la última copia, marcada `stale`, si GitHub no responde. El botón «Mergear» abre
+  `https://github.com/{owner}/{repo}/pull/{n}` con `github_open`, que valida el destino.
   `github::profile(http, cache, cuenta, force, now)` aplica la caché de 1 h y sirve la
   copia antigua sin red, así que se prueba sin red ni reloj reales.
 - **Vigilante en vivo.** `watcher.rs` usa el crate `notify` para observar las carpetas de logs.
@@ -102,8 +109,7 @@ binario nativo para Linux, Windows y macOS.
   `AGENTBOARD_LOG=debug` o `AGENTBOARD_LOG=agentboard_lib::ingest=debug`) se activan los spans
   del escaneo, la ingesta por archivo, la transacción de inserción, los comandos, las consultas
   y la emisión de `ingest://done` y `data:changed`, cada uno con su duración (`time.busy`). Un valor no válido
-  se ignora (queda `warn`). Las trazas van siempre a stderr, nunca a stdout (el servidor MCP
-  usa stdout para JSON-RPC).
+  se ignora (queda `warn`). Las trazas van siempre a stderr, nunca a stdout.
 
 ## Hilos y canales de la ingesta
 
@@ -179,7 +185,7 @@ especificación en `openspec/` antes de implementarse, y se archiva al completar
 
 ## Integración continua y distribución
 
-- Cada Pull Request compila y prueba la app y el servidor MCP en **Linux, Windows y macOS**
+- Cada Pull Request compila y prueba la app en **Linux, Windows y macOS**
   (matriz en GitHub Actions), además de comprobar formato, clippy, tipos y tests.
 - El job `bench` (solo Linux, `ubuntu-22.04`) genera el fixture sintético de 50 MB, ejecuta los
   benchmarks criterion con el perfil `bench-fast` y compara la mediana de cada uno con la línea
@@ -187,5 +193,4 @@ especificación en `openspec/` antes de implementarse, y se archiva al completar
   más de un 20 % o si falta alguno. Cada ejecución publica la línea base candidata como artefacto
   `perf-baseline` (ver «Benchmarks en CI y línea base» en `CONTRIBUTING.md`).
 - Un tag `v*` dispara el workflow de release, que empaqueta los instaladores de cada sistema
-  (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`, cada uno con el
-  servidor MCP dentro, y publica además el binario del MCP suelto.
+  (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`.

@@ -14,12 +14,14 @@ setLang("es");
 
 /** Pantallas falsas: muestran su id y exponen la navegación. */
 const Fake = (id: string) =>
-  function FakeScreen({ nav, projectKey, sessionId, saveSettings }: ScreenProps) {
+  function FakeScreen({ nav, projectKey, sessionId, pull, saveSettings }: ScreenProps) {
     return (
       <div data-testid="screen">
         {id}
         {projectKey && ` p=${projectKey}`}
         {sessionId && ` s=${sessionId}`}
+        {pull && ` pr=${pull.owner}/${pull.repo}#${pull.number}`}
+        <button onClick={() => nav.openPullRequest({ owner: "octo", repo: "hello", number: 12, title: "feat: modo oscuro" })}>abrir PR</button>
         <button onClick={() => nav.openProject("C:/src/agentboard", "agentboard")}>abrir proyecto</button>
         <button onClick={() => nav.openSession("abcdef123456")}>abrir sesión</button>
         <button onClick={() => nav.openSettings("presupuesto")}>ir al presupuesto</button>
@@ -30,7 +32,7 @@ const Fake = (id: string) =>
   };
 const ids: ScreenId[] = ["overview", "daily", "agent", "model", "projects", "activity", "git", "tools", "shell", "skills", "mcp", "agentTypes", "pricing", "settings"];
 const screens = Object.fromEntries(ids.map((id) => [id, Fake(id)])) as Record<ScreenId, ComponentType<ScreenProps>>;
-const details = { project: Fake("project"), session: Fake("session") };
+const details = { project: Fake("project"), session: Fake("session"), pull: Fake("pull") };
 
 function fakeListen() {
   const handlers = new Map<string, (e: { payload: unknown }) => void>();
@@ -116,6 +118,17 @@ describe("App", () => {
     expect((await screen.findByTestId("screen")).textContent).toContain("project p=C:/src/agentboard");
     fireEvent.click(migas().getByRole("button", { name: "Proyectos" }));
     expect((await screen.findByTestId("screen")).textContent).toMatch(/^projects/);
+  });
+
+  it("detalle de una pull request con migas que vuelven a Git", async () => {
+    const { storage } = mount(memStorage({ language: "es" }));
+    fireEvent.click(await screen.findByRole("button", { name: "abrir PR" }));
+    expect((await screen.findByTestId("screen")).textContent).toContain("pull pr=octo/hello#12");
+    expect(screen.getByRole("navigation", { name: "Migas" }).textContent).toBe("Git›#12 feat: modo oscuro");
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Migas" })).getByRole("button", { name: "Git" }));
+    expect((await screen.findByTestId("screen")).textContent).toMatch(/^git/);
+    expect(screen.queryByRole("navigation", { name: "Migas" })).toBeNull();
+    expect(storage.m.get("agentboard.screen")).toBe("git");
   });
 
   it("aplica el acento de los ajustes desde el primer pintado", () => {

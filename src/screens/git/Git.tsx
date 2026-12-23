@@ -1,58 +1,25 @@
 import { useEffect, useMemo, useRef } from "react";
-import { api, type BranchStatus, type GitBranchRow, type GitCommitRow, type GitOverview } from "../../lib/api";
+import { api, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
-import { msg, t, tn } from "../../lib/i18n";
+import { t, tn } from "../../lib/i18n";
 import { filterKey, retryQuery, useQuery } from "../../lib/query";
 import { lastGitKey, loadLastGit, saveLastGit } from "../../lib/lastGit";
 import { buckets } from "../../lib/series";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
-import { Chip, Kpi, type Tone } from "../../components/controls";
-import { DataTable, type Column } from "../../components/table";
+import { Kpi } from "../../components/controls";
 import { DualAxis } from "../../components/charts";
 import { GithubMark } from "../../components/GithubMark";
 import { useGithubAccount } from "../../lib/githubAccount";
-import type { ScreenProps } from "../../app/App";
+import type { Nav, ScreenProps } from "../../app/App";
 import { periodText, ScreenHeader } from "../common";
-
-const STATUS: Record<BranchStatus, { label: string; tone: Tone }> = {
-  active: { label: msg("Activa"), tone: "info" },
-  merged: { label: msg("Fusionada"), tone: "success" },
-  abandoned: { label: msg("Abandonada"), tone: "neutral" },
-};
+import { PullRequests } from "./PullRequests";
 
 /** Pasadas extra y espera entre ellas para completar los repos que el plazo dejó sin leer. */
 const MAX_PASSES = 20;
 const PASS_DELAY_MS = 1500;
 
 const usdOrDash = (x: number | null) => (x === null ? "—" : fmt.usd(x));
-
-const branchColumns = (): Column<GitBranchRow>[] => [
-  { key: "project", label: t("Proyecto"), sortValue: (r) => r.project, render: (r) => r.project },
-  { key: "branch", label: t("Rama"), sortValue: (r) => r.branch, render: (r) => <span className="mono">{r.branch}</span> },
-  { key: "commits", label: t("Commits"), align: "right", sortValue: (r) => r.commits, render: (r) => fmt.int(r.commits) },
-  { key: "cost", label: t("Coste en IA"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
-  { key: "sessions", label: t("Sesiones"), align: "right", sortValue: (r) => r.sessions, render: (r) => fmt.int(r.sessions) },
-  { key: "last", label: t("Última actividad"), align: "right", sortValue: (r) => r.lastTs, render: (r) => fmt.day(r.lastTs) },
-  { key: "status", label: t("Estado"), sortValue: (r) => r.status, render: (r) => <Chip tone={STATUS[r.status].tone}>{t(STATUS[r.status].label)}</Chip> },
-];
-
-const commitColumns = (now: number): Column<GitCommitRow>[] => [
-  { key: "hash", label: t("Commit"), render: (r) => <span className="mono">{r.shortHash}</span> },
-  {
-    key: "subject",
-    label: t("Mensaje"),
-    render: (r) => (
-      <span className="ellipsis commit-subject" title={r.subject}>
-        {r.subject}
-      </span>
-    ),
-  },
-  { key: "branch", label: t("Rama"), render: (r) => <span className="mono">{r.branch ?? "—"}</span> },
-  { key: "project", label: t("Proyecto"), render: (r) => r.project },
-  { key: "date", label: t("Fecha"), align: "right", render: (r) => fmt.commitDate(r.ts, now) },
-  { key: "cost", label: t("Coste en IA"), align: "right", render: (r) => (r.costUsd === null ? <span className="faint">{t("sin sesiones")}</span> : <span className="cost">{fmt.usd(r.costUsd)}</span>) },
-];
 
 function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: number } }) {
   const starts = buckets(range, "day", g.daily.map((d) => d.ts), Date.now());
@@ -86,17 +53,11 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
           </span>
         </div>
       </Card>
-      <Card title={t("Ramas")}>
-        <DataTable rows={g.branches} columns={branchColumns()} rowKey={(r) => `${r.projectKey}|${r.branch}`} defaultSort={{ key: "last", desc: true }} minWidth={900} />
-      </Card>
-      <Card title={t("Últimos commits")}>
-        <DataTable rows={g.commitsLatest} columns={commitColumns(Date.now())} rowKey={(r) => r.hash} minWidth={900} />
-      </Card>
     </>
   );
 }
 
-function GitData() {
+function GitData({ nav }: { nav: Nav }) {
   const { filter, period } = useFilter();
   const key = filterKey(filter);
   const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter));
@@ -177,6 +138,7 @@ function GitData() {
       ) : (
         <Content g={g} range={filter} />
       )}
+      <PullRequests nav={nav} />
     </>
   );
 }
@@ -204,5 +166,5 @@ export function Git({ nav }: ScreenProps) {
         </Card>
       </>
     );
-  return <GitData />;
+  return <GitData nav={nav} />;
 }

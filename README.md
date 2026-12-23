@@ -18,7 +18,6 @@ máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuar
 ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)
 ![Vite](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-cach%C3%A9%20local-003B57?logo=sqlite&logoColor=white)
-![MCP](https://img.shields.io/badge/MCP-24%20herramientas-000000)
 ![CI](https://github.com/RenzoRamosDEV/AgentBoard/actions/workflows/ci.yml/badge.svg)
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 
@@ -57,8 +56,6 @@ ocurre en la máquina:
 - **Ver en qué se trabaja** — el reparto por actividad (coding, testing, debugging…), por
   proyecto y por rama de git.
 - **Detectar fricción** — qué herramientas y comandos fallan más.
-- **Consultarlo desde otro agente** — vía un servidor MCP, un agente puede preguntar estos datos
-  en medio de una conversación.
 
 ---
 
@@ -93,7 +90,7 @@ con su tabla y su gráfico.
 | | 🤖 By Agent | Qué agente se usa más y cuánto cuesta cada uno |
 | | 📁 By Project | Coste por proyecto (y por rama al elegir uno), con el *overhead* de contexto |
 | | 🧠 By Model | Coste, cache hit y llamadas por modelo |
-| | 🌿 Git | Coste en IA por rama y por commit de los repos locales: ramas activas, fusionadas y abandonadas, commits por día y coste de los últimos commits |
+| | 🌿 Git | Commits y coste en IA de los repos locales (ramas activas, fusionadas y abandonadas, commits por día, coste medio por commit) y las pull requests abiertas de sus repos de GitHub, con su detalle (descripción, conversación y diff) y el botón «Mergear», que las abre en GitHub |
 | **Trabajo** | 🧾 Proyectos | Cada proyecto con sus agentes, ramas, sesiones, tiempo activo, compactaciones y coste |
 | | 🧭 By Activity | Coding, testing, debugging, exploración, conversación… y el porcentaje *1-shot* |
 | **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
@@ -117,6 +114,12 @@ El detalle de un proyecto reúne su coste acumulado por día, actividades, model
 por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a llamada con las
 **compactaciones de contexto** marcadas, cada turno con su actividad y coste, y la latencia
 **p50 / p95** de cada herramienta.
+
+Las carpetas de un mismo repo se agrupan solas (incluidos los worktrees de `.claude/worktrees/`).
+Si un worktree de otra herramienta (Orca, `../repo-feature`…) sale como proyecto aparte,
+**Fusionar proyectos** (en Proyectos) lo cuenta como parte de un proyecto principal en todas las
+vistas, filtros y exportaciones. La fusión vive en los ajustes de AgentBoard: los logs de los
+agentes no se tocan y cada fusión se deshace con **Separar**.
 
 ### Precios y presupuestos
 
@@ -149,7 +152,6 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 | Base de datos | **SQLite (rusqlite)** | Caché local reconstruible (o solo en memoria), agregados diarios y consultas SQL |
 | Interfaz | **React + TypeScript + Vite** | Panel, tablas y gráficos hechos a medida |
 | En vivo | **notify** | Vigila las carpetas de logs y relee al vuelo |
-| Integración | **Model Context Protocol** | Expone los datos a cualquier agente compatible |
 | Especificación | **OpenSpec** | Cada cambio se describe antes de implementarse (`openspec/`) |
 
 ---
@@ -157,12 +159,12 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 ## Cómo está montado
 
 ```
-┌──────────────────────────┐        ┌──────────────────────────┐
-│  Interfaz (React + TS)   │        │  Agente de IA            │
-│  panel, tablas, gráficos │        │  (Claude Code, Codex…)   │
-└────────────┬─────────────┘        └────────────┬─────────────┘
-             │ comandos Tauri                     │ MCP (stdio)
-             ▼                                     ▼
+┌──────────────────────────┐
+│  Interfaz (React + TS)   │
+│  panel, tablas, gráficos │
+└────────────┬─────────────┘
+             │ comandos Tauri
+             ▼
         ┌─────────────────────────────────────────────────┐
         │  Núcleo en Rust                                  │
         │  providers · ingesta · consultas · precios       │
@@ -185,7 +187,6 @@ por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a lla
 - **Consultas** agregadas (SQL) que alimentan cada apartado, respetando el filtro común.
 - **Precios** por modelo del catálogo de LiteLLM (caché de 24 h o integrado) para calcular coste
   y ahorro por caché.
-- **Servidor MCP** aparte que reutiliza todo lo anterior.
 
 Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
@@ -212,6 +213,13 @@ lectura**: solo subcomandos de consulta (`rev-parse`, `symbolic-ref`, `for-each-
 por invocación (un repo que lo supera se omite y se avisa). Si git no está instalado, la sección
 lo indica. Solo cuenta los commits cuyo email de autor es uno de los emails verificados (o el
 `noreply`) de la cuenta de GitHub conectada; sin cuenta conectada pide conectarla y no lanza git.
+
+Sus **pull requests** son las abiertas (de cualquier autor) del repo de GitHub al que apunta el
+remoto `origin` de cada proyecto (`git config --get remote.origin.url`, en https o ssh; los
+remotos de otros hosts se omiten y un repo compartido por varios proyectos se pide una vez).
+Respetan el filtro de proyectos y el periodo, por su fecha de creación. «Mergear» no fusiona
+nada: abre la pull request en github.com, en el navegador. Los repos privados solo se ven si la
+cuenta conectada tiene acceso a ellos; si no, se avisa del repo que no se pudo consultar.
 
 ### La caché
 
@@ -248,6 +256,8 @@ escribe una contraseña ni un token a mano):
 | `GET https://api.github.com/user/emails` | Al conectar, para saber qué commits son tuyos | El token |
 | `POST https://api.github.com/graphql` | Al pedir el perfil: calendario de contribuciones | El token |
 | `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen de perfil (tamaño pequeño) | Nada más que la URL del avatar; nunca el token |
+| `GET https://api.github.com/repos/{owner}/{repo}/pulls?state=open` | Al abrir Git: pull requests abiertas de cada repo de los proyectos (páginas de 100, hasta 10) | El token, si hay cuenta conectada |
+| `GET https://api.github.com/repos/{owner}/{repo}/pulls/{n}`, `…/pulls/{n}/files`, `…/pulls/{n}/comments` y `…/issues/{n}/comments` | Al abrir el detalle de una pull request | El token, si hay cuenta conectada |
 
 - **Cuándo.** Al conectar la cuenta y al abrir el Resumen con la cuenta conectada, como mucho una
   vez por hora salvo al pulsar «Reintentar»; nunca en segundo plano.
@@ -261,57 +271,12 @@ escribe una contraseña ni un token a mano):
   sistema».
 - **Dónde se cachea.** El perfil, el calendario y el avatar (como data URL) se guardan en
   `github-cache.json`, en la carpeta de datos; con **«Solo memoria»** viven solo en memoria y el
-  archivo se borra. Sin red se muestra la última copia.
+  archivo se borra. Sin red se muestra la última copia. Las pull requests y su detalle se guardan
+  solo en memoria durante 5 minutos (cambiar de periodo no vuelve a pedirlas; «Reintentar» sí) y,
+  sin red o con el límite de GitHub agotado, se muestra la última copia.
 - **Cómo desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token
   del almacén, el login y los emails de los ajustes y la caché del perfil; después, **«Revocar el
   acceso en GitHub»** abre la página de GitHub donde se retira el permiso de la app.
-- El servidor MCP no expone el perfil de GitHub ni lee el token: para `get_git_overview` usa solo
-  los emails guardados en `settings.json`.
-
-## Servidor MCP
-
-`agentboard-mcp` expone los mismos datos a cualquier agente por Model Context Protocol (stdio),
-**sin necesitar la app abierta**. Responde a la negociación JSON-RPC de inmediato y carga los
-logs en memoria con la primera consulta de datos. Así un agente puede preguntar «¿cuánto llevo
-gastado este mes?» o «¿qué modelo me sale más caro?» durante una conversación.
-
-**Viene incluido en la app.** Al instalar AgentBoard, el servidor queda junto al ejecutable:
-
-| Sistema | Ruta del servidor MCP |
-| --- | --- |
-| Linux (`.deb` / `.rpm`) | `/usr/bin/agentboard-mcp` |
-| Windows (`.msi`) | `C:\Program Files\AgentBoard\agentboard-mcp.exe` |
-| Windows (`-setup.exe`) | `%LOCALAPPDATA%\AgentBoard\agentboard-mcp.exe` |
-| macOS | `/Applications/AgentBoard.app/Contents/MacOS/agentboard-mcp` |
-
-También se publica suelto en cada release (`AgentBoard-MCP_<versión>_<sistema>`), útil con el
-AppImage o si solo se quiere el MCP. Registro en Claude Code:
-
-```bash
-claude mcp add agentboard -- /usr/bin/agentboard-mcp
-```
-
-Ofrece **24 herramientas**:
-
-| Para | Herramientas |
-| --- | --- |
-| Resumen y series | `get_summary`, `get_daily`, `get_hourly`, `get_data_info` |
-| Actualización del historial | `refresh` |
-| Desgloses de coste | `get_cost_by_agent`, `get_cost_by_model`, `get_cost_by_project`, `get_cost_by_branch`, `get_activity`, `get_git_overview` |
-| Uso | `get_tools`, `get_shell_commands`, `get_skills`, `get_mcp_servers`, `get_agent_types` |
-| Proyectos y sesiones | `list_projects`, `get_projects`, `get_project_detail`, `get_sessions`, `get_session_detail` |
-| Agentes, precios y avisos | `list_agents`, `get_prices`, `get_insights` |
-
-`get_data_info` incluye `lastScanCompletedAt`, la fecha del último escaneo completado en
-milisegundos desde el epoch. `refresh` relee los cambios de forma incremental, con un mínimo
-de 30 segundos entre intentos. Si falla, las consultas siguen usando el historial anterior.
-
-`get_insights` devuelve avisos automáticos del periodo (compactaciones, un modelo caro en tareas
-sencillas, herramientas que fallan, picos de gasto, caída del cache hit…) y `get_git_overview`, el
-coste en IA por rama y por commit de los repos git locales (leídos en modo solo lectura). Casi todas admiten un
-filtro opcional de `period` (`today`, `7d`, `30d`, `60d`, `90d`, `all`), `agents`, `projects` y
-`no_project`. Es un servidor MCP estándar: sirve para Claude Code, Codex, Gemini, Cursor,
-OpenCode… Guía completa en la [wiki del MCP](docs/wiki/Servidor-MCP.md).
 
 ---
 
@@ -322,10 +287,9 @@ Descarga el instalador de tu sistema desde
 
 | Archivo | Qué es |
 | --- | --- |
-| `AgentBoard-App_<versión>_linux_…` (`.AppImage`, `.deb`, `.rpm`) | La app para Linux (incluye el MCP) |
-| `AgentBoard-App_<versión>_windows_…` (`.msi`, `-setup.exe`) | La app para Windows (incluye el MCP) |
-| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS universal (incluye el MCP) |
-| `AgentBoard-MCP_<versión>_<sistema>` | Solo el servidor MCP, para registrarlo en un agente |
+| `AgentBoard-App_<versión>_linux_…` (`.AppImage`, `.deb`, `.rpm`) | La app para Linux |
+| `AgentBoard-App_<versión>_windows_…` (`.msi`, `-setup.exe`) | La app para Windows |
+| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS universal |
 
 > [!NOTE]
 > Los binarios de Windows y macOS van sin firmar; la primera vez el sistema pedirá confirmación
@@ -345,11 +309,10 @@ npm run dev           # solo la interfaz en el navegador, con datos de ejemplo (
 npm test              # tests del frontend (vitest)
 ```
 
-Backend y servidor MCP:
+Backend:
 
 ```bash
 cargo test  --manifest-path src-tauri/Cargo.toml --workspace
-cargo build --manifest-path src-tauri/Cargo.toml -p agentboard-mcp
 ```
 
 Cada Pull Request compila y prueba en **Linux, Windows y macOS**, y compara los benchmarks con una

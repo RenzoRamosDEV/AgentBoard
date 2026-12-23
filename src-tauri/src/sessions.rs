@@ -949,16 +949,6 @@ pub fn session_turns(conn: &Connection, id: &str, page: &TurnPage) -> Result<Pag
     })
 }
 
-/// `true` si existe una sesión con ese id (para errores claros en el servidor MCP).
-pub fn exists(conn: &Connection, id: &str) -> Result<bool> {
-    Ok(conn
-        .query_row("SELECT 1 FROM sessions WHERE id = ?1", params![id], |_| {
-            Ok(())
-        })
-        .optional()?
-        .is_some())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1126,8 +1116,6 @@ mod tests {
         let conn = crate::db::open_in_memory().unwrap();
         testdata::seed(&conn);
         assert!(session_detail(&conn, "nada").is_err());
-        assert!(!exists(&conn, "nada").unwrap());
-        assert!(exists(&conn, "s1").unwrap());
     }
 
     #[test]

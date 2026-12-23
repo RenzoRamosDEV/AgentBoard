@@ -4,7 +4,6 @@
 use super::cli::{GitCli, GitError};
 use super::BranchStatus;
 use crate::queries::Filter;
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -12,8 +11,6 @@ const SEP: char = '\x1f';
 /// Hashes por invocación: acota la línea de órdenes (límite de Windows) y el número de procesos.
 pub(super) const BATCH: usize = 200;
 const ABANDONED_AFTER_MS: i64 = 30 * 86_400_000;
-/// Filas de `commitsLatest`.
-pub(super) const LATEST: usize = 15;
 pub(super) const IS_REPO: &[&str] = &["rev-parse", "--is-inside-work-tree", "--show-toplevel"];
 const ORIGIN_HEAD: &str = "refs/remotes/origin/HEAD";
 /// Ramas locales y `origin/HEAD` (con la rama a la que apunta) en un solo proceso.
@@ -25,12 +22,11 @@ pub(super) const REFS: &[&str] = &[
 ];
 pub(super) const CURRENT: &[&str] = &["rev-parse", "--abbrev-ref", "HEAD"];
 pub(super) const NAME_REV: &[&str] = &["name-rev", "--refs=refs/heads/*"];
-pub(super) const PARENTS: &[&str] = &["log", "--no-walk=unsorted", "--format=%H%x1f%ct"];
 const LOG: &[&str] = &[
     "log",
     "--branches",
     "--no-merges",
-    "--format=%H%x1f%ct%x1f%P%x1f%ae%x1f%s",
+    "--format=%H%x1f%ct%x1f%ae",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -45,9 +41,7 @@ pub(super) struct Commit {
     pub hash: String,
     /// Fecha de commit, epoch ms.
     pub ts: i64,
-    pub first_parent: Option<String>,
     pub email: String,
-    pub subject: String,
     pub branch: Option<String>,
 }
 
@@ -59,9 +53,6 @@ pub(super) struct Repo {
     pub merged: HashSet<String>,
     /// Commits del usuario en el periodo, sin duplicados.
     pub commits: Vec<Commit>,
-    /// Fecha (epoch ms) de los commits leídos de cualquier autor y de los padres que hacen
-    /// falta para las ventanas de coste de los últimos commits.
-    pub commit_ts: HashMap<String, i64>,
 }
 
 /// Carpeta raíz del árbol de trabajo que contiene `root`; `None` si no es un repo git.
@@ -96,12 +87,8 @@ pub(super) fn read(
         Ok(Some(current.trim().to_string()).filter(|c| c != "HEAD"))
     })?;
     let log = git.run(root, &strs(&log_args(filter)))?;
-    let listed = parse_log(&log);
-    let mut commit_ts: HashMap<String, i64> =
-        listed.iter().map(|c| (c.hash.clone(), c.ts)).collect();
-    let mut commits = own_commits(listed, own, filter);
+    let mut commits = own_commits(parse_log(&log), own, filter);
     attribute(git, root, &mut commits)?;
-    read_parent_dates(git, root, &commits, &mut commit_ts)?;
     let merged = match &default_branch {
         Some(default) => git
             .run(root, &strs(&merged_args(default)))?
@@ -115,48 +102,7 @@ pub(super) fn read(
         branches,
         merged,
         commits,
-        commit_ts,
     })
-}
-
-/// Orden de `commitsLatest`: el más reciente primero y, en empate, por hash.
-pub(super) fn newest_first(a: &Commit, b: &Commit) -> Ordering {
-    b.ts.cmp(&a.ts).then_with(|| a.hash.cmp(&b.hash))
-}
-
-/// Fechas de los primeros padres desconocidos de los commits con rama: sirven para la ventana de
-/// coste de cualquier subperiodo de lo leído. Los padres ya listados por `log` no se piden, así
-/// que solo faltan los del borde de la ventana.
-fn read_parent_dates(
-    git: &dyn GitCli,
-    root: &Path,
-    commits: &[Commit],
-    known: &mut HashMap<String, i64>,
-) -> Result<(), GitError> {
-    let mut missing: Vec<&str> = Vec::new();
-    let mut seen = HashSet::new();
-    for parent in commits
-        .iter()
-        .filter(|c| c.branch.is_some())
-        .filter_map(|c| c.first_parent.as_deref())
-    {
-        if !known.contains_key(parent) && seen.insert(parent) {
-            missing.push(parent);
-        }
-    }
-    for chunk in missing.chunks(BATCH) {
-        let mut args = PARENTS.to_vec();
-        args.extend(chunk);
-        for line in git.run(root, &args)?.lines() {
-            if let Some((hash, ts)) = line
-                .split_once(SEP)
-                .and_then(|(h, s)| Some((h, secs_to_ms(s)?)))
-            {
-                known.insert(hash.to_string(), ts);
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Margen con el que se lee un repo para la caché: cubre también los periodos predefinidos más
@@ -322,21 +268,18 @@ fn parse_refs(out: &str) -> Refs {
     refs
 }
 
-/// Líneas `hash\x1ffecha\x1fpadres\x1femail\x1fasunto` de `log`; una línea con otro número de
-/// campos (un asunto con el separador) se descarta.
+/// Líneas `hash\x1ffecha\x1femail` de `log`; una línea con otro número de campos se descarta.
 fn parse_log(out: &str) -> Vec<Commit> {
     out.lines()
         .filter_map(|line| {
             let fields: Vec<&str> = line.split(SEP).collect();
-            let [hash, ts, parents, email, subject] = fields[..] else {
+            let [hash, ts, email] = fields[..] else {
                 return None;
             };
             Some(Commit {
                 hash: hash.to_string(),
                 ts: secs_to_ms(ts)?,
-                first_parent: parents.split_whitespace().next().map(str::to_string),
                 email: email.to_string(),
-                subject: subject.to_string(),
                 branch: None,
             })
         })
@@ -396,8 +339,8 @@ mod tests {
         read(git, Path::new(R), filter, &own(&["a@x", "yo@x.com"])).unwrap()
     }
 
-    fn log_line(hash: &str, secs: i64, parents: &str, email: &str, subject: &str) -> String {
-        format!("{hash}\x1f{secs}\x1f{parents}\x1f{email}\x1f{subject}\n")
+    fn log_line(hash: &str, secs: i64, email: &str) -> String {
+        format!("{hash}\x1f{secs}\x1f{email}\n")
     }
 
     fn with_log(git: FakeGit, out: &str) -> FakeGit {
@@ -445,12 +388,13 @@ mod tests {
     }
 
     #[test]
-    fn parse_log_lee_los_campos_y_el_primer_padre() {
+    fn parse_log_lee_los_campos_y_descarta_las_lineas_mal_formadas() {
         let out = [
-            log_line("aaa", 10, "", "yo@x.com", "raiz"),
+            log_line("aaa", 10, "yo@x.com"),
             String::new(),
-            log_line("bbb", 20, "p1 p2", "yo@x.com", "fusion: a y b"),
-            "ccc\x1f30\x1f\x1fyo@x.com\x1fasunto\x1fcon separador\n".into(),
+            log_line("bbb", 20, "yo@x.com"),
+            "ccc\x1f30\x1fyo@x.com\x1fsobrante\n".into(),
+            "ddd\x1fx\x1fyo@x.com\n".into(),
         ]
         .concat();
         assert_eq!(
@@ -459,17 +403,13 @@ mod tests {
                 Commit {
                     hash: "aaa".into(),
                     ts: 10_000,
-                    first_parent: None,
                     email: "yo@x.com".into(),
-                    subject: "raiz".into(),
                     branch: None,
                 },
                 Commit {
                     hash: "bbb".into(),
                     ts: 20_000,
-                    first_parent: Some("p1".into()),
                     email: "yo@x.com".into(),
-                    subject: "fusion: a y b".into(),
                     branch: None,
                 },
             ]
@@ -567,10 +507,10 @@ mod tests {
             ..Filter::default()
         };
         let out = [
-            log_line("antes", 999, "", "a@x", "s"),
-            log_line("inicio", 1000, "", "a@x", "s"),
-            log_line("ultimo", 1999, "", "a@x", "s"),
-            log_line("fin", 2000, "", "a@x", "s"),
+            log_line("antes", 999, "a@x"),
+            log_line("inicio", 1000, "a@x"),
+            log_line("ultimo", 1999, "a@x"),
+            log_line("fin", 2000, "a@x"),
         ]
         .concat();
         let git = readable(FakeGit::default(), R).with(R, &strs(&log_args(&filter)), Ok(out));
@@ -585,15 +525,9 @@ mod tests {
     #[test]
     fn solo_cuentan_los_commits_de_los_emails_propios_sin_distinguir_mayusculas() {
         let out = [
-            log_line("mio", 10, "", "Yo@X.com", "s"),
-            log_line(
-                "noreply",
-                15,
-                "",
-                "583231+octocat@users.noreply.github.com",
-                "s",
-            ),
-            log_line("ajeno", 20, "", "otro@x.com", "s"),
+            log_line("mio", 10, "Yo@X.com"),
+            log_line("noreply", 15, "583231+octocat@users.noreply.github.com"),
+            log_line("ajeno", 20, "otro@x.com"),
         ]
         .concat();
         let git = with_log(readable(FakeGit::default(), R), &out);
@@ -606,7 +540,7 @@ mod tests {
 
     #[test]
     fn el_user_email_del_repo_no_se_consulta_ni_decide() {
-        let out = log_line("trabajo", 10, "", "trabajo@empresa.com", "s");
+        let out = log_line("trabajo", 10, "trabajo@empresa.com");
         let git = with_log(readable(FakeGit::default(), R), &out).with(
             R,
             &["config", "user.email"],
@@ -623,9 +557,9 @@ mod tests {
     #[test]
     fn los_commits_repetidos_cuentan_una_vez() {
         let out = [
-            log_line("a", 10, "", "uno@x.com", "s"),
-            log_line("b", 20, "", "dos@x.com", "s"),
-            log_line("a", 10, "", "uno@x.com", "s"),
+            log_line("a", 10, "uno@x.com"),
+            log_line("b", 20, "dos@x.com"),
+            log_line("a", 10, "uno@x.com"),
         ]
         .concat();
         let git = with_log(readable(FakeGit::default(), R), &out);
@@ -659,10 +593,7 @@ mod tests {
     /// Repo con `n` commits del periodo y `name-rev` configurado por lotes de `BATCH`.
     fn with_commits(n: usize) -> FakeGit {
         let all = hashes(n);
-        let log: String = all
-            .iter()
-            .map(|h| log_line(h, 10, "", "a@x", "s"))
-            .collect();
+        let log: String = all.iter().map(|h| log_line(h, 10, "a@x")).collect();
         let mut git = with_log(readable(FakeGit::default(), R), &log);
         for chunk in all.chunks(BATCH) {
             let mut args = strs_owned(NAME_REV);
@@ -697,9 +628,9 @@ mod tests {
     #[test]
     fn cada_commit_toma_la_rama_que_le_asigna_name_rev() {
         let log = [
-            log_line("c1", 10, "", "a@x", "s"),
-            log_line("c2", 20, "c1", "a@x", "s"),
-            log_line("c3", 30, "", "a@x", "s"),
+            log_line("c1", 10, "a@x"),
+            log_line("c2", 20, "a@x"),
+            log_line("c3", 30, "a@x"),
         ]
         .concat();
         let mut args = strs_owned(NAME_REV);

@@ -9,7 +9,7 @@ const D1 = `
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
   --skeleton:#1a1a1d; --skeleton-shine:#222225; --placeholder:#6f6f74;
   --accent:#f2a33a; --accent-ink:#0f0f10;
-  --card-edge:var(--neutral-strong);
+  --card-edge:var(--accent);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
   --accent-muted:color-mix(in srgb, var(--accent) 34%, var(--bg));
   --accent-line:color-mix(in srgb, var(--accent) 55%, var(--bg));
@@ -71,14 +71,25 @@ describe("tokens.css", () => {
     expect(app).toContain(".input::placeholder { color: var(--placeholder); }");
   });
 
-  it("todas las tarjetas KPI llevan el borde de acento; las demás tarjetas, el neutro", () => {
+  it("todas las cajas de contenido llevan el borde de acento; solo la de peligro, el rojo", () => {
     const app = readFileSync(new URL("../app.css", import.meta.url), "utf8");
     const rule = (sel: string) => app.match(new RegExp(`(?:^|\\})\\s*${sel.replace(".", "\\.")}\\s*\\{([^}]*)\\}`))?.[1] ?? "";
-    expect(vars(rule(".kpi"))["--card-edge"]).toBe("var(--accent)");
-    expect(app).not.toMatch(/\.kpi-money\s*\{/);
+    expect(vars(root)["--card-edge"]).toBe("var(--accent)");
     expect(vars(rule(".card"))["--card-edge"]).toBeUndefined();
+    expect(vars(rule(".kpi"))["--card-edge"]).toBeUndefined();
+    expect(vars(rule(".gh-stat"))["--card-edge"]).toBeUndefined();
     expect(vars(rule(".card-danger"))["--card-edge"]).toBe("var(--error)");
-    expect(vars(root)["--card-edge"]).toBe("var(--neutral-strong)");
+    expect(app).not.toMatch(/\.kpi-money\s*\{/);
+  });
+
+  it("el trazo en degradado se dibuja en tarjetas, KPI y mosaicos de GitHub", () => {
+    const app = readFileSync(new URL("../app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const edge = app.match(/(?:^|\})\s*([^{}]*)\{[^}]*linear-gradient\(135deg, var\(--card-edge\)/)?.[1] ?? "";
+    const selectors = edge.split(",").map((s) => s.trim()).sort();
+    expect(selectors).toEqual([".card::before", ".gh-stat::before", ".kpi::before"]);
+    const ghStat = app.match(/(?:^|\})\s*\.gh-stat\s*\{([^}]*)\}/)?.[1] ?? "";
+    expect(ghStat).toMatch(/position:\s*relative/);
+    expect(ghStat).toMatch(/border:\s*1px solid transparent/);
   });
 
   it("anula las animaciones con movimiento reducido", () => {

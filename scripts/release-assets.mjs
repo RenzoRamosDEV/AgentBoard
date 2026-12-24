@@ -1,6 +1,8 @@
 // Nombres finales de los assets de la release y su manifiesto del updater (`latest.json`).
 // Uso: node scripts/release-assets.mjs rename <tag>       renombra instaladores y firmas
 //      node scripts/release-assets.mjs latest-json <tag>  genera y sube latest.json (tras renombrar)
+//      node scripts/release-assets.mjs macos-note <tag> <resultado de build-macos>
+//                                                         pone o quita el aviso de macOS pendiente
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -57,6 +59,23 @@ export function buildLatestJson({ version, tag, repo, pubDate, notes, assets }) 
   return { version, ...(notes ? { notes } : {}), pub_date: pubDate, platforms };
 }
 
+export const MACOS_PENDIENTE = "<!-- macos-pendiente -->";
+
+const MACOS_NOTE =
+  "> **macOS:** los instaladores de macOS se añadirán más tarde " +
+  `(GitHub no tenía un runner de macOS libre). ${MACOS_PENDIENTE}`;
+
+// Una sola línea marcada: se puede quitar sin tocar el resto y repetir sin duplicarla.
+export function withMacosNote(body, macosResult) {
+  const rest = (body ?? "")
+    .split("\n")
+    .filter((line) => !line.includes(MACOS_PENDIENTE))
+    .join("\n")
+    .trimEnd();
+  if (macosResult === "success") return rest;
+  return rest ? `${rest}\n\n${MACOS_NOTE}` : MACOS_NOTE;
+}
+
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" });
 const versionOf = (tag) => tag.replace(/^v/, "");
 
@@ -89,13 +108,21 @@ function latestJson(tag, repo) {
   console.log(`latest.json: ${Object.keys(manifest.platforms).join(", ")}`);
 }
 
-const COMMANDS = { rename, "latest-json": latestJson };
+function macosNote(tag, repo, macosResult) {
+  const { body } = JSON.parse(gh("release", "view", tag, "--repo", repo, "--json", "body"));
+  const file = join(mkdtempSync(join(tmpdir(), "agentboard-notes-")), "notes.md");
+  writeFileSync(file, withMacosNote(body, macosResult));
+  gh("release", "edit", tag, "--repo", repo, "--notes-file", file);
+  console.log(`notas: macOS ${macosResult === "success" ? "incluido" : "pendiente"}`);
+}
+
+const COMMANDS = { rename, "latest-json": latestJson, "macos-note": macosNote };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const [command, tag] = process.argv.slice(2);
+  const [command, tag, ...rest] = process.argv.slice(2);
   if (!COMMANDS[command] || !tag) {
-    console.error("Uso: node scripts/release-assets.mjs <rename|latest-json> <tag>");
+    console.error("Uso: node scripts/release-assets.mjs <rename|latest-json|macos-note> <tag> [resultado]");
     process.exit(2);
   }
-  COMMANDS[command](tag, process.env.GITHUB_REPOSITORY || "RenzoRamosDEV/AgentBoard");
+  COMMANDS[command](tag, process.env.GITHUB_REPOSITORY || "RenzoRamosDEV/AgentBoard", ...rest);
 }

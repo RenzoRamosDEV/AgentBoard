@@ -184,7 +184,19 @@ variables `{n}`.
 
 ## Integración continua
 
-Cada Pull Request compila y prueba en **Linux, Windows y macOS** (matriz en `.github/workflows/ci.yml`).
-Un PR debe quedar en verde en los tres antes de fusionarse. Además, el job `bench` (Linux) compara
+Cada Pull Request compila y prueba en **Linux y Windows** (matriz en `.github/workflows/ci.yml`);
+macOS, cuyos runners escasean en GitHub, se prueba al lanzar el CI a mano (input `macos`) o en las
+PRs con la etiqueta `ci:macos`. Un PR debe quedar en verde antes de fusionarse. Además, el job `bench` (Linux) compara
 los benchmarks con la línea base versionada y falla si alguno empeora más de un 20 % (ver
 «Benchmarks en CI y línea base»).
+
+### Releases
+
+Cada push a `main` que cambia algo descargable lanza `.github/workflows/release.yml`: CI (Linux y
+Windows), borrador de la release, instaladores de Linux y Windows (`build`) y de macOS universal
+(`build-macos`), y publicación (`publish`). Si GitHub no consigue un runner de macOS y cancela
+`build-macos`, la release se publica igual con Linux y Windows y sus notas avisan de que macOS
+llegará más tarde. Para añadirlo: `gh run rerun <id de la ejecución> --failed`; relanza
+`build-macos` y `publish`, que suben los instaladores de macOS a la misma release, quitan el aviso
+y regeneran `latest.json` con macOS. Si cualquier job **falla**, no se publica: la release se queda
+en borrador.

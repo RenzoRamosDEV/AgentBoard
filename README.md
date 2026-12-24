@@ -315,7 +315,7 @@ Backend:
 cargo test  --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
-Cada Pull Request compila y prueba en **Linux, Windows y macOS**, y compara los benchmarks con una
+Cada Pull Request compila y prueba en **Linux y Windows** (macOS, a mano o con la etiqueta `ci:macos`), y compara los benchmarks con una
 línea base. Ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Resultados de rendimiento (presupuestos, antes y después, pendientes): [`docs/perf/RESULTS.md`](docs/perf/RESULTS.md).
 

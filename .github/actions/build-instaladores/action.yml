@@ -1,0 +1,74 @@
+name: Compilar instaladores
+description: >-
+  Compila la app con tauri-action y sube los instaladores, firmados para el updater, a una
+  release ya creada. La usan los jobs `build` (Linux y Windows) y `build-macos` de Release.
+  Requiere el repo ya clonado (actions/checkout) antes de usarla.
+
+inputs:
+  release-id:
+    description: Id de la release (borrador o ya publicada) a la que se suben los instaladores
+    required: true
+  tag:
+    description: Tag de la release (v<versión>)
+    required: true
+  version:
+    description: Versión que se publica
+    required: true
+  args:
+    description: Argumentos extra para `tauri build`
+    default: ""
+  github-token:
+    description: Token con permiso contents:write
+    required: true
+  signing-key:
+    description: Clave privada de firma del updater
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: src-tauri
+    - name: Dependencias del sistema (solo Linux)
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libxdo-dev libdbus-1-dev
+    - shell: bash
+      run: npm ci
+    # La app muestra la versión que se publica, no la que haya en el repo.
+    - name: Aplicar versión
+      shell: bash
+      run: bash scripts/set-version.sh "${{ inputs.version }}"
+    # Firma los paquetes del updater (.sig) con la clave privada del secret; sin ella falla la build.
+    # Su latest.json no se usa: apuntaría a los nombres de antes del renombrado. Lo genera `publish`.
+    # Sube a la release por id, también si ya está publicada (al relanzar solo macOS).
+    - uses: tauri-apps/tauri-action@v1
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signing-key }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      with:
+        releaseId: ${{ inputs.release-id }}
+        uploadUpdaterJson: false
+        args: ${{ inputs.args }}
+
+    # linuxdeploy copia libwayland/libxkbcommon/libxcb de Ubuntu y rompen el EGL de Mesa moderno
+    # (ventana en blanco en Fedora/Bazzite/Arch). Se quitan y se vuelve a subir el AppImage,
+    # firmado de nuevo: la firma de tauri-action era del AppImage original.
+    - name: Arreglar AppImage (librerías de display)
+      if: runner.os == 'Linux'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        TAURI_SIGNING_PRIVATE_KEY: ${{ inputs.signing-key }}
+        TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+      run: bash scripts/fix-appimage.sh "${{ inputs.tag }}"

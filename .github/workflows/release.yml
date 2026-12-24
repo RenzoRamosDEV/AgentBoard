@@ -137,16 +137,21 @@ jobs:
 
   # Renombra los instaladores a AgentBoard-App_<versión>_… y publica la release como la última.
   # Exige Linux y Windows bien, y macOS bien o cancelado (sin runner); cualquier fallo, o un
-  # job saltado porque falló algo antes (tests, prepare), deja la release en borrador. `always()` hace falta para
-  # que se evalúe la condición aunque `build-macos` no haya terminado bien.
+  # job saltado porque falló algo antes (tests, prepare), deja la release en borrador.
+  # Un build-macos sin runner sale `cancelled` en la API pero llega aquí como `failure`
+  # (run 51556595920): el `if:` no puede distinguirlo de un fallo de verdad, así que deja pasar
+  # cualquier final de build-macos y el primer paso consulta su conclusión real a la API.
+  # `always()` hace falta para que se evalúe la condición aunque build-macos no acabe bien.
   publish:
     needs: [prepare, build, build-macos]
     if: >-
       ${{ always()
+        && needs.prepare.result == 'success'
         && needs.build.result == 'success'
-        && (needs.build-macos.result == 'success' || needs.build-macos.result == 'cancelled') }}
+        && needs.build-macos.result != 'skipped' }}
     permissions:
       contents: write
+      actions: read
     runs-on: ubuntu-22.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -156,6 +161,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      # Conclusión real de build-macos en este intento: `success` o `cancelled` (sin runner) siguen;
+      # cualquier otra (un fallo de verdad) hace fallar publish y la release se queda en borrador.
+      - name: Resultado real de macOS
+        id: macos
+        run: |
+          set -euo pipefail
+          RESULT=$(node scripts/release-assets.mjs macos-result "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT")
+          echo "build-macos: $RESULT"
+          echo "result=$RESULT" >> "$GITHUB_OUTPUT"
       # Renombra también las firmas `.sig` del updater, a `<nombre final>.sig`. Los ya renombrados
       # se dejan igual, así que al relanzar solo cambian los de macOS.
       - name: Renombrar assets
@@ -164,7 +178,7 @@ jobs:
       # está. Va antes de latest.json, que copia las notas.
       - name: Aviso de macOS en las notas
         env:
-          MACOS: ${{ needs.build-macos.result }}
+          MACOS: ${{ steps.macos.outputs.result }}
         run: node scripts/release-assets.mjs macos-note "$TAG" "$MACOS"
       # Manifiesto del updater con los nombres ya finales y el contenido de cada `.sig`; sin macOS
       # no lleva las entradas darwin-*. Si no hay ningún instalador firmado falla aquí y la release

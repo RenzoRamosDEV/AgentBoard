@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { MACOS_PENDIENTE, withMacosNote } from "../release-assets.mjs";
+import { MACOS_PENDIENTE, macosOutcome, withMacosNote } from "../release-assets.mjs";
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 const ci = read(".github/workflows/ci.yml");
@@ -106,29 +106,77 @@ describe("Release: macOS no bloquea la publicación", () => {
     expect(scalar(publish, "needs", 4)).toBe("[prepare, build, build-macos]");
   });
 
+  // Un job de macOS sin runner («not acquired») sale `cancelled` en la API, pero en la expresión
+  // `needs.build-macos.result` llega como `failure` (run 51556595920): el `if:` no puede
+  // distinguirlos y deja pasar los dos; el primer paso consulta la conclusión real.
   it.each([
     ["todo bien", {}, true],
-    ["macOS cancelado (sin runner)", { "build-macos": "cancelled" }, true],
-    ["macOS falla", { "build-macos": "failure" }, false],
+    ["macOS cancelado", { "build-macos": "cancelled" }, true],
+    ["macOS sin runner, visto como failure", { "build-macos": "failure" }, true],
     ["macOS saltado", { "build-macos": "skipped" }, false],
     ["Linux/Windows falla", { build: "failure" }, false],
     ["Linux/Windows cancelado", { build: "cancelled" }, false],
     ["Linux/Windows saltado", { build: "skipped" }, false],
     ["prepare falla", { prepare: "failure", build: "skipped", "build-macos": "skipped" }, false],
-  ])("%s → publica: %s", (_, needs, expected) => {
+    ["prepare no termina bien", { prepare: "cancelled" }, false],
+  ])("%s → publish arranca: %s", (_, needs, expected) => {
     expect(Boolean(runs(needs))).toBe(expected);
   });
 
-  it("anota la release según el resultado de macOS antes de generar latest.json", () => {
+  it("puede leer los jobs de su ejecución", () => {
+    expect(block(publish, "permissions", 4)).toMatch(/actions: read/);
+    expect(block(publish, "permissions", 4)).toMatch(/contents: write/);
+  });
+
+  it("antes de tocar la release consulta la conclusión real de build-macos", () => {
+    const check = publish.indexOf("macos-result");
+    expect(check).toBeGreaterThan(-1);
+    expect(publish.slice(check - 300, check)).toMatch(/id: macos/);
+    expect(publish.slice(check, check + 200)).toMatch(/\$GITHUB_RUN_ID"? "?\$GITHUB_RUN_ATTEMPT/);
+    expect(check).toBeLessThan(publish.indexOf("rename-release-assets"));
+  });
+
+  it("el aviso usa esa conclusión real y va antes de generar latest.json", () => {
     const note = publish.indexOf("macos-note");
     expect(note).toBeGreaterThan(-1);
-    expect(publish).toMatch(/needs\.build-macos\.result/);
+    expect(publish.slice(publish.indexOf("steps:"))).not.toMatch(/needs\.build-macos\.result/);
+    expect(publish).toMatch(/steps\.macos\.outputs\.result/);
     expect(note).toBeLessThan(publish.indexOf("latest-json"));
   });
 
   it("no vuelve a publicar ni a marcar como última una release ya publicada", () => {
     const step = publish.slice(publish.indexOf("Publicar release"));
     expect(step).toMatch(/\.draft/);
+  });
+});
+
+describe("macosOutcome", () => {
+  const jobs = (macos) => [
+    { name: "prepare", conclusion: "success" },
+    { name: "build (ubuntu-22.04)", conclusion: "success" },
+    { name: "build (windows-latest)", conclusion: "success" },
+    ...(macos === undefined ? [] : [{ name: "build-macos", conclusion: macos }]),
+    { name: "publish", conclusion: null },
+  ];
+
+  it.each(["success", "cancelled"])("%s: se publica con ese resultado", (conclusion) => {
+    expect(macosOutcome(jobs(conclusion))).toBe(conclusion);
+  });
+
+  it.each(["failure", "timed_out", "action_required", "skipped", "neutral", null])(
+    "%s: no se publica",
+    (conclusion) => {
+      expect(() => macosOutcome(jobs(conclusion))).toThrow(/build-macos/);
+    },
+  );
+
+  it("sin el job build-macos no se publica", () => {
+    expect(() => macosOutcome(jobs(undefined))).toThrow(/build-macos/);
+  });
+
+  it("solo cuenta el job llamado exactamente build-macos", () => {
+    const others = [{ name: "build-macos-extra", conclusion: "success" }, { name: "ci / rust (macos-latest)", conclusion: "success" }];
+    expect(() => macosOutcome([...others, { name: "build-macos", conclusion: "failure" }])).toThrow(/failure/);
   });
 });
 

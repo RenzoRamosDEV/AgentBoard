@@ -3,6 +3,8 @@
 //      node scripts/release-assets.mjs latest-json <tag>  genera y sube latest.json (tras renombrar)
 //      node scripts/release-assets.mjs macos-note <tag> <resultado de build-macos>
 //                                                         pone o quita el aviso de macOS pendiente
+//      node scripts/release-assets.mjs macos-result <run id> <intento>
+//                                                         conclusión real de build-macos en ese intento
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -76,6 +78,18 @@ export function withMacosNote(body, macosResult) {
   return rest ? `${rest}\n\n${MACOS_NOTE}` : MACOS_NOTE;
 }
 
+const PUBLISHABLE_MACOS = new Set(["success", "cancelled"]);
+
+// Conclusión de build-macos tal como la da la API: `cancelled` también cuando GitHub no le asignó
+// runner, que en `needs.build-macos.result` llega como `failure`. Cualquier otra cosa no se publica.
+export function macosOutcome(jobs) {
+  const conclusion = jobs.find((job) => job.name === "build-macos")?.conclusion;
+  if (!PUBLISHABLE_MACOS.has(conclusion)) {
+    throw new Error(`build-macos terminó con «${conclusion ?? "sin job"}»: la release se queda en borrador`);
+  }
+  return conclusion;
+}
+
 const gh = (...args) => execFileSync("gh", args, { encoding: "utf8" });
 const versionOf = (tag) => tag.replace(/^v/, "");
 
@@ -116,12 +130,24 @@ function macosNote(tag, repo, macosResult) {
   console.log(`notas: macOS ${macosResult === "success" ? "incluido" : "pendiente"}`);
 }
 
-const COMMANDS = { rename, "latest-json": latestJson, "macos-note": macosNote };
+function macosResult(runId, repo, attempt) {
+  const lines = gh(
+    "api",
+    "--paginate",
+    `repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`,
+    "--jq",
+    ".jobs[] | {name, conclusion}",
+  );
+  const jobs = lines.split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  console.log(macosOutcome(jobs));
+}
+
+const COMMANDS = { rename, "macos-result": macosResult, "latest-json": latestJson, "macos-note": macosNote };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const [command, tag, ...rest] = process.argv.slice(2);
   if (!COMMANDS[command] || !tag) {
-    console.error("Uso: node scripts/release-assets.mjs <rename|latest-json|macos-note> <tag> [resultado]");
+    console.error("Uso: node scripts/release-assets.mjs <rename|latest-json|macos-note|macos-result> <tag|run id> [resultado|intento]");
     process.exit(2);
   }
   COMMANDS[command](tag, process.env.GITHUB_REPOSITORY || "RenzoRamosDEV/AgentBoard", ...rest);

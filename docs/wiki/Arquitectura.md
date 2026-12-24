@@ -185,12 +185,15 @@ especificación en `openspec/` antes de implementarse, y se archiva al completar
 
 ## Integración continua y distribución
 
-- Cada Pull Request compila y prueba la app en **Linux, Windows y macOS**
-  (matriz en GitHub Actions), además de comprobar formato, clippy, tipos y tests.
+- Cada Pull Request compila y prueba la app en **Linux y Windows** (matriz en GitHub Actions),
+  además de comprobar formato, clippy, tipos y tests. macOS se prueba al lanzar el CI a mano o con
+  la etiqueta `ci:macos`: GitHub tiene pocos runners de macOS.
 - El job `bench` (solo Linux, `ubuntu-22.04`) genera el fixture sintético de 50 MB, ejecuta los
   benchmarks criterion con el perfil `bench-fast` y compara la mediana de cada uno con la línea
   base versionada `docs/perf/baseline.json` (`scripts/bench-compare.py`): falla si alguno empeora
   más de un 20 % o si falta alguno. Cada ejecución publica la línea base candidata como artefacto
   `perf-baseline` (ver «Benchmarks en CI y línea base» en `CONTRIBUTING.md`).
-- Un tag `v*` dispara el workflow de release, que empaqueta los instaladores de cada sistema
-  (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con `tauri-action`.
+- Cada push a `main` (o un tag `v*`) dispara el workflow de release, que empaqueta los
+  instaladores de cada sistema (`.AppImage`/`.deb`/`.rpm`, `.msi`/`.exe`, `.dmg` universal) con
+  `tauri-action`. Si GitHub no tiene runner de macOS y cancela ese job, se publica con Linux y
+  Windows y macOS se añade después relanzando el job (`gh run rerun <id> --failed`).

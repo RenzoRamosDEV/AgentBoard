@@ -4,6 +4,13 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 3.0.1 — 2026-12-24
+
+Parche: corrige el color del borde de las tarjetas sin añadir funciones.
+
+### Corregido
+- Todas las tarjetas y cajas de la app llevan ahora el borde en degradado del color de acento elegido en Ajustes → Apariencia, no solo las tarjetas de cifras: en el Resumen, la tarjeta de GitHub, «Gasto en el tiempo», «Hoy en vivo» y el presupuesto, además de los mosaicos de GitHub (Repos públicos, Seguidores, Contribuciones, Racha actual, Racha máxima), y las tarjetas equivalentes del resto de pantallas. Las tarjetas de aviso de error mantienen el borde rojo.
+
 ## 3.0.0 — 2026-12-22
 
 Mayor: se elimina el servidor MCP `agentboard-mcp`, una interfaz pública que otros agentes podían tener registrada; quien lo usara deja de poder consultarlo. Recoge además las funciones y correcciones preparadas como 2.3.1 y 2.4.0, que no se publicaron por separado.

@@ -7,7 +7,18 @@ on:
     # `labeled` para que poner la etiqueta `ci:macos` lance también macOS.
     types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Probar también en macOS"
+        type: boolean
+        default: true
+  # Release lo llama con `macos: false`: su job `build-macos` ya compila la app para macOS y así
+  # no necesita dos runners de macOS (escasos) para publicar.
   workflow_call:
+    inputs:
+      macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,13 +51,14 @@ jobs:
       fail-fast: false
       matrix:
         # GitHub tiene pocos runners macOS arm64 y cancela los jobs que esperan demasiado. macOS
-        # se prueba en Release (cada push a main que cambia algo descargable, antes de publicar),
-        # al lanzar el CI a mano y en las PRs con la etiqueta `ci:macos`. El resto de PRs prueba
-        # Linux, que compila el mismo código de Unix, y Windows.
+        # se prueba al lanzar el CI a mano (input `macos`, activado por defecto) y en las PRs con
+        # la etiqueta `ci:macos`. El resto de PRs, los push a main y Release prueban Linux, que
+        # compila el mismo código de Unix, y Windows; Release compila además la app para macOS.
+        # Se mira el input y no `github.event_name`: dentro de Release lanzada a mano también
+        # vale `workflow_dispatch`.
         os: >-
           ${{ fromJSON(
-            (github.workflow == 'Release'
-              || github.event_name == 'workflow_dispatch'
+            (inputs.macos
               || contains(github.event.pull_request.labels.*.name, 'ci:macos'))
             && '["ubuntu-22.04", "windows-latest", "macos-latest"]'
             || '["ubuntu-22.04", "windows-latest"]'

@@ -170,7 +170,7 @@ textarea.input { max-width: 100%; resize: vertical; }
 /* Borde «Grafito»: un trazo de 1 px en degradado (acento arriba a la izquierda, gris abajo a la
    derecha) recortado con máscara al anillo exterior. Las tarjetas no hacen scroll propio, así que
    el pseudo-elemento absoluto no se desplaza con el contenido. */
-.card::before, .kpi::before {
+.card::before, .kpi::before, .gh-stat::before {
   content: "";
   position: absolute;
   inset: -1px;
@@ -216,7 +216,6 @@ textarea.input { max-width: 100%; resize: vertical; }
   border-radius: var(--radius-card);
   background: var(--surface-1);
   border: 1px solid transparent;
-  --card-edge: var(--accent);
 }
 .kpi-label { font-size: var(--fs-label); color: var(--text-label); }
 .kpi-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
@@ -719,7 +718,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .gh-bio { margin: 0; color: var(--text-secondary); font-size: var(--fs-small); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 /* 3 + 2 mosaicos que llenan la fila: seis columnas, los tres primeros ocupan dos y los dos últimos tres. */
 .gh-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-content: center; gap: var(--space-2); margin: 0; }
-.gh-stat { grid-column: span 2; display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); min-width: 0; margin: 0; padding: var(--space-3); background: var(--surface-2); }
+.gh-stat { grid-column: span 2; display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); min-width: 0; margin: 0; padding: var(--space-3); position: relative; border: 1px solid transparent; background: var(--surface-2); }
 .gh-stat:nth-child(n + 4) { grid-column: span 3; }
 .gh-stat dd { margin: 0; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Año entero: celdas de 14 px como mucho y de 10 px como poco; por debajo, se desplaza dentro (ya en la última semana). */

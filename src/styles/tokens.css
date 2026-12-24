@@ -5,7 +5,7 @@
   --neutral-strong:#3a3a3f; --chart-neutral:#4a4a50; --scrim:rgb(8 8 9 / 0.62);
   --skeleton:#1a1a1d; --skeleton-shine:#222225; --placeholder:#6f6f74;
   --accent:#f2a33a; --accent-ink:#0f0f10;
-  --card-edge:var(--neutral-strong);
+  --card-edge:var(--accent);
   --accent-soft:color-mix(in srgb, var(--accent) 16%, var(--bg));
   --accent-muted:color-mix(in srgb, var(--accent) 34%, var(--bg));
   --accent-line:color-mix(in srgb, var(--accent) 55%, var(--bg));

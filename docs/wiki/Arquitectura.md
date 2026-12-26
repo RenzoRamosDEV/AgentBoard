@@ -36,20 +36,35 @@ binario nativo para Linux, Windows y macOS.
   detecta si el agente está instalado, dice dónde están sus logs y parsea sus registros a unos
   tipos comunes (sesiones, llamadas, turnos, usos de herramienta). Las fuentes pueden ser JSONL
   (Claude Code, Codex, Copilot, Cursor, Gemini, Muse Code) o SQLite (OpenCode).
-- **Ingesta incremental.** `ingest.rs` recuerda por qué offset va cada archivo (también entre
+- **Ingesta incremental.** `ingest/` recuerda por qué offset va cada archivo (también entre
   arranques, en la caché), así que releer solo procesa lo nuevo; cada llamada se identifica por su
   `message_id` para no duplicar.
 - **Consultas.** `queries.rs` resuelve las cifras del panel con agregaciones SQL (por agente,
-  modelo, proyecto, actividad, herramienta…), siempre respetando el filtro común.
+  modelo, proyecto, actividad, herramienta…), siempre respetando el filtro común. `insights.rs`
+  añade lo que necesita lógica en Rust (actividad por turno con acierto a la primera, comandos
+  de shell separados por tuberías, skills, servidores MCP y tipos de subagente), `sessions.rs`
+  el listado y el detalle de sesiones, y `snapshot.rs` sirve el Resumen en una sola petición
+  (con el periodo anterior de la comparación) dentro de una transacción de lectura.
+- **Fusión de proyectos (`project_merge.rs`).** Las fusiones se guardan en los ajustes y solo
+  cambian a qué grupo (`projects.repo_root`) pertenece cada carpeta en la caché; los logs no se
+  tocan y «Separar» devuelve cada carpeta a su grupo.
+- **Estado de las fuentes (`sources.rs`).** Por proveedor, qué dio el último escaneo completo
+  (archivos leídos, errores, carpetas ilegibles) y si el vigilante está en marcha; solo guarda
+  contadores y tipos de error.
 - **Precios.** El módulo `pricing/` calcula coste y ahorro por caché con el precio de cada
   modelo (USD por millón de tokens). `catalog.rs` lee el catálogo de LiteLLM y resuelve cada
   modelo en cascada (nombre exacto, alias, prefijos de proveedor); `source.rs` elige el catálogo
   vigente: al arrancar, la caché `pricing-cache.json` sea cual sea su edad o, sin ella, el
-  integrado (snapshot de LiteLLM más entradas manuales), y un hilo de fondo lo descarga
-  (`http.rs`) si la caché tiene más de 24 h o al pulsar «Actualizar precios». `sync_prices`
-  materializa en `prices` solo los modelos usados, con su tramo de contexto largo, tocando solo
-  las filas que cambian. Los modelos sin precio conocido cuentan como 0 (o con el coste que
-  reporta el agente). Los precios no se editan a mano.
+  integrado, y un hilo de fondo lo descarga (`http.rs`) si la caché tiene más de 24 h o al pulsar
+  «Actualizar precios». El catálogo integrado (`src-tauri/data/`) lo genera
+  `npm run bundle-pricing` antes de cada release: snapshot de LiteLLM completado con entradas
+  manuales y con models.dev; también rellena lo que falte en el descargado. Ante varias filas
+  para un modelo gana la del fabricante frente a la de un revendedor. Sin precio facturable, un
+  modelo es gratuito por su nombre (`free.rs`: `-free`, `:free`, `big-pickle`), local
+  (`local.rs`: Ollama, LM Studio, GGUF) o gratuito porque el agente reporta coste 0 en todas sus
+  llamadas; si no, cuenta con el coste que reporta el agente o, sin él, como 0 («Falta precio»).
+  `sync_prices` materializa en `prices` solo los modelos usados, con su tramo de contexto largo,
+  tocando solo las filas que cambian. Los precios no se editan a mano.
 - **Git (`git.rs` y `git/`).** El apartado Git sigue *Ports and Adapters*: el puerto `GitCli`
   (`run(repo, args)`) tiene un adaptador real, `ProcessGit`, que lanza el binario `git` con
   `std::process::Command` (`-C <repo>`, sin shell ni consola, sin credenciales, solo una lista
@@ -63,7 +78,10 @@ binario nativo para Linux, Windows y macOS.
   emails de la cuenta de GitHub (solo cuenta esos commits; sin emails no lanza git) y el reloj, así
   que se prueba sin procesos ni repos reales. Los repos se agrupan por su carpeta raíz
   (`rev-parse --show-toplevel`). El comando no usa la caché de resultados: el estado
-  de los repos cambia sin que cambie la base.
+  de los repos cambia sin que cambie la base. En su lugar, `git/cache.rs` guarda en memoria los
+  repos leídos mientras no cambien `HEAD` ni las refs (lo comprueba con metadatos de archivos,
+  sin lanzar `git`), y `git/prewarm.rs` la precalienta en segundo plano tras el escaneo inicial
+  y cuando aparecen proyectos nuevos.
 - **GitHub (`github/`).** También *Ports and Adapters*: el puerto `GithubHttp` (`get`,
   `post_json`, `get_bytes`) tiene un adaptador real, `ReqwestGithubHttp` (8 s de plazo, sin
   redirecciones), y un `FakeGithubHttp` para las pruebas; `headers_for` decide las cabeceras por
@@ -104,6 +122,15 @@ binario nativo para Linux, Windows y macOS.
   reconstrucción). Con cada aviso se refrescan también la bandeja y los avisos de presupuesto.
   `ingest://done` (con sus estadísticas) queda solo para el fin del escaneo inicial y del de una
   reconstrucción, que es lo que espera «Reconstruir caché».
+- **Ventanas y bandeja.** `tray.rs` y `alerts.rs` mantienen el texto de la bandeja y los avisos
+  de presupuesto. Al cerrar la ventana principal se oculta y, si sigue oculta un rato,
+  `main_window.rs` la destruye para liberar su WebView2 (unos 150–200 MB) mientras el backend
+  sigue vivo; al volver a pedirla se recrea con su tamaño y posición. `visibility.rs` marca como
+  no visible la webview oculta o minimizada para que deje de pintarse.
+- **Actualizaciones.** `tauri-plugin-updater` consulta
+  `https://github.com/RenzoRamosDEV/AgentBoard/releases/latest/download/latest.json` (firmado con
+  minisign); la interfaz busca al arrancar, cada 30 minutos y al volver a la ventana (como mucho
+  cada 5 minutos).
 - **Trazas.** `telemetry.rs` configura `tracing`. Por defecto el nivel es `warn`: solo salen
   avisos y errores por stderr. Con la variable `AGENTBOARD_LOG` (sintaxis de `EnvFilter`, p. ej.
   `AGENTBOARD_LOG=debug` o `AGENTBOARD_LOG=agentboard_lib::ingest=debug`) se activan los spans
@@ -154,8 +181,16 @@ flowchart TD
 
 ## Frontend (React + TypeScript, `src/`)
 
-- **Vistas y componentes.** `views/` arma el resumen y las vistas ampliadas; `components/`
-  contiene el panel lateral, las tablas y los gráficos, dibujados a medida.
+- **Estructura.** `app/` monta la ventana (`App.tsx`, `Sidebar.tsx`, `Topbar.tsx`,
+  `CommandPalette.tsx` para `Ctrl K`) y registra las pantallas (`screens.ts`); `lib/nav.ts`
+  define los grupos del panel lateral. `screens/` tiene una carpeta por apartado (Resumen, Gasto
+  diario, Por agente, Por modelo, Proyectos, Por actividad, Git, Herramientas, Comandos de shell,
+  Skills y subagentes, Servidores MCP, Tipos de agente, Precios y Ajustes) más los detalles de
+  proyecto, sesión y pull request. `components/` reúne tarjetas, tablas, controles y los
+  gráficos, dibujados a medida sin librerías. `tray/` es el panel de la bandeja, con su propia
+  página (`tray.html`).
+- **Datos de ejemplo.** `npm run dev` sin Tauri usa `dev/mock.ts`, que responde a los mismos
+  comandos con datos inventados.
 - **Internacionalización.** `lib/i18n.ts` usa el **texto en español como clave** y diccionarios
   para inglés, portugués y francés.
 - **Estilo.** Paleta neutra, tarjetas rectas con borde degradado y los colores en variables de
@@ -170,12 +205,12 @@ flowchart TD
   consultas de las vistas montadas; las demás se piden al volver a mostrarse, enseñando antes el
   dato anterior. Las peticiones iguales simultáneas comparten una sola llamada, no hay recarga al
   recuperar el foco y la memoria se acota con un LRU de 64 entradas.
-- **Filtro global (`lib/filterStore.ts`).** Periodo, agentes y proyectos ocultos y comparación
-  viven fuera de React; la barra superior, el panel lateral y el contenido se suscriben solo a lo
+- **Filtro global (`lib/filterStore.ts`).** Periodo (incluido un rango propio), agentes y
+  proyectos ocultos viven fuera de React; la barra superior, el panel lateral y el contenido se suscriben solo a lo
   que usan (`useSyncExternalStore`). El contenido usa el filtro diferido (`useDeferredValue`): la
   barra responde al instante y el Resumen del filtro nuevo se pide ya en el render urgente.
-- **Carga por apartado y tablas largas.** Los apartados distintos del Resumen se cargan con
-  `React.lazy`; las tablas con más de 200 filas solo pintan las visibles más un margen
+- **Carga por apartado y tablas largas.** Los apartados distintos del Resumen y los detalles
+  se cargan con `React.lazy`; las tablas con más de 200 filas solo pintan las visibles más un margen
   (`lib/virtual.ts`).
 
 ## Especificación primero

@@ -8,7 +8,9 @@
 
 Reúne en una sola vista qué hacen Claude Code, Codex, Copilot, Cursor, Gemini, Muse Code y OpenCode
 —y cuánto cuestan— leyendo los logs que ya tienen en el ordenador. Tus datos no salen de la
-máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo si conectas tu cuenta de GitHub, las del inicio de sesión y las de tu perfil (ver [Peticiones de red](#peticiones-de-red)).
+máquina: la app solo pide a internet el catálogo público de precios, si hay una versión nueva y,
+si conectas tu cuenta de GitHub, tu perfil y las pull requests de tus repos (ver
+[Peticiones de red](#peticiones-de-red)).
 
 **[Documentación](https://docs.portafolio-renzoramos.com/agentboard/) · [Descargar](https://github.com/RenzoRamosDEV/AgentBoard/releases/latest)**
 
@@ -27,35 +29,34 @@ máquina; las únicas peticiones de red son un GET anónimo (sin datos del usuar
 
 ## Qué es
 
-Los agentes de código —Claude Code, Codex, Copilot, Cursor, Gemini, Muse Code, OpenCode— generan mucha
-actividad: llamadas al modelo, tokens, sesiones, herramientas y comandos, y con ello un gasto
-que normalmente queda **repartido, opaco y encerrado en cada herramienta**. No hay un sitio que
-responda de un vistazo *cuánto llevo gastado este mes*, *qué modelo me sale más caro* o *en qué
-se me va el tiempo del agente*.
+Los agentes de código generan mucha actividad —llamadas al modelo, tokens, sesiones,
+herramientas, comandos— y con ella un gasto que suele quedar **repartido, opaco y encerrado en
+cada herramienta**. No hay un sitio que responda de un vistazo *cuánto llevo gastado este mes*,
+*qué modelo me sale más caro* o *en qué se me va el tiempo del agente*.
 
-**AgentBoard es una aplicación de escritorio que responde justo eso.** Cada uno de esos agentes
-deja registros (logs) en el ordenador; AgentBoard los **lee, los cruza y los presenta** en un
-panel con coste, tokens, sesiones, actividad, herramientas, modelos y proyectos. Todo el trabajo
-ocurre en la máquina:
+**AgentBoard es una aplicación de escritorio que responde justo eso.** Lee los logs que cada
+agente ya deja en el ordenador, los cruza y los presenta en un panel con coste, tokens,
+sesiones, actividad, herramientas, modelos, proyectos y Git.
 
-- **Local y privado** — sin proxy, sin claves de API, sin telemetría. Ningún dato tuyo sale del
-  equipo: las únicas peticiones de red son un GET anónimo (sin datos del usuario) al catálogo público de precios de LiteLLM, como mucho una vez cada 24 h, y, solo con la cuenta de GitHub conectada, las del inicio de sesión y las de su perfil (ver [Peticiones de red](#peticiones-de-red)).
-- **Solo lectura** — lee los logs que ya existen; no toca ni interfiere con el trabajo de los agentes.
-- **Caché local reconstruible** — lo leído de los logs se guarda en una caché **SQLite** en la
-  carpeta de datos del usuario, solo legible por él, para que el arranque lea solo lo nuevo. Solo
-  contiene lo que ya está en los logs (nunca el texto de prompts ni respuestas) y puede borrarse
-  en cualquier momento: se reconstruye leyendo los logs. Con **«Solo memoria»** (Ajustes → Datos)
-  no se guarda en disco nada tuyo salvo los ajustes: solo queda además la copia del catálogo
-  público de precios (`pricing-cache.json`), que no contiene datos del usuario.
+- **Local y privado** — sin proxy, sin claves de API de los modelos, sin telemetría. Ningún dato
+  de tu uso sale del equipo.
+- **Solo lectura** — lee los logs que ya existen; no toca ni interfiere con el trabajo de los
+  agentes ni con tus repos.
+- **Caché local reconstruible** — lo leído se guarda en una caché **SQLite** en tu carpeta de
+  datos, para que el arranque lea solo lo nuevo. Nunca guarda el texto de prompts ni respuestas
+  y puede borrarse cuando quieras: se rehace leyendo los logs. Con **«Solo memoria»** no se
+  guarda en disco nada tuyo salvo los ajustes.
 
 ## Para qué sirve
 
-- **Controlar el gasto** — ver el coste del día y del mes, la proyección a fin de mes y un aviso
-  al acercarse al presupuesto.
-- **Entender el uso** — saber qué agente y qué modelo se usan más, y con qué eficiencia de caché.
-- **Ver en qué se trabaja** — el reparto por actividad (coding, testing, debugging…), por
-  proyecto y por rama de git.
-- **Detectar fricción** — qué herramientas y comandos fallan más.
+- **Controlar el gasto** — coste del día y del mes, ritmo de gasto, proyección a fin de mes y
+  aviso al acercarse al presupuesto.
+- **Entender el uso** — qué agente y qué modelo se usan más, con qué acierto de caché y cuántas
+  ediciones salen bien a la primera.
+- **Ver en qué se trabaja** — reparto por proyecto, por actividad (coding, testing,
+  debugging…) y coste en IA de cada commit.
+- **Detectar fricción** — qué herramientas, comandos y servidores MCP fallan más o cargan más
+  contexto.
 
 ---
 
@@ -63,83 +64,111 @@ ocurre en la máquina:
 
 <div align="center">
 
-<img src="docs/screenshots/panel.png" alt="Resumen de AgentBoard: KPIs, gasto diario por agente, Hoy en directo y top de proyectos, modelos y actividades" width="100%">
+<img src="docs/screenshots/resumen.png" alt="Resumen de AgentBoard: tarjeta de GitHub con calendario de contribuciones, KPIs de gasto, ritmo, sesiones, llamadas, tokens y acierto de caché" width="100%">
 
 </div>
 
 | | |
 |:---:|:---:|
-| **Daily Activity** | **By Agent** |
-| <img src="docs/screenshots/daily.png" alt="Gasto por día: cifras del periodo, tabla por día y gráfico de coste" width="100%"> | <img src="docs/screenshots/by-agent.png" alt="Coste, llamadas, sesiones y cache hit por agente, con reparto, ranking y evolución" width="100%"> |
-| **By Project** | **By Model** |
-| <img src="docs/screenshots/by-project.png" alt="Coste por proyecto con sesiones, llamadas y overhead de contexto" width="100%"> | <img src="docs/screenshots/by-model.png" alt="Coste, llamadas, cache hit y 1-shot por modelo" width="100%"> |
-| **Proyectos** | **Precios y presupuestos** |
-| <img src="docs/screenshots/proyectos.png" alt="Listado de proyectos con agentes, ramas, sesiones, tiempo activo, compactaciones y coste" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo del catálogo, agrupados por marca, con presupuestos mensual, diario y por proyecto o agente" width="100%"> |
+| **Gasto diario** | **Por agente** |
+| <img src="docs/screenshots/gasto-diario.png" alt="Gasto diario: total, media, día más caro, días sobre el presupuesto y gráfico de coste por día con media móvil" width="100%"> | <img src="docs/screenshots/por-agente.png" alt="Por agente: reparto del gasto, tarjeta por agente y comparativa" width="100%"> |
+| **Por modelo** | **Proyectos** |
+| <img src="docs/screenshots/por-modelo.png" alt="Por modelo: reparto del gasto, edición y acierto a la primera, ranking de modelos" width="100%"> | <img src="docs/screenshots/proyectos.png" alt="Proyectos: coste, agentes, sesiones, tiempo activo y modelo principal, con «Fusionar proyectos»" width="100%"> |
+| **Git** | **Precios** |
+| <img src="docs/screenshots/git.png" alt="Git: commits del periodo, ramas, coste medio por commit, commits por día frente a gasto en IA y pull requests abiertas" width="100%"> | <img src="docs/screenshots/precios.png" alt="Precios por modelo agrupados por marca, con su origen, y modelos sin precio en «Requiere atención»" width="100%"> |
+
+<div align="center">
+
+<img src="docs/screenshots/ajustes.png" alt="Ajustes: apartados en pestañas y tema Gris piedra u Oscuro con color de acento" width="70%">
+
+</div>
+
+<sub>Capturas hechas con los datos de ejemplo de `npm run dev`.</sub>
 
 ---
 
 ## Qué muestra
 
-Un panel lateral con los apartados agrupados, una barra superior con los filtros y cada apartado
-con su tabla y su gráfico.
+Un panel lateral (plegable) con los apartados agrupados, una barra superior con los filtros y,
+en cada apartado, sus cifras, su gráfico y su tabla.
 
-| Grupo | Apartado | Qué muestra |
+| Grupo | Apartado | Qué responde |
 | --- | --- | --- |
-| **Coste** | 📊 Resumen | KPIs, gasto diario por agente (por hora con «Hoy»), «Hoy en directo» y top de proyectos, modelos y actividades |
-| | 📅 Daily Activity | Cuánto se gasta cada día |
-| | 🤖 By Agent | Qué agente se usa más y cuánto cuesta cada uno |
-| | 📁 By Project | Coste por proyecto (y por rama al elegir uno), con el *overhead* de contexto |
-| | 🧠 By Model | Coste, cache hit y llamadas por modelo |
-| | 🌿 Git | Commits y coste en IA de los repos locales (ramas activas, fusionadas y abandonadas, commits por día, coste medio por commit) y las pull requests abiertas de sus repos de GitHub, con su detalle (descripción, conversación y diff) y el botón «Mergear», que las abre en GitHub |
-| **Trabajo** | 🧾 Proyectos | Cada proyecto con sus agentes, ramas, sesiones, tiempo activo, compactaciones y coste |
-| | 🧭 By Activity | Coding, testing, debugging, exploración, conversación… y el porcentaje *1-shot* |
-| **Herramientas** | 🔧 Tools · Shell Commands | Uso y errores por herramienta y por comando |
-| | ✨ Skills & Agents · MCP Servers · Agent Types | Skills, subagentes y servidores MCP |
-| **Configuración** | 🏷️ Precios y presupuestos | Precios por modelo y presupuestos |
-| | ⚙️ Ajustes | Idioma y datos (caché) |
+| **Coste** | Resumen | Todo de un vistazo: tarjeta de GitHub (si hay cuenta conectada), gasto total frente al periodo anterior, ritmo de gasto, sesiones, llamadas, tokens y acierto de caché; «Gasto en el tiempo» por agente, «Hoy en vivo» con la sesión activa, presupuesto del mes y reparto por agente. Botón **«Copiar resumen»** en Markdown |
+| | Gasto diario | ¿Cuánto gasto cada día? Total, media y mediana, día más caro, días sobre el presupuesto diario, gráfico por agente o por modelo con media móvil de 7 días y tabla por día |
+| | Por agente | ¿Qué agente uso más? Reparto del gasto, una tarjeta por agente (coste, llamadas, sesiones, acierto de caché, errores) y comparativa |
+| | Por modelo | ¿Uso el modelo adecuado? Reparto del gasto, turnos de edición y acierto a la primera, y ranking de modelos |
+| **Trabajo** | Proyectos | ¿Qué proyecto se lleva el gasto y por qué? Coste, agentes, sesiones, tiempo activo y modelo principal (columnas configurables), con detalle de proyecto y de sesión y **Fusionar proyectos** |
+| | Por actividad | ¿En qué se va el gasto? Coding, exploración, testing, debugging, delegación, conversación…, con coste por turno y acierto a la primera |
+| | Git | ¿Cuánto me cuesta cada rama y cada commit? Commits del periodo, ramas activas, fusionadas y abandonadas, coste medio por commit, commits por día frente a gasto en IA y pull requests abiertas de tus repos de GitHub |
+| **Herramientas** | Herramientas | Llamadas, errores y tasa de error por herramienta y agente |
+| | Comandos de shell | Comandos más ejecutados, sus errores y el coste asociado del turno |
+| | Skills y subagentes | Invocaciones y coste de skills y subagentes |
+| | Servidores MCP | Llamadas, errores y **sobrecarga de contexto** de cada servidor (tokens con los que arranca cada sesión por tenerlo conectado) |
+| | Tipos de agente | Conversación principal frente a subagentes y coste por tipo de subagente |
+| **Configuración** | Precios | Precio de cada modelo, su origen y el estado del presupuesto mensual y diario |
+| | Ajustes | Apariencia, general, datos y privacidad, estado de las fuentes, cuenta de GitHub, presupuesto, copia de ajustes y acerca de |
 
 ### Filtrar y moverse
 
-- **Periodo** — hoy, 7, 30, 60 o 90 días, o todo el historial.
-- **Agentes y proyectos** — se detectan solos y se filtran desde la barra superior.
-- **Comparar con el periodo anterior** — variación en los KPIs y en el top de proyectos, y
-  línea discontinua en el gráfico diario.
-- **Buscador rápido** (`Ctrl K` / `Cmd K`) — salta a un apartado, un proyecto o una sesión reciente.
-- **En vivo** — un vigilante de archivos relee los logs en cuanto cambian; «Hoy en directo» muestra
-  el gasto del día, el ritmo de la última hora y la sesión activa (o la última usada).
+- **Periodo** — hoy, 7, 30, 60 o 90 días, todo el historial o un **rango de fechas** propio.
+- **Agentes y proyectos** — se detectan solos y se filtran desde la barra superior (con buscador
+  de proyectos). Todos los apartados respetan el filtro.
+- **Comparación automática** — el gasto total se compara con el periodo anterior de la misma
+  duración.
+- **Buscador rápido** (`Ctrl K` / `⌘K`) — salta a un apartado, deja solo un proyecto o abre una
+  sesión reciente.
+- **En vivo** — un vigilante de archivos relee los logs en cuanto cambian; «Actualizado hace…»
+  indica la última lectura y el panel se refresca sin recargar.
+- La app recuerda el último apartado abierto.
 
 ### Proyectos y sesiones
 
-El detalle de un proyecto reúne su coste acumulado por día, actividades, modelos, ramas, sesiones y latencia
-por herramienta. Al abrir una sesión se ve el **coste acumulado** llamada a llamada con las
-**compactaciones de contexto** marcadas, cada turno con su actividad y coste, y la latencia
-**p50 / p95** de cada herramienta.
+El detalle de un proyecto reúne su coste acumulado por día, actividades, modelos, ramas,
+sesiones y latencia por herramienta. El de una sesión muestra el **coste acumulado** llamada a
+llamada con las **compactaciones de contexto** marcadas, cada turno con su actividad y coste, y
+la latencia **p50 / p95** de cada herramienta.
 
-Las carpetas de un mismo repo se agrupan solas (incluidos los worktrees de `.claude/worktrees/`).
-Si un worktree de otra herramienta (Orca, `../repo-feature`…) sale como proyecto aparte,
-**Fusionar proyectos** (en Proyectos) lo cuenta como parte de un proyecto principal en todas las
-vistas, filtros y exportaciones. La fusión vive en los ajustes de AgentBoard: los logs de los
-agentes no se tocan y cada fusión se deshace con **Separar**.
+Las carpetas de un mismo repo se agrupan solas (incluidos los worktrees de
+`.claude/worktrees/`). Si un worktree de otra herramienta (Orca, `../repo-feature`…) sale como
+proyecto aparte, **Fusionar proyectos** lo suma a un proyecto principal, con vista previa de
+sesiones y coste, en todas las vistas, filtros y exportaciones. La fusión vive en los ajustes de
+AgentBoard (los logs no se tocan) y **«Separar»** la deshace.
+
+### Git y pull requests
+
+Con la cuenta de GitHub conectada, **Git** cuenta tus commits en los repos locales de tus
+proyectos (los de los emails verificados de la cuenta) y los cruza con el gasto en IA del mismo
+día. Debajo, las **pull requests abiertas** (de cualquier autor) de los repos de GitHub de esos
+proyectos, filtradas por periodo y proyecto. Cada una abre su detalle: estado, ramas, etiquetas,
+descripción en Markdown, conversación, comentarios de revisión y archivos con su diff plegable.
+**«Mergear»** no fusiona nada: abre la pull request en github.com.
 
 ### Precios y presupuestos
 
-- Modelos agrupados en secciones plegables (**Claude**, **GPT**, **OpenCode** y **Otros**),
-  ordenados por familia y versión; los que **no tienen precio** quedan arriba.
-- Precios de solo lectura (USD por millón de tokens, con lectura y escritura de caché) del
-  **catálogo de LiteLLM**, con el **origen** de cada uno (LiteLLM, snapshot, manual, models.dev,
-  local gratis, coste del agente o falta precio). Los modelos locales (Ollama, LM Studio, GGUF)
-  sin precio en el catálogo cuestan 0.
-- **Estado del catálogo** (en vivo, en caché o integrado, con su fecha) y botón **«Actualizar
-  precios»**; un catálogo nuevo recalcula los costes al momento.
-- **Presupuestos** mensual, diario y por proyecto o agente, con avisos al 80 % y al 100 %.
+- **Precios de solo lectura** en USD por millón de tokens: entrada, salida, lectura de caché y
+  escritura de caché a 5 min y a 1 h. Ver [De dónde salen los precios](#de-dónde-salen-los-precios).
+- Modelos **agrupados por marca** (Claude y GPT primero; después Gemini, DeepSeek, Grok, Qwen,
+  Kimi, GLM, Mistral, Llama… en orden alfabético), deducida del nombre aunque lleve prefijo de
+  proveedor. Los modelos **sin precio conocido** salen arriba, en **«Requiere atención»**, y el
+  resto del panel marca las cifras como **parciales**.
+- **Estado del catálogo** (LiteLLM en vivo, caché o integrado, con su fecha) y botón
+  **«Actualizar precios»**; un catálogo nuevo recalcula los costes al momento.
+- **Presupuestos** mensual y diario en **Ajustes → Presupuesto**, con su progreso en Precios y en
+  el Resumen, y **avisos nativos** al 80 % (desactivable) y al 100 %.
 
 ### Además
 
-- **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón, el de hoy en el
-  menú y un **panel de hoy** emergente. Al cerrar la ventana, la app sigue ahí.
-- **Dos temas**, «Gris piedra» (el de las instalaciones nuevas, con acento blanco) y «Oscuro»,
-  con color de acento ajustable, e interfaz en español, inglés, portugués o francés (o el
-  idioma del sistema).
+- **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón (y, si quieres,
+  el de hoy) y un **panel de hoy** emergente. Al cerrar la ventana la app sigue en la bandeja y,
+  pasado un rato, libera la memoria de la ventana.
+- **Dos temas**, «Gris piedra» (el de las instalaciones nuevas) y «Oscuro», con color de acento
+  ajustable (o modo arcoíris) ajustado a contraste AA.
+- **Idiomas**: español, inglés, portugués o francés (o el del sistema).
+- **Estado de las fuentes**: por agente, archivos leídos, errores de lectura y si el vigilante
+  está en marcha.
+- **Copia de ajustes**: exportar a un archivo o al portapapeles e importar con vista previa.
+- **Actualizaciones**: avisa de cada versión nueva y se actualiza desde la propia app.
 
 ---
 
@@ -147,11 +176,13 @@ agentes no se tocan y cada fusión se deshace con **Separar**.
 
 | Capa | Tecnología | Por qué |
 | --- | --- | --- |
-| Escritorio | **Tauri 2** | Un solo binario nativo para Linux, Windows y macOS, ligero (usa el WebView del sistema) |
+| Escritorio | **Tauri 2** | Un binario nativo para Linux, Windows y macOS que usa el WebView del sistema; bandeja, notificaciones y actualizador por plugins |
 | Núcleo | **Rust** | Lee y agrega los logs rápido y con seguridad de memoria |
 | Base de datos | **SQLite (rusqlite)** | Caché local reconstruible (o solo en memoria), agregados diarios y consultas SQL |
-| Interfaz | **React + TypeScript + Vite** | Panel, tablas y gráficos hechos a medida |
-| En vivo | **notify** | Vigila las carpetas de logs y relee al vuelo |
+| Interfaz | **React 19 + TypeScript + Vite** | Panel, tablas y gráficos hechos a medida, sin librerías de gráficos |
+| En vivo | **notify** | Vigila las carpetas de logs y relee al vuelo, sin sondeo |
+| Red | **reqwest + rustls** | Descarga del catálogo de precios y API de GitHub |
+| Credenciales | **keyring** | Guarda el token de GitHub en el almacén del sistema |
 | Especificación | **OpenSpec** | Cada cambio se describe antes de implementarse (`openspec/`) |
 
 ---
@@ -159,34 +190,46 @@ agentes no se tocan y cada fusión se deshace con **Separar**.
 ## Cómo está montado
 
 ```
-┌──────────────────────────┐
-│  Interfaz (React + TS)   │
-│  panel, tablas, gráficos │
-└────────────┬─────────────┘
-             │ comandos Tauri
-             ▼
-        ┌─────────────────────────────────────────────────┐
-        │  Núcleo en Rust                                  │
-        │  providers · ingesta · consultas · precios       │
-        └────────────────────────┬────────────────────────┘
-                                 │ escanea (solo lectura)
-                                 ▼
-   caché SQLite (disco o memoria)  ◀── logs de los agentes en disco
+┌───────────────────────────────────────────────┐      ┌──────────────────────┐
+│  Interfaz (React + TS)                        │      │  Panel de la bandeja │
+│  pantallas · filtro · caché de consultas      │      │  (tray.html)         │
+└──────────────────────┬────────────────────────┘      └──────────┬───────────┘
+        comandos Tauri │  ▲ evento data:changed                   │
+                       ▼  │                                       ▼
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Núcleo en Rust                                                             │
+│                                                                             │
+│  watcher ──▶ hilo de ingesta (único escritor) ──▶ derived ──▶ notifier      │
+│                 │  providers/ (un módulo por agente)                        │
+│                 │  pricing/   (coste de cada llamada)                       │
+│                 ▼                                                           │
+│  caché SQLite ◀── ReadPool (2 lectores) ◀── queries · insights · sessions   │
+│                                              snapshot · result_cache        │
+│                                                                             │
+│  git/    ── git instalado, solo lectura (commits de tus repos)              │
+│  github/ ── OAuth Device Flow, perfil y pull requests (api.github.com)      │
+│  alerts · tray · settings · project_merge                                   │
+└─────────────────────────────────────────────────────────────────────────────┘
+          ▲ lee (solo lectura)
+   logs de los agentes en disco
 ```
 
-- **Un módulo por agente** (`providers/`): detecta el agente, sabe dónde están sus logs y parsea
-  sus registros a unos tipos comunes (sesiones, llamadas, turnos, usos de herramienta).
-- **Ingesta incremental** por offsets: releer solo procesa lo nuevo y cada llamada se identifica
-  por su `message_id`, así que nunca duplica. Un único escritor confirma por lotes; la interfaz
-  lee por conexiones aparte, de agregados diarios cuando el periodo son días completos.
-- **Caché fiel a los logs**: si un log desaparece, se sustituye o encoge, sus datos se retiran y
-  la caché dice lo mismo que leer los logs presentes desde cero. Con **«Conservar el historial»**
-  (Ajustes → Datos, desactivado por defecto) lo ya leído se queda aunque el agente borre o rote
-  sus logs o se elimine una sesión de OpenCode; un log sustituido o truncado se relee y lo nuevo
-  se añade sin duplicar. **«Reconstruir caché»** pierde lo conservado de logs que ya no existen.
-- **Consultas** agregadas (SQL) que alimentan cada apartado, respetando el filtro común.
-- **Precios** por modelo del catálogo de LiteLLM (caché de 24 h o integrado) para calcular coste
-  y ahorro por caché.
+- **Un módulo por agente** (`providers/`): detecta si el agente está instalado, sabe dónde están
+  sus logs y los convierte a tipos comunes (sesiones, llamadas, turnos, usos de herramienta).
+- **Ingesta incremental**: cada archivo recuerda hasta qué offset se leyó, así que releer solo
+  procesa lo nuevo, y cada llamada se identifica por su `message_id` para no duplicar. Un único
+  hilo escribe, por lotes; la interfaz lee por conexiones aparte, sin esperar al escritor.
+- **Vigilante en vivo** (`watcher.rs`): agrupa los cambios por archivo y pide releer solo esos
+  archivos. Tras cada lote, el notificador emite `data:changed` (como mucho una vez por segundo)
+  y la interfaz vuelve a pedir solo lo que está mostrando.
+- **Agregados y cachés**: cada llamada guarda ya su coste y su día; los agregados diarios
+  (`daily_stats`, `tool_stats`) sirven los periodos de días completos, el Resumen llega en una
+  sola petición (`snapshot`) y los resultados se cachean en memoria mientras no cambien los datos.
+- **Caché fiel a los logs**: si un log desaparece, se sustituye o encoge, sus datos se retiran.
+  Con **«Conservar el historial»** (Ajustes → Datos y privacidad, desactivado por defecto) lo ya
+  leído se queda aunque el agente borre o rote sus logs; **«Reconstruir caché»** lo pierde.
+- **Git y GitHub** siguen *Ports and Adapters* (`GitCli`, `GithubHttp`, `SecretStore`…) con
+  adaptadores falsos para probarlos sin procesos, red ni reloj reales.
 
 Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
@@ -201,52 +244,85 @@ Detalle completo en la [wiki](docs/wiki/Home.md) y en [`CONTRIBUTING.md`](CONTRI
 | GitHub Copilot CLI | `~/.copilot/session-state/*/events.jsonl` (o `$COPILOT_HOME`) |
 | Cursor CLI | `~/.cursor/projects/*/agent-transcripts/*/*.jsonl` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.jsonl` (o `$GEMINI_CLI_HOME`) |
-| Muse Code (Meta) | `~/.local/share/muse/sessions/AAAA/MM/DD/<id>/session.jsonl` y sus `subagent/*/session.jsonl` (o `$XDG_DATA_HOME/muse/sessions`); en Windows se busca en `%USERPROFILE%\.local\share\muse\sessions` y después en `%APPDATA%\muse\sessions` y `%LOCALAPPDATA%\muse\sessions` (rutas no documentadas por Meta). Si el log no trae el modelo, las llamadas quedan como `muse-code-unknown`, sin precio |
-| OpenCode | `opencode.db` en la carpeta de datos de OpenCode: `~/.local/share/opencode/` (Linux), `~/Library/Application Support/opencode/` (macOS), `%APPDATA%\opencode\` (Windows) |
+| Muse Code (Meta) | `~/.local/share/muse/sessions/AAAA/MM/DD/<id>/session.jsonl` y sus `subagent/*/session.jsonl` (o `$XDG_DATA_HOME/muse/sessions`); en Windows, `%USERPROFILE%\.local\share\muse\sessions` y después `%APPDATA%\muse\sessions` y `%LOCALAPPDATA%\muse\sessions` (rutas no documentadas por Meta). Si el log no trae el modelo, las llamadas quedan como `muse-code-unknown`, sin precio |
+| OpenCode | `opencode.db` en su carpeta de datos: `~/.local/share/opencode/` (Linux), `~/Library/Application Support/opencode/` (macOS), `%APPDATA%\opencode\` (Windows) |
 
-Un agente aparece en la lista si está instalado, aunque aún no tenga sesiones; sus datos salen
-en cuanto existan. El texto de los prompts y las respuestas no se guarda en ningún sitio.
+Un agente aparece si está instalado, aunque aún no tenga sesiones; sus datos salen en cuanto
+existan. El texto de los prompts y las respuestas no se guarda en ningún sitio.
 
-La sección **Git** ejecuta el `git` instalado sobre las carpetas de los proyectos **en modo solo
-lectura**: solo subcomandos de consulta (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`,
-`name-rev`…), sin red, sin escribir en los repos, sin pedir credenciales y con un límite de 10 s
-por invocación (un repo que lo supera se omite y se avisa). Si git no está instalado, la sección
-lo indica. Solo cuenta los commits cuyo email de autor es uno de los emails verificados (o el
-`noreply`) de la cuenta de GitHub conectada; sin cuenta conectada pide conectarla y no lanza git.
+**Git** ejecuta el `git` instalado sobre las carpetas de los proyectos **en modo solo lectura**:
+solo subcomandos de consulta (`rev-parse`, `symbolic-ref`, `for-each-ref`, `log`, `merge-base`,
+`name-rev`, `config`), sin shell, sin red, sin escribir en los repos, sin pedir credenciales y
+con 10 s como máximo por invocación (un repo que lo supera se omite y se avisa). Solo cuenta los
+commits cuyo email de autor es uno de los verificados (o el `noreply`) de la cuenta de GitHub
+conectada; sin cuenta, pide conectarla y no lanza git. Las **pull requests** salen del remoto
+`origin` de cada repo (solo `github.com`, en https o ssh).
 
-Sus **pull requests** son las abiertas (de cualquier autor) del repo de GitHub al que apunta el
-remoto `origin` de cada proyecto (`git config --get remote.origin.url`, en https o ssh; los
-remotos de otros hosts se omiten y un repo compartido por varios proyectos se pide una vez).
-Respetan el filtro de proyectos y el periodo, por su fecha de creación. «Mergear» no fusiona
-nada: abre la pull request en github.com, en el navegador. Los repos privados solo se ven si la
-cuenta conectada tiene acceso a ellos; si no, se avisa del repo que no se pudo consultar.
+### De dónde salen los precios
+
+El coste de cada llamada se calcula en local con el precio actual de su modelo y los tokens del
+log. El precio se busca en este orden:
+
+1. **Catálogo de LiteLLM** — el JSON público
+   [`model_prices_and_context_window.json`](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json).
+   La app lo descarga en segundo plano si su copia tiene más de 24 h (o al pulsar «Actualizar
+   precios») y lo guarda en `pricing-cache.json`. Al arrancar usa esa copia, sea cual sea su
+   edad, para no recalcular; sin red sigue con ella.
+2. **Catálogo integrado** — incluido en la app (`src-tauri/data/`) y generado antes de cada
+   release con `npm run bundle-pricing`: un snapshot de LiteLLM completado con entradas
+   **manuales** y con precios de **[models.dev](https://models.dev)** para los modelos que
+   LiteLLM no trae. Rellena lo que falte en el catálogo descargado y es el que se usa si nunca se
+   ha descargado nada.
+3. Cada modelo se resuelve en cascada: nombre exacto, alias y prefijos de proveedor
+   (`openrouter/…`, `bedrock/…`); ante varias filas, gana la del fabricante frente a la de un
+   revendedor. Si el modelo tiene tramo de contexto largo, se aplica al superar su umbral.
+4. **Sin precio en el catálogo**:
+   - los **modelos locales** (Ollama, LM Studio, GGUF: `nombre:tag`, sufijos de cuantización)
+     cuestan 0 → origen «Local (gratis)»;
+   - los **gratuitos** de proveedores de pago (`-free` de OpenCode Zen, `:free` de OpenRouter,
+     `big-pickle`, o un agente que reporta coste 0 en todas sus llamadas) → «Gratis»;
+   - si el agente **reporta el coste** de la llamada (OpenCode), se usa ese → «Coste del agente»;
+   - si no, la llamada cuenta como 0 y el modelo sale en **«Requiere atención»** → «Falta precio».
+
+La columna **Origen** de Precios dice cuál se aplicó a cada modelo: LiteLLM, Integrado, Manual,
+models.dev, Local (gratis), Gratis, Coste del agente o Falta precio. Los precios no se editan a
+mano.
 
 ### La caché
 
-| Sistema | Ruta |
+| Sistema | Carpeta |
 | --- | --- |
-| Linux | `~/.local/share/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` (o en `$XDG_DATA_HOME/agentboard/`) |
-| macOS | `~/Library/Application Support/agentboard/cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
-| Windows | `%APPDATA%\agentboard\cache.sqlite`, `pricing-cache.json` y `github-cache.json` |
+| Linux | `~/.local/share/agentboard/` (o `$XDG_DATA_HOME/agentboard/`) |
+| macOS | `~/Library/Application Support/agentboard/` |
+| Windows | `%APPDATA%\agentboard\` |
 
-Junto a ella pueden aparecer `cache.sqlite-wal`, `cache.sqlite-shm` y `cache.sqlite-journal`. `pricing-cache.json` es la
-copia del catálogo de precios de LiteLLM (se descarga como mucho una vez cada 24 h; si se borra,
-se usa el catálogo integrado hasta la siguiente descarga). En Unix la carpeta es `0700`
-y los archivos `0600`. Para borrarla: **Ajustes → Datos → Reconstruir caché**, activar **«Solo
-memoria»** (borra `cache.sqlite` y `github-cache.json` y deja de guardarlos; si una consulta en
-curso la tiene abierta, la borra al terminar esta o, como tarde, en el siguiente arranque; el
-catálogo de precios, que es público, se sigue guardando) o, con la app cerrada, borrar esos tres archivos. Si la
-caché está dañada o es de otra versión, la app la borra y la reconstruye sola. Si se vuelve a una
-versión de AgentBoard sin caché, esta la ignora y el archivo puede borrarse a mano.
+Dentro están `cache.sqlite` (más `-wal`, `-shm` o `-journal` mientras se usa),
+`pricing-cache.json` (la copia del catálogo público de precios, sin datos tuyos) y
+`github-cache.json` (perfil, calendario y avatar de la cuenta conectada). En Unix la carpeta es
+`0700` y los archivos `0600`.
+
+- **Ajustes → Datos y privacidad → «Reconstruir caché»** la borra y relee todos los logs.
+- **«Solo memoria»** borra `cache.sqlite` y `github-cache.json` y deja de guardarlos (si una
+  consulta los tiene abiertos, se borran al terminar o en el siguiente arranque); el catálogo de
+  precios, que es público, se sigue guardando.
+- Con la app cerrada, también puedes borrar esos archivos a mano.
+
+Si la caché está dañada o es de otra versión, la app la borra y la reconstruye sola.
 
 ---
 
-### Peticiones de red
+## Peticiones de red
 
-Además del catálogo de precios, la app solo habla con GitHub, y solo si conectas tu cuenta en
-**Ajustes → Cuenta de GitHub** con **«Conectar con GitHub»** (OAuth *Device Flow*: la app muestra
-un código, lo escribes en `https://github.com/login/device` y autorizas a AgentBoard; nunca se
-escribe una contraseña ni un token a mano):
+Ninguna lleva datos de tu uso (coste, proyectos, sesiones, logs).
+
+| Petición | Cuándo | Qué se envía |
+| --- | --- | --- |
+| `GET https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json` | Si la copia de precios tiene más de 24 h, o al pulsar «Actualizar precios» | Nada: GET anónimo sin cabeceras propias |
+| `GET https://github.com/RenzoRamosDEV/AgentBoard/releases/latest/download/latest.json` | Al arrancar, cada 30 min con la app abierta y al volver a la ventana (como mucho cada 5 min) | Nada: comprobación de versión nueva del actualizador de Tauri |
+
+Y solo si conectas tu cuenta en **Ajustes → Cuenta de GitHub** con **«Conectar con GitHub»**
+(OAuth *Device Flow*: la app muestra un código, lo escribes en `https://github.com/login/device`
+y autorizas a AgentBoard; nunca se escribe una contraseña ni un token a mano):
 
 | Petición | Cuándo | Qué se envía |
 | --- | --- | --- |
@@ -255,41 +331,40 @@ escribe una contraseña ni un token a mano):
 | `GET https://api.github.com/user` | Al conectar y al pedir el perfil | El token |
 | `GET https://api.github.com/user/emails` | Al conectar, para saber qué commits son tuyos | El token |
 | `POST https://api.github.com/graphql` | Al pedir el perfil: calendario de contribuciones | El token |
-| `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen de perfil (tamaño pequeño) | Nada más que la URL del avatar; nunca el token |
-| `GET https://api.github.com/repos/{owner}/{repo}/pulls?state=open` | Al abrir Git: pull requests abiertas de cada repo de los proyectos (páginas de 100, hasta 10) | El token, si hay cuenta conectada |
-| `GET https://api.github.com/repos/{owner}/{repo}/pulls/{n}`, `…/pulls/{n}/files`, `…/pulls/{n}/comments` y `…/issues/{n}/comments` | Al abrir el detalle de una pull request | El token, si hay cuenta conectada |
+| `GET https://avatars.githubusercontent.com/…` | Tras el perfil, para la imagen (tamaño pequeño) | Solo la URL del avatar; nunca el token |
+| `GET https://api.github.com/repos/{owner}/{repo}/pulls?state=open` | Al abrir Git: pull requests abiertas de cada repo de los proyectos (páginas de 100, hasta 10) | El token |
+| `GET https://api.github.com/repos/{owner}/{repo}/pulls/{n}`, `…/files`, `…/comments` y `…/issues/{n}/comments` | Al abrir el detalle de una pull request | El token |
 
-- **Cuándo.** Al conectar la cuenta y al abrir el Resumen con la cuenta conectada, como mucho una
-  vez por hora salvo al pulsar «Reintentar»; nunca en segundo plano.
+- **Cuándo.** El perfil se pide al conectar y al abrir el Resumen, como mucho una vez por hora
+  salvo al pulsar «Reintentar»; las pull requests, al abrir Git, con 5 minutos de caché en
+  memoria. Sin red, o con el límite de GitHub agotado, se muestra la última copia.
 - **El token** se guarda en el **almacén de credenciales del sistema** (Credential Manager en
   Windows, Llavero en macOS, Secret Service en Linux) y nunca en `settings.json`, que solo guarda
   el login y los emails de la cuenta. Solo viaja a `https://api.github.com/`, no se siguen
-  redirecciones y no aparece en registros, cachés ni mensajes de error. Un token que una versión
-  anterior hubiera dejado en `settings.json` se mueve al almacén al arrancar.
+  redirecciones y no aparece en registros, cachés ni mensajes de error.
 - **En Linux** hace falta un servicio de Secret Service en marcha (GNOME Keyring o KWallet, por
   ejemplo); sin él, la conexión falla con «No se pudo acceder al almacén de credenciales del
   sistema».
-- **Dónde se cachea.** El perfil, el calendario y el avatar (como data URL) se guardan en
-  `github-cache.json`, en la carpeta de datos; con **«Solo memoria»** viven solo en memoria y el
-  archivo se borra. Sin red se muestra la última copia. Las pull requests y su detalle se guardan
-  solo en memoria durante 5 minutos (cambiar de periodo no vuelve a pedirlas; «Reintentar» sí) y,
-  sin red o con el límite de GitHub agotado, se muestra la última copia.
-- **Cómo desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token
-  del almacén, el login y los emails de los ajustes y la caché del perfil; después, **«Revocar el
-  acceso en GitHub»** abre la página de GitHub donde se retira el permiso de la app.
+- **Repos privados**: solo se ven sus pull requests si la cuenta conectada tiene acceso; si no,
+  se avisa del repo que no se pudo consultar.
+- **Desconectar y revocar.** **Ajustes → Cuenta de GitHub → «Desconectar»** borra el token, el
+  login, los emails y la caché del perfil; **«Revocar el acceso en GitHub»** abre la página de
+  GitHub donde se retira el permiso de la app.
 
 ---
 
 ## Instalación
 
 Descarga el instalador de tu sistema desde
-[**Releases**](https://github.com/RenzoRamosDEV/AgentBoard/releases):
+[**Releases**](https://github.com/RenzoRamosDEV/AgentBoard/releases/latest):
 
 | Archivo | Qué es |
 | --- | --- |
 | `AgentBoard-App_<versión>_linux_…` (`.AppImage`, `.deb`, `.rpm`) | La app para Linux |
 | `AgentBoard-App_<versión>_windows_…` (`.msi`, `-setup.exe`) | La app para Windows |
-| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS universal |
+| `AgentBoard-App_<versión>_macos_universal.dmg` | La app para macOS (Intel y Apple Silicon) |
+
+Después, la app avisa de cada versión nueva y se actualiza sola desde **Ajustes → Acerca de**.
 
 > [!NOTE]
 > Los binarios de Windows y macOS van sin firmar; la primera vez el sistema pedirá confirmación
@@ -304,20 +379,25 @@ en Linux, WebKitGTK 4.1.
 
 ```bash
 npm ci
-npm run tauri dev     # app con recarga en caliente
-npm run dev           # solo la interfaz en el navegador, con datos de ejemplo (sin Rust)
-npm test              # tests del frontend (vitest)
+npm run tauri dev       # app completa con recarga en caliente
+npm run dev             # solo la interfaz en el navegador, con datos de ejemplo (sin Rust)
+npm test                # tests del frontend (vitest)
+npm run bundle-pricing  # regenera el catálogo de precios integrado (antes de una release)
 ```
 
 Backend:
 
 ```bash
-cargo test  --manifest-path src-tauri/Cargo.toml --workspace
+cargo test --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
-Cada Pull Request compila y prueba en **Linux y Windows** (macOS, a mano o con la etiqueta `ci:macos`), y compara los benchmarks con una
-línea base. Ver [`CONTRIBUTING.md`](CONTRIBUTING.md).
-Resultados de rendimiento (presupuestos, antes y después, pendientes): [`docs/perf/RESULTS.md`](docs/perf/RESULTS.md).
+Con `AGENTBOARD_LOG=debug` (sintaxis de `EnvFilter`) el backend escribe por stderr las trazas
+del escaneo, la ingesta, las consultas y los eventos, con su duración.
+
+Cada Pull Request comprueba formato, clippy, tipos y tests en **Linux y Windows** (macOS, a mano
+o con la etiqueta `ci:macos`) y compara los benchmarks con una línea base. Ver
+[`CONTRIBUTING.md`](CONTRIBUTING.md) y los resultados de rendimiento en
+[`docs/perf/RESULTS.md`](docs/perf/RESULTS.md).
 
 ---
 

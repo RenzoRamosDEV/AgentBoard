@@ -94,8 +94,8 @@ en cada apartado, sus cifras, su gráfico y su tabla.
 
 | Grupo | Apartado | Qué responde |
 | --- | --- | --- |
-| **Coste** | Resumen | Todo de un vistazo: tarjeta de GitHub (si hay cuenta conectada), gasto total frente al periodo anterior, ritmo de gasto, sesiones, llamadas, tokens y acierto de caché; «Gasto en el tiempo» por agente, «Hoy en vivo» con la sesión activa, presupuesto del mes y reparto por agente. Botón **«Copiar resumen»** en Markdown |
-| | Gasto diario | ¿Cuánto gasto cada día? Total, media y mediana, día más caro, días sobre el presupuesto diario, gráfico por agente o por modelo con media móvil de 7 días y tabla por día |
+| **Coste** | Resumen | Todo de un vistazo: tarjeta de GitHub (si hay cuenta conectada: perfil, repos, seguidores, contribuciones, rachas y calendario del año), gasto total frente al periodo anterior, ritmo de gasto, sesiones, llamadas, tokens y acierto de caché; «Gasto en el tiempo» por agente, «Hoy en vivo» con la sesión activa, presupuesto del mes y reparto por agente. Botón **«Copiar resumen»** en Markdown |
+| | Gasto diario | ¿Cuánto gasto cada día? Total, media y mediana, día más caro, días sobre el presupuesto diario, gráfico apilado por agente o por modelo con media móvil de 7 días y la línea del presupuesto, y tabla por día. Pulsar un día filtra el resto de la pantalla por él |
 | | Por agente | ¿Qué agente uso más? Reparto del gasto, una tarjeta por agente (coste, llamadas, sesiones, acierto de caché, errores) y comparativa |
 | | Por modelo | ¿Uso el modelo adecuado? Reparto del gasto, turnos de edición y acierto a la primera, y ranking de modelos |
 | **Trabajo** | Proyectos | ¿Qué proyecto se lleva el gasto y por qué? Coste, agentes, sesiones, tiempo activo y modelo principal (columnas configurables), con detalle de proyecto y de sesión y **Fusionar proyectos** |
@@ -115,7 +115,7 @@ en cada apartado, sus cifras, su gráfico y su tabla.
 - **Agentes y proyectos** — se detectan solos y se filtran desde la barra superior (con buscador
   de proyectos). Todos los apartados respetan el filtro.
 - **Comparación automática** — el gasto total se compara con el periodo anterior de la misma
-  duración.
+  duración (con «Hoy», con ayer). Con «Hoy», «Gasto en el tiempo» pasa a gasto por hora.
 - **Buscador rápido** (`Ctrl K` / `⌘K`) — salta a un apartado, deja solo un proyecto o abre una
   sesión reciente.
 - **En vivo** — un vigilante de archivos relee los logs en cuanto cambian; «Actualizado hace…»
@@ -124,15 +124,17 @@ en cada apartado, sus cifras, su gráfico y su tabla.
 
 ### Proyectos y sesiones
 
-El detalle de un proyecto reúne su coste acumulado por día, actividades, modelos, ramas,
-sesiones y latencia por herramienta. El de una sesión muestra el **coste acumulado** llamada a
-llamada con las **compactaciones de contexto** marcadas, cada turno con su actividad y coste, y
-la latencia **p50 / p95** de cada herramienta.
+La tabla de **Proyectos** tiene buscador y columnas a elegir (ramas, turnos, compactaciones,
+herramientas y errores, subagentes, último uso…). El detalle de un proyecto reúne su gasto
+diario, el reparto por actividad, el coste por modelo y por rama, las herramientas más usadas y
+las que fallan, y sus sesiones. El de una sesión muestra el **coste acumulado** llamada a llamada
+con las **compactaciones de contexto** marcadas, cada turno con su actividad, herramientas,
+tokens y coste, y los **subagentes** que lanzó (cada uno enlaza de vuelta a su sesión principal).
 
 Las carpetas de un mismo repo se agrupan solas (incluidos los worktrees de
 `.claude/worktrees/`). Si un worktree de otra herramienta (Orca, `../repo-feature`…) sale como
 proyecto aparte, **Fusionar proyectos** lo suma a un proyecto principal, con vista previa de
-sesiones y coste, en todas las vistas, filtros y exportaciones. La fusión vive en los ajustes de
+sesiones y coste, en todas las vistas y filtros. La fusión vive en los ajustes de
 AgentBoard (los logs no se tocan) y **«Separar»** la deshace.
 
 ### Git y pull requests
@@ -160,13 +162,15 @@ descripción en Markdown, conversación, comentarios de revisión y archivos con
 ### Además
 
 - **Bandeja del sistema** con el gasto del mes y su proyección al pasar el ratón (y, si quieres,
-  el de hoy) y un **panel de hoy** emergente. Al cerrar la ventana la app sigue en la bandeja y,
+  el de hoy) y un **panel de hoy** emergente: gasto de hoy frente a ayer, gasto por horas,
+  presupuesto diario y proyectos del día. Al cerrar la ventana la app sigue en la bandeja y,
   pasado un rato, libera la memoria de la ventana.
 - **Dos temas**, «Gris piedra» (el de las instalaciones nuevas) y «Oscuro», con color de acento
   ajustable (o modo arcoíris) ajustado a contraste AA.
 - **Idiomas**: español, inglés, portugués o francés (o el del sistema).
-- **Estado de las fuentes**: por agente, archivos leídos, errores de lectura y si el vigilante
-  está en marcha.
+- **Estado de las fuentes**: por agente, última lectura, archivos leídos, errores y si el
+  vigilante está en marcha, con el botón **«Volver a escanear»**. En Datos y privacidad se ven
+  además las carpetas de logs detectadas.
 - **Copia de ajustes**: exportar a un archivo o al portapapeles e importar con vista previa.
 - **Actualizaciones**: avisa de cada versión nueva y se actualiza desde la propia app.
 

@@ -4,6 +4,17 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 3.0.2 — 2026-12-28
+
+Parche: ajustes visuales de varias pantallas sin añadir funciones.
+
+### Corregido
+- Skills: la tabla ya no se corta por la derecha a 1440 px (Skills y Subagentes van una debajo de otra) y las barras de invocaciones son grises, porque el ámbar se reserva para el dinero.
+- Precios: a 1024 px la tabla cabe entera, con cabeceras de dos líneas alineadas abajo.
+- Las filas de cuatro cifras se muestran 4 en fila, o 2 + 2 en ventanas estrechas, en vez de 3 + 1.
+- Por modelo: las barras de «Edición y acierto» ya no desaparecen a 1024 px, empiezan todas a la misma altura y van en verde.
+- Git: los títulos de eje del gráfico ya no pisan la marca superior, y el botón «Mergear» de la lista es un botón normal (sigue siendo el principal en el detalle de la PR).
+
 ## 3.0.1 — 2026-12-24
 
 Parche: corrige el color del borde de las tarjetas sin añadir funciones.

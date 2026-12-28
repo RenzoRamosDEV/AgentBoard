@@ -12,11 +12,12 @@ import { useGithubQuery } from "./useGithubQuery";
 
 const QUERY = "get_pull_requests";
 
-export function MergeButton({ owner, repo, number, open = true }: { owner: string; repo: string; number: number; open?: boolean }) {
+/** En la lista va como botón normal (una fila tras otra no compiten por la atención); en el detalle, principal. */
+export function MergeButton({ owner, repo, number, open = true, quiet = false }: { owner: string; repo: string; number: number; open?: boolean; quiet?: boolean }) {
   return (
     <button
       type="button"
-      className={`btn btn-sm ${open ? "btn-primary" : "btn-ghost"}`}
+      className={`btn btn-sm ${!open ? "btn-ghost" : quiet ? "" : "btn-primary"}`.trimEnd()}
       title={open ? t("Abre la pull request en GitHub para mergearla") : undefined}
       onClick={(e) => {
         e.stopPropagation();
@@ -45,7 +46,7 @@ const columns = (now: number): Column<PullRequestRow>[] => [
   },
   { key: "author", label: t("Autor"), sortValue: (r) => r.author ?? "", render: (r) => r.author ?? "—" },
   { key: "created", label: t("Creada"), align: "right", sortValue: (r) => r.createdAt, render: (r) => fmt.commitDate(r.createdAt, now) },
-  { key: "merge", label: "", title: t("Mergear"), align: "right", render: (r) => <MergeButton owner={r.owner} repo={r.repo} number={r.number} /> },
+  { key: "merge", label: "", title: t("Mergear"), align: "right", render: (r) => <MergeButton owner={r.owner} repo={r.repo} number={r.number} quiet /> },
 ];
 
 function Notes({ list, nav }: { list: PullRequestList; nav: Nav }) {

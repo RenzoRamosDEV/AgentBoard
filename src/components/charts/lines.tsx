@@ -68,8 +68,9 @@ export function DualAxis(p: { labels: string[]; bars: number[]; line: number[]; 
   const lineFormat = p.lineFormat ?? fmtDefault;
   const right = AXIS_LEFT;
   const plotW = Math.max(10, width - AXIS_LEFT - right);
-  const plotH = height - AXIS_BOTTOM - 16;
-  const top = 16;
+  // Hueco arriba para los títulos de eje («Commits», «Gasto en IA»): no pisan la marca superior.
+  const top = 28;
+  const plotH = height - AXIS_BOTTOM - top;
   const n = Math.max(1, p.labels.length);
   const slot = plotW / n;
   const bar = slotBar(slot, Math.min(barGap(n), slot / 3));

@@ -66,12 +66,12 @@ function Content({ d, prices }: { d: Data; prices: PriceRow[] | undefined }) {
           <div className="quality">
             {withData.map((m) => (
               <div key={m.model} className="quality-row">
-                <span className="mono ellipsis">{modelName(m.model)}</span>
+                <span className="ellipsis">{modelName(m.model)}</span>
                 <span className="muted">{tn(m.editTurns, "{n} turno de edición", "{n} turnos de edición", { n: fmt.int(m.editTurns) })}</span>
                 {m.oneShot == null ? (
                   <span className="faint">{t("sin datos suficientes")}</span>
                 ) : (
-                  <HBars ariaLabel={t("Acierto a la primera de {modelo}", { modelo: modelName(m.model) })} items={[{ key: m.model, label: "", value: m.oneShot, text: fmt.pct(m.oneShot) }]} />
+                  <HBars ariaLabel={t("Acierto a la primera de {modelo}", { modelo: modelName(m.model) })} items={[{ key: m.model, label: "", value: m.oneShot, text: fmt.pct(m.oneShot), color: "var(--success)" }]} />
                 )}
               </div>
             ))}

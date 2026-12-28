@@ -357,12 +357,12 @@ export function createMockHandler() {
           // Importes pequeños (suman < $1), como en una máquina real.
           case "skill": return [row("claude-in-chrome", 0.15, 2), row("claude-api", 0.07, 1), row("dataviz", 0.05, 1), row("anthropic-skills:docs", 0.02, 1)];
           case "mcp": return [row("figma", 0, 23), row("claude_ai_Slack", 0, 5), row("claude_ai_Supabase", 0, 1)];
+          // Cada tipo cuesta menos que su agente (Claude Code $51.90, Codex $4.10): el resto es la conversación principal.
           case "agent_type": return [
-            { ...row("general-purpose", 100.4, 1652), key: "claude-code:general-purpose", agent: "claude-code" },
-            { ...row("general", 12.3, 210), key: "opencode:general", agent: "opencode" },
-            { ...row("code-reviewer", 9.21, 104), key: "claude-code:code-reviewer", agent: "claude-code" },
-            { ...row("worker", 6.1, 95), key: "codex:worker", agent: "codex" },
-            { ...row("Explore", 4.8, 82), key: "claude-code:Explore", agent: "claude-code" },
+            { ...row("general-purpose", 14.6, 412), key: "claude-code:general-purpose", agent: "claude-code" },
+            { ...row("code-reviewer", 4.2, 104), key: "claude-code:code-reviewer", agent: "claude-code" },
+            { ...row("Explore", 2.3, 82), key: "claude-code:Explore", agent: "claude-code" },
+            { ...row("worker", 1.2, 95), key: "codex:worker", agent: "codex" },
           ];
           case "tool": return [row("Bash", 0, 1204, 96), row("Read", 0, 980, 4), row("Edit", 0, 702, 21), row("Grep", 0, 410, 0), row("Write", 0, 120, 2)].map((r) => ({ ...r, costUsd: 0 }));
           case "command": return [row("git", 0, 402, 3), row("cargo", 0, 310, 44), row("npm", 0, 280, 20), row("ls", 0, 150, 0), row("rg", 0, 62, 1)].map((r) => ({ ...r, costUsd: 0 }));

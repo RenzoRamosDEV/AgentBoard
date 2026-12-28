@@ -230,6 +230,9 @@ textarea.input { max-width: 100%; resize: vertical; }
 .kpi-unit { font-size: var(--fs-card-title); color: var(--text-label); font-weight: 500; }
 .kpis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
 .kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+/* Con cuatro KPI: los cuatro en fila o 2 + 2, nunca 3 + 1 con uno huérfano. */
+.kpis:has(> :nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 1100px) { .kpis:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .delta { font-size: var(--fs-label); font-weight: 500; }
 .delta-good { color: var(--success); }
@@ -351,7 +354,11 @@ textarea.input { max-width: 100%; resize: vertical; }
 .table .num { text-align: right; }
 .table-fixed { table-layout: fixed; }
 .table-fixed th, .table-fixed td { overflow: hidden; text-overflow: ellipsis; }
-.table-fixed thead th { white-space: normal; }
+.table-fixed thead th { white-space: normal; vertical-align: bottom; }
+.table-fixed th, .table-fixed td { padding-inline: 8px; }
+/* En columnas estrechas la flecha de orden pasa de línea en vez de cortar la cabecera con «…». */
+.table-fixed .sort { display: inline; white-space: normal; }
+.table-fixed .sort-arrow { display: inline-block; margin-left: 4px; }
 .table tbody tr:hover th, .table tbody tr:hover td { background: var(--surface-2); }
 .table tbody tr:last-child th, .table tbody tr:last-child td { border-bottom: none; }
 .table tfoot td { border-top: 1px solid var(--border); border-bottom: none; color: var(--text-primary); font-weight: 600; }
@@ -564,7 +571,7 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .row { display: flex; gap: 20px; flex-wrap: wrap; }
 .row > * { flex: 1 1 320px; }
 /* Tarjetas con tabla: lado a lado solo si cada una cabe sin scroll horizontal. */
-.row-wide > * { flex-basis: 560px; }
+.row-wide > * { flex-basis: 640px; }
 .note { font-size: var(--fs-label); color: var(--text-label); margin: 0; }
 
 /* ---------- Pantallas ---------- */
@@ -616,8 +623,9 @@ kbd { font-family: var(--font-mono); font-size: var(--fs-label); color: var(--te
 .facts dt { font-size: var(--fs-label); color: var(--text-label); }
 .facts dd { margin: 2px 0 0; font-weight: 500; }
 .cell-icon { display: inline-flex; align-items: center; gap: 8px; }
-.quality { display: flex; flex-direction: column; gap: 10px; }
-.quality-row { display: grid; grid-template-columns: minmax(120px, 160px) minmax(110px, auto) 1fr; align-items: center; gap: 12px; font-size: var(--fs-small); }
+/* Columnas compartidas (subgrid): las barras de todas las filas empiezan en la misma x. */
+.quality { display: grid; grid-template-columns: minmax(72px, 140px) minmax(0, auto) minmax(96px, 1fr); gap: 10px 12px; }
+.quality-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; font-size: var(--fs-small); }
 .quality-row .hbar { grid-template-columns: 0 1fr auto; }
 .session-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .session-head h1 { margin: 0; font-size: 22px; font-weight: 600; }

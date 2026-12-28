@@ -20,7 +20,7 @@ const columns = (maxCalls: number): Column<BreakdownRow>[] => [
     render: (r) => (
       <span className="name-meter">
         <span className="mono">{r.label}</span>
-        <Meter value={r.calls} max={maxCalls} height={3} />
+        <Meter value={r.calls} max={maxCalls} tone="neutral" height={3} />
       </span>
     ),
   },

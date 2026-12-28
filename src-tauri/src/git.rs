@@ -467,7 +467,7 @@ pub fn overview_with<R: Reader + ?Sized>(
         active_branches: report::count(&statuses, BranchStatus::Active),
         merged_branches: report::count(&statuses, BranchStatus::Merged),
         abandoned_branches: report::count(&statuses, BranchStatus::Abandoned),
-        cost_per_commit_usd: (commits > 0).then(|| cost / commits as f64),
+        cost_per_commit_usd: (commits > 0).then_some(cost / commits as f64),
         daily,
         skipped,
         unread,

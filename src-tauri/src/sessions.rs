@@ -881,7 +881,7 @@ pub fn after_compaction(turns: &[(i64, f64)], compactions: &[i64]) -> Option<Aft
     let after = avg(turns.iter().filter(|t| t.0 >= cut).map(|t| t.1).collect())?;
     Some(AfterCompaction {
         k,
-        ratio: (before > 0.0).then(|| after / before),
+        ratio: (before > 0.0).then_some(after / before),
     })
 }
 

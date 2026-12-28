@@ -529,7 +529,7 @@ pub fn activity_from(
         by_activity.entry(r.get(0)?).or_default().cost += r.get::<_, f64>(1)?;
     }
 
-    let rate = |a: &Acc| (a.edit_turns > 0).then(|| a.one_shot as f64 / a.edit_turns as f64);
+    let rate = |a: &Acc| (a.edit_turns > 0).then_some(a.one_shot as f64 / a.edit_turns as f64);
     let mut activities: Vec<ActivityRow> = by_activity
         .iter()
         .map(|(k, a)| ActivityRow {

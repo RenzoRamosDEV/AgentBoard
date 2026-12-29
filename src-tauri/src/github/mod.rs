@@ -145,6 +145,36 @@ impl From<Failure> for GithubError {
     }
 }
 
+/// `f` sobre cada elemento con hasta `max` hilos; los resultados salen en el orden de `items`.
+pub(crate) fn parallel_map<T: Sync, R: Send>(
+    items: &[T],
+    max: usize,
+    f: impl Fn(&T) -> R + Sync,
+) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<R>>> = items.iter().map(|_| Mutex::new(None)).collect();
+    let work = || loop {
+        let i = next.fetch_add(1, Ordering::SeqCst);
+        let Some(item) = items.get(i) else {
+            break;
+        };
+        let result = f(item);
+        *slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+    };
+    std::thread::scope(|s| {
+        for _ in 1..max.clamp(1, items.len().max(1)) {
+            s.spawn(work);
+        }
+        work();
+    });
+    slots
+        .into_iter()
+        .filter_map(|slot| slot.into_inner().unwrap_or_else(|e| e.into_inner()))
+        .collect()
+}
+
 pub(super) fn checked(response: Result<HttpResponse, NetError>) -> Result<String, Failure> {
     let response = response.map_err(|NetError| Failure::Transient)?;
     parse::classify(response.status, &response.body)?;

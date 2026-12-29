@@ -115,6 +115,8 @@ const MAX_COMMENT_PAGES: u32 = 10;
 const MAX_FILE_PAGES: u32 = 30;
 const MAX_PATCH_BYTES: usize = 20_000;
 const CACHE_TTL_MS: i64 = 5 * 60_000;
+/// Repos descargados a la vez al pedir la lista de pull requests.
+const MAX_PARALLEL_REPOS: usize = 6;
 
 #[derive(Deserialize)]
 struct User {
@@ -310,6 +312,13 @@ pub fn open_pulls(
     now: i64,
 ) -> PullRequestList {
     let mut seen = std::collections::HashSet::new();
+    let unique: Vec<&ProjectRepo> = repos.iter().filter(|r| seen.insert(r.repo.key())).collect();
+    // Cada repo es una descarga independiente: en paralelo, con un tope de hilos. Los
+    // resultados se recorren en el orden de `repos`, así fallos y conteos no dependen de qué
+    // hilo termina antes.
+    let results = super::parallel_map(&unique, MAX_PARALLEL_REPOS, |r| {
+        repo_pulls(http, token, cache, &r.repo, force, now)
+    });
     let mut out = PullRequestList {
         pulls: Vec::new(),
         repos: 0,
@@ -317,12 +326,9 @@ pub fn open_pulls(
         authenticated: token.is_some(),
         stale: false,
     };
-    for ProjectRepo { project, repo } in repos {
-        if !seen.insert(repo.key()) {
-            continue;
-        }
+    for (ProjectRepo { project, repo }, result) in unique.into_iter().zip(results) {
         out.repos += 1;
-        match repo_pulls(http, token, cache, repo, force, now) {
+        match result {
             Ok((rows, stale)) => {
                 out.stale |= stale;
                 out.pulls.extend(
@@ -384,6 +390,12 @@ fn comment(kind: &'static str, c: ApiComment) -> Result<PullComment, Failure> {
     })
 }
 
+/// Resultado de una descarga lanzada en otro hilo; si el hilo entró en pánico, fallo
+/// transitorio.
+fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T, Failure>>) -> Result<T, Failure> {
+    handle.join().unwrap_or(Err(Failure::Transient))
+}
+
 fn download_detail(
     http: &dyn GithubHttp,
     token: Option<&str>,
@@ -392,25 +404,40 @@ fn download_detail(
     now: i64,
 ) -> Result<PullRequestDetail, Failure> {
     let base = format!("{API}/{}", repo.full_name());
-    let pull: ApiPullDetail = get_json(http, token, &format!("{base}/pulls/{number}"))?;
-    let (issue, _) = paged::<ApiComment>(
-        http,
-        token,
-        &format!("{base}/issues/{number}/comments"),
-        MAX_COMMENT_PAGES,
-    )?;
-    let (review, _) = paged::<ApiComment>(
-        http,
-        token,
-        &format!("{base}/pulls/{number}/comments"),
-        MAX_COMMENT_PAGES,
-    )?;
-    let (files, files_truncated) = paged::<ApiFile>(
-        http,
-        token,
-        &format!("{base}/pulls/{number}/files"),
-        MAX_FILE_PAGES,
-    )?;
+    // Las cuatro descargas son independientes: en paralelo. Los errores se comprueban en el
+    // mismo orden que antes (PR, comentarios, revisiones, archivos).
+    let (pull, issue, review, files) = std::thread::scope(|s| {
+        let issue = s.spawn(|| {
+            paged::<ApiComment>(
+                http,
+                token,
+                &format!("{base}/issues/{number}/comments"),
+                MAX_COMMENT_PAGES,
+            )
+        });
+        let review = s.spawn(|| {
+            paged::<ApiComment>(
+                http,
+                token,
+                &format!("{base}/pulls/{number}/comments"),
+                MAX_COMMENT_PAGES,
+            )
+        });
+        let files = s.spawn(|| {
+            paged::<ApiFile>(
+                http,
+                token,
+                &format!("{base}/pulls/{number}/files"),
+                MAX_FILE_PAGES,
+            )
+        });
+        let pull = get_json::<ApiPullDetail>(http, token, &format!("{base}/pulls/{number}"));
+        (pull, joined(issue), joined(review), joined(files))
+    });
+    let pull = pull?;
+    let (issue, _) = issue?;
+    let (review, _) = review?;
+    let (files, files_truncated) = files?;
     let mut comments = issue
         .into_iter()
         .map(|c| comment("comment", c))
@@ -507,6 +534,60 @@ pub fn pull_detail(
 mod tests {
     use super::super::http::FakeGithubHttp;
     use super::*;
+
+    /// Doble que cuenta cuántas peticiones llegan a la vez: cada una espera un poco antes de
+    /// delegar en `inner`.
+    pub(super) struct Concurrent {
+        inner: FakeGithubHttp,
+        in_flight: std::sync::atomic::AtomicUsize,
+        max: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Concurrent {
+        pub(super) fn new(inner: FakeGithubHttp) -> Self {
+            Self {
+                inner,
+                in_flight: Default::default(),
+                max: Default::default(),
+            }
+        }
+
+        pub(super) fn max_in_flight(&self) -> usize {
+            self.max.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl GithubHttp for Concurrent {
+        fn get(
+            &self,
+            url: &str,
+            headers: &super::super::http::Headers,
+        ) -> Result<super::super::http::HttpResponse, super::super::http::NetError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+            self.max.fetch_max(now, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(60));
+            self.in_flight.fetch_sub(1, SeqCst);
+            self.inner.get(url, headers)
+        }
+
+        fn post_json(
+            &self,
+            url: &str,
+            headers: &super::super::http::Headers,
+            body: &str,
+        ) -> Result<super::super::http::HttpResponse, super::super::http::NetError> {
+            self.inner.post_json(url, headers, body)
+        }
+
+        fn get_bytes(
+            &self,
+            url: &str,
+            headers: &super::super::http::Headers,
+        ) -> Result<super::super::http::BinaryResponse, super::super::http::NetError> {
+            self.inner.get_bytes(url, headers)
+        }
+    }
 
     const NOW: i64 = 1_797_080_400_000; // 12 dic 2026 13:00 UTC
     const MINUTE: i64 = 60_000;
@@ -740,6 +821,55 @@ mod tests {
                 .map(|p| (p.repo.as_str(), p.number))
                 .collect();
             assert_eq!(order, [("hello", 2), ("hello", 1), ("private", 5)]);
+        }
+
+        #[test]
+        fn los_repos_se_descargan_en_paralelo_y_los_fallos_salen_en_su_orden() {
+            let repo = |i: usize| ProjectRepo {
+                project: format!("p{i}"),
+                repo: RepoId::new("octo", &format!("r{i}")).unwrap(),
+            };
+            let repos: Vec<ProjectRepo> = (0..8).map(repo).collect();
+            let mut fake = FakeGithubHttp::default();
+            for i in [0, 2, 4, 6] {
+                fake = fake.on_get(
+                    &list_url(&format!("octo/r{i}"), 1),
+                    200,
+                    &page_of(i as i64 + 1, 1),
+                );
+            }
+            for i in [1, 5] {
+                fake = fake.on_get(&list_url(&format!("octo/r{i}"), 1), 404, "");
+            }
+            // r3 y r7 sin respuesta: fallo de red.
+            let http = Concurrent::new(fake);
+            let got = open_pulls(
+                &http,
+                Some(TOKEN),
+                &PullCache::default(),
+                &repos,
+                all(),
+                false,
+                NOW,
+            );
+            assert!(http.max_in_flight() > 1, "descargas en paralelo");
+            assert!(http.max_in_flight() <= MAX_PARALLEL_REPOS);
+            assert_eq!(got.repos, 8);
+            let failed: Vec<(&str, &str)> = got
+                .failures
+                .iter()
+                .map(|f| (f.project.as_str(), f.reason.as_str()))
+                .collect();
+            assert_eq!(
+                failed,
+                [
+                    ("p1", "not_found"),
+                    ("p3", "offline"),
+                    ("p5", "not_found"),
+                    ("p7", "offline")
+                ]
+            );
+            assert_eq!(got.pulls.len(), 4);
         }
 
         #[test]
@@ -995,8 +1125,28 @@ mod tests {
         fn pide_pr_comentarios_revisiones_y_archivos() {
             let http = complete();
             get(&http).unwrap();
-            let asked: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
-            assert_eq!(asked, urls().to_vec());
+            // En paralelo: el orden de llegada no está fijado.
+            let mut asked: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
+            asked.sort();
+            let mut expected = urls().to_vec();
+            expected.sort();
+            assert_eq!(asked, expected);
+        }
+
+        #[test]
+        fn las_cuatro_descargas_del_detalle_van_en_paralelo() {
+            let http = Concurrent::new(complete());
+            pull_detail(
+                &http,
+                Some(TOKEN),
+                &PullCache::default(),
+                &id(),
+                12,
+                false,
+                NOW,
+            )
+            .unwrap();
+            assert_eq!(http.max_in_flight(), 4);
         }
 
         #[test]

@@ -429,8 +429,10 @@ fn connected_account(
     settings: &Settings,
     store: &dyn crate::github::secrets::SecretStore,
 ) -> Option<crate::github::Account> {
-    match (settings.clone().normalized().github_user, store.get()) {
-        (Some(login), Ok(Some(token))) => Some(crate::github::Account { login, token }),
+    // Primero el login: sin cuenta no se consulta el llavero (D-Bus en Linux).
+    let login = settings.clone().normalized().github_user?;
+    match store.get() {
+        Ok(Some(token)) => Some(crate::github::Account { login, token }),
         _ => None,
     }
 }
@@ -1038,7 +1040,38 @@ mod tests {
     mod github_profile {
         use super::*;
         use crate::github::http::FakeGithubHttp;
-        use crate::github::secrets::MemorySecretStore;
+        use crate::github::secrets::{MemorySecretStore, SecretError, SecretStore};
+
+        /// Almacén que cuenta las lecturas del llavero.
+        #[derive(Default)]
+        struct CountingStore {
+            inner: MemorySecretStore,
+            reads: std::sync::atomic::AtomicUsize,
+        }
+
+        impl SecretStore for CountingStore {
+            fn get(&self) -> Result<Option<String>, SecretError> {
+                self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.inner.get()
+            }
+            fn set(&self, value: &str) -> Result<(), SecretError> {
+                self.inner.set(value)
+            }
+            fn delete(&self) -> Result<(), SecretError> {
+                self.inner.delete()
+            }
+        }
+
+        #[test]
+        fn sin_login_no_se_lee_el_llavero() {
+            let store = CountingStore::default();
+            store.inner.set("gho_x").unwrap();
+            assert_eq!(connected_account(&settings(None, false), &store), None);
+            assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+            let account = connected_account(&settings(Some("octocat"), false), &store);
+            assert_eq!(account.map(|a| a.token), Some("gho_x".to_string()));
+            assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
 
         const USER_URL: &str = "https://api.github.com/user";
         const GRAPHQL_URL: &str = "https://api.github.com/graphql";

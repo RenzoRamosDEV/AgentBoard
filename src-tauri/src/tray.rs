@@ -53,16 +53,9 @@ impl<T: PartialEq> LastApplied<T> {
     }
 }
 
-/// Reconstruye el menú de la bandeja con el gasto de hoy, solo si su línea cambió.
-pub fn refresh(
-    app: &tauri::AppHandle,
-    readers: &crate::db::ReadPool,
-    tray: &TrayIcon,
-    menu: &LastApplied<String>,
-) {
-    let Ok(today) = readers.with(|conn| Ok(crate::alerts::today_spent(conn).unwrap_or(0.0))) else {
-        return;
-    };
+/// Reconstruye el menú de la bandeja con el gasto de hoy, solo si su línea cambió. El gasto
+/// llega ya leído (`alerts::Spending`): no se vuelve a consultar la caché.
+pub fn refresh(app: &tauri::AppHandle, today: f64, tray: &TrayIcon, menu: &LastApplied<String>) {
     menu.apply_if_changed(today_line(today), |line| match build_menu(app, line) {
         Ok(menu) => tray.set_menu(Some(menu)).is_ok(),
         Err(e) => {

@@ -6,6 +6,7 @@ use crate::{project_path, settings};
 use anyhow::Result;
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::RwLock;
 
@@ -52,7 +53,7 @@ impl std::fmt::Display for MergeError {
 impl std::error::Error for MergeError {}
 
 fn same(a: &str, b: &str) -> bool {
-    project_path::key(a) == project_path::key(b)
+    project_path::same_key(a, b)
 }
 
 fn find<'a>(known: &'a [Project], root: &str) -> Result<&'a Project, MergeError> {
@@ -188,7 +189,12 @@ impl Row {
 
 /// Fila de la carpeta `id` (de raíz y nombre propios `natural`) en su grupo: la del principal,
 /// con la grafía y el nombre que ya tiene en la caché o, si no tiene filas, los de la fusión.
-fn grouped(id: i64, natural: &Project, naturals: &[Project], merges: &[ProjectMerge]) -> Row {
+fn grouped(
+    id: i64,
+    natural: &Project,
+    naturals: &HashMap<String, &Project>,
+    merges: &[ProjectMerge],
+) -> Row {
     let target = resolve(merges, &natural.root);
     if same(target, &natural.root) {
         return Row {
@@ -199,13 +205,16 @@ fn grouped(id: i64, natural: &Project, naturals: &[Project], merges: &[ProjectMe
             own_name: None,
         };
     }
-    let main = find(naturals, target).cloned().unwrap_or_else(|_| Project {
-        root: target.to_string(),
-        name: merges
-            .iter()
-            .find(|m| same(&m.into, target))
-            .map_or_else(|| target.to_string(), |m| m.into_name.clone()),
-    });
+    let main = naturals
+        .get(&project_path::key(target))
+        .map(|p| (*p).clone())
+        .unwrap_or_else(|| Project {
+            root: target.to_string(),
+            name: merges
+                .iter()
+                .find(|m| same(&m.into, target))
+                .map_or_else(|| target.to_string(), |m| m.into_name.clone()),
+        });
     Row {
         id,
         root: main.root,
@@ -231,9 +240,17 @@ pub fn apply(conn: &Connection, merges: &[ProjectMerge]) -> Result<bool> {
         })?
         .collect::<rusqlite::Result<_>>()?;
     let naturals: Vec<Project> = rows.iter().map(Row::natural).collect();
+    // Clave normalizada de cada raíz, calculada una vez (la primera fila gana, como `find`):
+    // buscar el principal de cada carpeta fusionada no recorre todas las demás.
+    let mut by_key: HashMap<String, &Project> = HashMap::with_capacity(naturals.len());
+    for natural in &naturals {
+        by_key
+            .entry(project_path::key(&natural.root))
+            .or_insert(natural);
+    }
     let mut changed = false;
     for (row, natural) in rows.iter().zip(&naturals) {
-        let wanted = grouped(row.id, natural, &naturals, merges);
+        let wanted = grouped(row.id, natural, &by_key, merges);
         if wanted != *row {
             conn.prepare_cached(
                 "UPDATE projects SET repo_root = ?1, name = ?2, own_root = ?3, own_name = ?4

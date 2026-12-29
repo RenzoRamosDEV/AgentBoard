@@ -342,14 +342,14 @@ impl<'a> Writer<'a> {
 
     /// Grafía ya guardada de la misma raíz: la primera vista da nombre y ruta al proyecto.
     fn known_root(&self, root: &str) -> Result<Option<String>> {
-        let key = project_path::key(root);
         let mut stmt = self
             .tx
             .prepare_cached("SELECT COALESCE(own_root, repo_root) FROM projects ORDER BY id")?;
         let roots = stmt.query_map([], |r| r.get::<_, String>(0))?;
         for known in roots {
             let known = known?;
-            if project_path::key(&known) == key {
+            // Sin calcular la clave de cada fila: solo las rutas de Windows la necesitan.
+            if project_path::same_key(&known, root) {
                 return Ok(Some(known));
             }
         }

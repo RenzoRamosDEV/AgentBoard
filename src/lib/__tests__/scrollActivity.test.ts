@@ -77,6 +77,22 @@ describe("actividad de desplazamiento", () => {
     expect(scrolling(box)).toBe(false);
   });
 
+  it("una ráfaga de desplazamientos pone la marca una vez y deja un único temporizador", () => {
+    const set = vi.spyOn(box, "setAttribute");
+    for (let i = 0; i < 50; i++) {
+      scroll(box);
+      vi.advanceTimersByTime(10);
+    }
+    expect(set).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    // La espera cuenta desde el último desplazamiento (a los 490 ms).
+    vi.advanceTimersByTime(800 - 10 - 1);
+    expect(scrolling(box)).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(scrolling(box)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("al desmontar deja de escuchar y no deja marcas pendientes", () => {
     scroll(box);
     dispose();

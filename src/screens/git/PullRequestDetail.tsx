@@ -1,3 +1,4 @@
+import { memo, useState } from "react";
 import { api, type PullComment, type PullFile, type PullRef, type PullRequestDetail as Detail } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { msg, t } from "../../lib/i18n";
@@ -35,10 +36,31 @@ function Counts({ additions, deletions }: { additions: number; deletions: number
   );
 }
 
-function FileDiff({ file, d }: { file: PullFile; d: Detail }) {
+/** Líneas del diff: un `div` por línea, por eso solo se pintan con el archivo desplegado. */
+function Patch({ patch }: { patch: string }) {
   return (
-    <details className="pr-file">
-      <summary>
+    <pre className="diff">
+      {patch.split("\n").map((line, i) => (
+        <div key={i} className={diffClass(line)}>
+          {line}
+        </div>
+      ))}
+    </pre>
+  );
+}
+
+/** Archivo cambiado, plegado: el diff se pinta al desplegarlo (una PR puede traer 3000 archivos). */
+const FileDiff = memo(function FileDiff({ file, d }: { file: PullFile; d: Detail }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details className="pr-file" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      {/* Al pulsar para desplegar se pinta ya, sin esperar al evento toggle (que llega después
+          de abrirse y dejaría un fotograma con el archivo abierto y vacío). */}
+      <summary
+        onClick={(e) => {
+          if (!(e.currentTarget.parentElement as HTMLDetailsElement).open) setOpen(true);
+        }}
+      >
         <span className="mono ellipsis">{file.filename}</span>
         <span className="faint">{FILE_STATUS[file.status] ? t(FILE_STATUS[file.status]) : file.status}</span>
         <Counts additions={file.additions} deletions={file.deletions} />
@@ -46,13 +68,7 @@ function FileDiff({ file, d }: { file: PullFile; d: Detail }) {
       {file.patch === null ? (
         <p className="faint">{t("Sin diff: archivo binario o demasiado grande.")}</p>
       ) : (
-        <pre className="diff">
-          {file.patch.split("\n").map((line, i) => (
-            <div key={i} className={diffClass(line)}>
-              {line}
-            </div>
-          ))}
-        </pre>
+        open && <Patch patch={file.patch} />
       )}
       {file.truncated && (
         <p className="faint">
@@ -64,7 +80,7 @@ function FileDiff({ file, d }: { file: PullFile; d: Detail }) {
       )}
     </details>
   );
-}
+});
 
 function Comment({ c }: { c: PullComment }) {
   return (

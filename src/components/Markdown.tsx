@@ -3,7 +3,7 @@
  * nunca se interpreta como HTML, los enlaces no navegan dentro de la app (la URL queda en el
  * tooltip) y las imágenes se quedan en su texto alternativo.
  */
-import type { ReactNode } from "react";
+import { memo, useMemo, type ReactNode } from "react";
 
 const INLINE =
   /`([^`]+)`|!\[([^\]]*)\]\(([^)\s]+)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)|~~(.+?)~~|\*([^*\s][^*]*?)\*|(?<!\w)_([^_\s][^_]*?)_(?!\w)/;
@@ -101,6 +101,8 @@ function blocks(text: string): ReactNode[] {
   return out;
 }
 
-export function Markdown({ text }: { text: string }) {
-  return <div className="markdown">{blocks(text)}</div>;
-}
+/** Markdown de GitHub: el texto solo se vuelve a analizar si cambia. */
+export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const content = useMemo(() => blocks(text), [text]);
+  return <div className="markdown">{content}</div>;
+});

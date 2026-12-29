@@ -1394,7 +1394,8 @@ mod tests {
 
         #[test]
         fn cancelar_no_bloquea_la_hebra_de_la_interfaz() {
-            let src = include_str!("commands.rs");
+            // En Windows el checkout puede traer CRLF.
+            let src = include_str!("commands.rs").replace("\r\n", "\n");
             let start = src.find("pub async fn github_login_cancel(").unwrap();
             let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
             assert!(body.contains("spawn_blocking"), "{body}");

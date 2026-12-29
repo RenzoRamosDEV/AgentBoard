@@ -25,9 +25,13 @@ const GIT_OVERVIEW_QUERY = { live: false, staleMs: 60_000 } as const;
 const usdOrDash = (x: number | null) => (x === null ? "—" : fmt.usd(x));
 
 function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: number } }) {
-  const starts = buckets(range, "day", g.daily.map((d) => d.ts), Date.now());
-  const byDay = new Map(g.daily.map((d) => [new Date(d.ts).setHours(0, 0, 0, 0), d]));
-  const days = starts.map((ts) => byDay.get(ts) ?? { ts, commits: 0, costUsd: 0 });
+  // Días, etiquetas y series del gráfico solo se rehacen al cambiar los datos o el periodo.
+  const { labels, bars, line } = useMemo(() => {
+    const starts = buckets(range, "day", g.daily.map((d) => d.ts), Date.now());
+    const byDay = new Map(g.daily.map((d) => [new Date(d.ts).setHours(0, 0, 0, 0), d]));
+    const days = starts.map((ts) => byDay.get(ts) ?? { ts, commits: 0, costUsd: 0 });
+    return { labels: days.map((d) => fmt.day(d.ts)), bars: days.map((d) => d.commits), line: days.map((d) => d.costUsd) };
+  }, [g.daily, range.from, range.to]);
   return (
     <>
       <div className="kpis">
@@ -38,9 +42,9 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
       <Card title={t("Commits por día y gasto en IA")}>
         <DualAxis
           ariaLabel={t("Commits por día y gasto en IA")}
-          labels={days.map((d) => fmt.day(d.ts))}
-          bars={days.map((d) => d.commits)}
-          line={days.map((d) => d.costUsd)}
+          labels={labels}
+          bars={bars}
+          line={line}
           barLabel={t("Commits")}
           lineLabel={t("Gasto en IA")}
           lineFormat={fmt.usdAxis}

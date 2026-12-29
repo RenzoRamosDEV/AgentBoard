@@ -13,6 +13,7 @@ import { DataTable, type Column } from "../../components/table";
 import { StackedArea } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { Partial, partialNote, ScreenHeader, useDashboard } from "../common";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["summary", "daily", "dailyByAgent", "dailyByModel"] as const;
@@ -38,7 +39,7 @@ function useDays(d: Data, filter: { from?: number; to?: number }) {
 const cost = (r: DayRow) => r.point?.costUsd ?? 0;
 const isEmptyDay = (r: DayRow) => cost(r) === 0 && (r.point?.calls ?? 0) === 0;
 
-const columns = (): Column<DayRow>[] => [
+const columns = memoLast((): Column<DayRow>[] => [
   {
     key: "date",
     label: t("Fecha"),
@@ -64,7 +65,7 @@ const columns = (): Column<DayRow>[] => [
       return total ? fmt.pct(p!.cacheRead / total) : "—";
     },
   },
-];
+]);
 
 function Content({ d, filter, dailyBudget, unpriced }: { d: Data; filter: { from?: number; to?: number }; dailyBudget: number | null; unpriced: string[] }) {
   const [stackBy, setStackBy] = useState<StackBy>("agent");

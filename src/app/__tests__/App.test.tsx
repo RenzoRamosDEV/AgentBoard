@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { AppShell, type ScreenProps } from "../App";
+import { AppShell, onlyLooks, type ScreenProps } from "../App";
+import { queryStore } from "../../lib/query";
 import { setLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";
 import type { ScreenId } from "../../lib/nav";
@@ -12,9 +13,13 @@ import { accentSet } from "../../lib/accent";
 
 setLang("es");
 
+/** Pintados de las pantallas falsas. */
+let screenRenders = 0;
+
 /** Pantallas falsas: muestran su id y exponen la navegación. */
 const Fake = (id: string) =>
   function FakeScreen({ nav, projectKey, sessionId, pull, saveSettings }: ScreenProps) {
+    screenRenders++;
     return (
       <div data-testid="screen">
         {id}
@@ -162,6 +167,23 @@ describe("App", () => {
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(accentSet("#3aa0f2", "piedra").accent);
   });
 
+  it("guardar solo el tema no deja obsoletos los datos cargados; cambiar el idioma sí", async () => {
+    mount(memStorage({ "agentboard.screen": "settings" }));
+    const before = queryStore.generation();
+    fireEvent.click(screen.getByRole("button", { name: "Tema piedra" }));
+    await waitFor(() => expect(document.documentElement.getAttribute("data-theme")).toBe("piedra"));
+    expect(queryStore.generation()).toBe(before);
+    fireEvent.click(screen.getByRole("button", { name: "Português" }));
+    await waitFor(() => expect(queryStore.generation()).toBe(before + 1));
+  });
+
+  it("onlyLooks distingue los ajustes de aspecto de los que cambian datos", () => {
+    expect(onlyLooks({ theme: "piedra" })).toBe(true);
+    expect(onlyLooks({ theme: "oscuro", accent: "#3aa0f2" })).toBe(true);
+    expect(onlyLooks({ accent: "#3aa0f2", monthlyBudget: 10 })).toBe(false);
+    expect(onlyLooks({ language: "en" })).toBe(false);
+  });
+
   it("primer arranque hasta ingest://done", async () => {
     dataInfo = { firstTs: null as unknown as number, calls: 0, watchedFiles: 0, lastScan: null as unknown as number };
     const { emit } = mount();
@@ -183,6 +205,16 @@ describe("App", () => {
   it("pie con los archivos vigilados", async () => {
     mount();
     expect(await screen.findByText("Local · 212 archivos")).toBeTruthy();
+  });
+
+  it("un aviso de datos actualiza el pie sin volver a pintar la pantalla activa", async () => {
+    const { emit } = mount();
+    await screen.findByText("Local · 212 archivos");
+    const before = screenRenders;
+    dataInfo = { ...dataInfo, watchedFiles: 300 };
+    act(() => emit("data:changed", { generation: 1, agents: [], days: [] }));
+    expect(await screen.findByText("Local · 300 archivos")).toBeTruthy();
+    expect(screenRenders).toBe(before);
   });
 
   it("oculta no relee el estado de los datos con cada aviso: una vez al volver a ser visible", async () => {

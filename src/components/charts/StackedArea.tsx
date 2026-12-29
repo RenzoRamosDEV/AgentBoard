@@ -1,4 +1,4 @@
-import { useId, useState, type KeyboardEvent } from "react";
+import { memo, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { axisScale, stackedAreaPaths, stackedMax } from "../../lib/chart";
 import { t } from "../../lib/i18n";
 import { AXIS_BOTTOM, AXIS_LEFT, labelIndexes, useHoverKey, useWidth } from "./frame";
@@ -26,8 +26,70 @@ export interface OverlayLine {
 
 const fmtDefault = (v: number) => v.toFixed(2);
 
-/** Áreas apiladas (una banda translúcida con su línea por serie) con eje Y, guía al pasar el ratón, tooltip con total y líneas opcionales. */
-export function StackedArea(p: {
+/** Escalas, series y trazados del gráfico: solo dependen de los datos y del tamaño, no del ratón. */
+function layout(bars: StackedBar[], lines: OverlayLine[] | undefined, thresholdValue: number, width: number, height: number) {
+  const keys = bars[0]?.segments ?? [];
+  // Por posición cuando el orden coincide con el del primer punto (lo normal); si no, por clave.
+  const series = keys.map((key, k) => bars.map((b) => (b.segments[k]?.key === key.key ? b.segments[k].value : (b.segments.find((s) => s.key === key.key)?.value ?? 0))));
+  const { max, ticks } = axisScale(Math.max(stackedMax(series), ...(lines ?? []).flatMap((l) => l.values), thresholdValue));
+  const plotW = Math.max(10, width - AXIS_LEFT);
+  const plotH = height - AXIS_BOTTOM;
+  const n = bars.length;
+  const bands = stackedAreaPaths(series, plotW, plotH, max);
+  const x = (i: number) => AXIS_LEFT + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
+  const y = (v: number) => plotH - (v / max) * plotH;
+  const slot = plotW / Math.max(1, n - 1);
+  return { keys, series, ticks, plotH, n, bands, x, y, slot };
+}
+
+type Layout = ReturnType<typeof layout>;
+
+/** Guía y puntos del día señalado: lo único del SVG que cambia al mover el ratón. */
+function HoverMarks({ l, hover }: { l: Layout; hover: number }) {
+  const hx = l.x(hover);
+  let top = 0;
+  return (
+    <g pointerEvents="none">
+      <line className="guide" x1={hx} x2={hx} y1={0} y2={l.plotH} />
+      {l.keys.map((s, k) => {
+        const v = l.series[k][hover];
+        top += v;
+        return v > 0 ? <circle key={s.key} className="dot" cx={hx} cy={l.y(top)} r={3.5} fill={s.color} stroke="var(--surface-1)" strokeWidth={2} /> : null;
+      })}
+    </g>
+  );
+}
+
+/** Tooltip del día señalado con el valor de cada serie, el total y la línea extra. */
+function HoverTip({ l, hover, label, width, format, extra }: { l: Layout; hover: number; label: string; width: number; format: (v: number) => string; extra: string | null }) {
+  const total = l.series.reduce((a, s) => a + s[hover], 0);
+  return (
+    <div role="tooltip" className="tooltip" style={{ left: Math.min(l.x(hover) + 8, Math.max(0, width - 200)), top: 8 }}>
+      <div className="tip-title">{label}</div>
+      {l.keys
+        .map((s, k) => (
+          <div key={s.key} className="tip-row">
+            <span className="tip-swatch" style={{ background: s.color }} />
+            <span className="tip-label">{s.label}</span>
+            <span className="tip-value">{format(l.series[k][hover])}</span>
+          </div>
+        ))
+        .reverse()}
+      <div className="tip-row tip-total">
+        <span className="tip-label">{t("Total")}</span>
+        <span className="tip-value">{format(total)}</span>
+      </div>
+      {extra && <div className="tip-extra">{extra}</div>}
+    </div>
+  );
+}
+
+/**
+ * Áreas apiladas (una banda translúcida con su línea por serie) con eje Y, guía al pasar el
+ * ratón, tooltip con total y líneas opcionales. Escalas, trazados y la capa fija del SVG se
+ * calculan por datos y tamaño; al mover el ratón solo se repintan la guía, los puntos y el tooltip.
+ */
+export const StackedArea = memo(function StackedArea(p: {
   bars: StackedBar[];
   ariaLabel: string;
   height?: number;
@@ -50,21 +112,72 @@ export function StackedArea(p: {
   const height = p.height ?? 260;
   const format = p.format ?? fmtDefault;
   const axis = p.axisFormat ?? format;
-  const keys = p.bars[0]?.segments ?? [];
-  const series = keys.map((key) => p.bars.map((b) => b.segments.find((s) => s.key === key.key)?.value ?? 0));
-  const { max, ticks } = axisScale(Math.max(stackedMax(series), ...(p.lines ?? []).flatMap((l) => l.values), p.threshold?.value ?? 0));
-  const plotW = Math.max(10, width - AXIS_LEFT);
-  const plotH = height - AXIS_BOTTOM;
-  const n = p.bars.length;
-  const bands = stackedAreaPaths(series, plotW, plotH, max);
-  const x = (i: number) => AXIS_LEFT + (n <= 1 ? plotW / 2 : (i / (n - 1)) * plotW);
-  const y = (v: number) => plotH - (v / max) * plotH;
-  const slot = plotW / Math.max(1, n - 1);
-  const hovered = hover === null ? null : { label: p.bars[hover].label, x: x(hover), values: series.map((s) => s[hover]) };
+  const thresholdValue = p.threshold?.value ?? 0;
+  const l = useMemo(() => layout(p.bars, p.lines, thresholdValue, width, height), [p.bars, p.lines, thresholdValue, width, height]);
+  const { n } = l;
+  // El clic lee siempre el manejador actual: los llamadores lo crean en cada pintado.
+  const click = useRef(p.onBarClick);
+  click.current = p.onBarClick;
+  const clickable = !!p.onBarClick;
+  const thresholdLabel = p.threshold?.label;
+  const fixed = useMemo(
+    () => (
+      <>
+        {l.ticks.map((v) => (
+          <g key={v} className="grid">
+            <line x1={AXIS_LEFT} x2={width} y1={l.y(v)} y2={l.y(v)} />
+            <text x={AXIS_LEFT - 8} y={l.y(v)} dy="0.32em" textAnchor="end" className="axis-text">
+              {axis(v)}
+            </text>
+          </g>
+        ))}
+        <g transform={`translate(${AXIS_LEFT},0)`}>
+          {l.bands.map((b, k) => (
+            <path key={`a-${l.keys[k].key}`} className="area" d={b.area} fill={l.keys[k].color} fillOpacity={0.2} />
+          ))}
+          {l.bands.map((b, k) => (
+            <path key={`l-${l.keys[k].key}`} className="line" d={b.line} fill="none" stroke={l.keys[k].color} strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+          ))}
+        </g>
+        {p.lines?.map((line) => (
+          <path key={line.key} data-line={line.key} className="overlay-line" fill="none" d={line.values.map((v, i) => `${i ? "L" : "M"}${l.x(i)},${l.y(v)}`).join("")} />
+        ))}
+        {thresholdValue > 0 && (
+          <g className="threshold">
+            <line x1={AXIS_LEFT} x2={width} y1={l.y(thresholdValue)} y2={l.y(thresholdValue)} />
+            <text x={width - 4} y={l.y(thresholdValue) - 4} textAnchor="end">
+              {thresholdLabel}
+            </text>
+          </g>
+        )}
+        {labelIndexes(n).map((i) => (
+          <text key={i} x={l.x(i)} y={height - 6} textAnchor={n > 1 && i === n - 1 ? "end" : "middle"} className="axis-text">
+            {p.bars[i].label}
+          </text>
+        ))}
+        {p.bars.map((b, i) => (
+          <g key={b.key} data-bar={b.key}>
+            <rect
+              className="hit"
+              x={l.x(i) - l.slot / 2}
+              y={0}
+              width={l.slot}
+              height={l.plotH}
+              fill="transparent"
+              onMouseEnter={() => setHover(i)}
+              onClick={clickable ? () => click.current?.(i) : undefined}
+              style={clickable ? { cursor: "pointer" } : undefined}
+            />
+          </g>
+        ))}
+      </>
+    ),
+    [l, n, width, height, axis, p.lines, p.bars, thresholdValue, thresholdLabel, clickable, setHover],
+  );
+  const label = hover === null ? "" : p.bars[hover].label;
   const extra = hover === null ? null : (p.tooltipExtra?.(hover) ?? null);
-  const tops = hovered?.values.map((_, k, all) => all.slice(0, k + 1).reduce((a, v) => a + v, 0)) ?? [];
-  const total = tops[tops.length - 1] ?? 0;
-  const announce = focused && hovered ? `${hovered.label}: ${format(total)}${hover === p.selected ? `, ${t("seleccionado")}` : ""}` : "";
+  const total = hover === null ? 0 : l.series.reduce((a, s) => a + s[hover], 0);
+  const announce = focused && hover !== null ? `${label}: ${format(total)}${hover === p.selected ? `, ${t("seleccionado")}` : ""}` : "";
   const onKeyDown = (e: KeyboardEvent) => {
     const at = hover ?? n - 1;
     const moves: Record<string, number> = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: n - 1 };
@@ -97,81 +210,10 @@ export function StackedArea(p: {
   return (
     <div className="chart" ref={ref} {...keyboard}>
       <svg role="img" aria-label={p.ariaLabel} width="100%" height={height} viewBox={`0 0 ${width} ${height}`} className="chart-svg" onMouseLeave={() => setHover(null)}>
-        {ticks.map((v) => (
-          <g key={v} className="grid">
-            <line x1={AXIS_LEFT} x2={width} y1={y(v)} y2={y(v)} />
-            <text x={AXIS_LEFT - 8} y={y(v)} dy="0.32em" textAnchor="end" className="axis-text">
-              {axis(v)}
-            </text>
-          </g>
-        ))}
-        <g transform={`translate(${AXIS_LEFT},0)`}>
-          {bands.map((b, k) => (
-            <path key={`a-${keys[k].key}`} className="area" d={b.area} fill={keys[k].color} fillOpacity={0.2} />
-          ))}
-          {bands.map((b, k) => (
-            <path key={`l-${keys[k].key}`} className="line" d={b.line} fill="none" stroke={keys[k].color} strokeWidth={1.5} strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-          ))}
-        </g>
-        {p.lines?.map((l) => (
-          <path key={l.key} data-line={l.key} className="overlay-line" fill="none" d={l.values.map((v, i) => `${i ? "L" : "M"}${x(i)},${y(v)}`).join("")} />
-        ))}
-        {p.threshold && p.threshold.value > 0 && (
-          <g className="threshold">
-            <line x1={AXIS_LEFT} x2={width} y1={y(p.threshold.value)} y2={y(p.threshold.value)} />
-            <text x={width - 4} y={y(p.threshold.value) - 4} textAnchor="end">
-              {p.threshold.label}
-            </text>
-          </g>
-        )}
-        {labelIndexes(n).map((i) => (
-          <text key={i} x={x(i)} y={height - 6} textAnchor={n > 1 && i === n - 1 ? "end" : "middle"} className="axis-text">
-            {p.bars[i].label}
-          </text>
-        ))}
-        {p.bars.map((b, i) => (
-          <g key={b.key} data-bar={b.key}>
-            <rect
-              className="hit"
-              x={x(i) - slot / 2}
-              y={0}
-              width={slot}
-              height={plotH}
-              fill="transparent"
-              onMouseEnter={() => setHover(i)}
-              onClick={p.onBarClick && (() => p.onBarClick?.(i))}
-              style={p.onBarClick ? { cursor: "pointer" } : undefined}
-            />
-          </g>
-        ))}
-        {hovered && (
-          <g pointerEvents="none">
-            <line className="guide" x1={hovered.x} x2={hovered.x} y1={0} y2={plotH} />
-            {keys.map((s, k) =>
-              hovered.values[k] > 0 ? <circle key={s.key} className="dot" cx={hovered.x} cy={y(tops[k])} r={3.5} fill={s.color} stroke="var(--surface-1)" strokeWidth={2} /> : null,
-            )}
-          </g>
-        )}
+        {fixed}
+        {hover !== null && <HoverMarks l={l} hover={hover} />}
       </svg>
-      {hovered && (
-        <div role="tooltip" className="tooltip" style={{ left: Math.min(hovered.x + 8, Math.max(0, width - 200)), top: 8 }}>
-          <div className="tip-title">{hovered.label}</div>
-          {keys
-            .map((s, k) => (
-              <div key={s.key} className="tip-row">
-                <span className="tip-swatch" style={{ background: s.color }} />
-                <span className="tip-label">{s.label}</span>
-                <span className="tip-value">{format(hovered.values[k])}</span>
-              </div>
-            ))
-            .reverse()}
-          <div className="tip-row tip-total">
-            <span className="tip-label">{t("Total")}</span>
-            <span className="tip-value">{format(total)}</span>
-          </div>
-          {extra && <div className="tip-extra">{extra}</div>}
-        </div>
-      )}
+      {hover !== null && <HoverTip l={l} hover={hover} label={label} width={width} format={format} extra={extra} />}
       {n > 0 && (
         <>
           <span id={hintId} className="sr-only">
@@ -184,4 +226,4 @@ export function StackedArea(p: {
       )}
     </div>
   );
-}
+});

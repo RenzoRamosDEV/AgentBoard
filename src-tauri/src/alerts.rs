@@ -6,7 +6,7 @@
 
 use crate::{queries, settings};
 use anyhow::Result;
-use rusqlite::{params_from_iter, Connection};
+use rusqlite::Connection;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, RwLock};
 use tauri::tray::TrayIcon;
@@ -93,47 +93,71 @@ pub fn today_start() -> i64 {
 
 /// Gasto del día local en curso, de todos los agentes y proyectos.
 pub fn today_spent(conn: &Connection) -> Result<f64> {
-    spent_since(conn, today_start())
+    Ok(spending(conn)?.today)
 }
 
-fn spent_since(conn: &Connection, start: i64) -> Result<f64> {
-    let today = queries::Filter {
-        from: Some(start),
-        ..Default::default()
-    };
-    let (w, args) = today.sql("c.ts");
-    Ok(conn.query_row(
-        &format!("SELECT COALESCE(SUM(c.cost_usd),0) FROM call_costs c JOIN sessions s ON s.id = c.session_id WHERE {w}"),
-        params_from_iter(args.iter()),
-        |r| r.get(0),
-    )?)
+/// Gasto del mes en curso, su proyección lineal a fin de mes y gasto de hoy, de todos los
+/// agentes y proyectos. Se lee una sola vez por refresco y lo comparten el tooltip, los avisos
+/// y el menú de la bandeja.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Spending {
+    pub month: f64,
+    pub projection: f64,
+    pub today: f64,
+}
+
+/// Lee el gasto del mes y el de hoy en una sola pasada sobre las llamadas. Sin `JOIN` con
+/// `sessions`: sin filtro de agente o proyecto no cambia el resultado (`calls.session_id` es
+/// una clave ajena obligatoria) y se ahorra la búsqueda de cada sesión.
+pub fn spending(conn: &Connection) -> Result<Spending> {
+    let (month_start, factor) = queries::month_factor();
+    let day_start = today_start();
+    let (month, today): (f64, f64) = conn.query_row(
+        "SELECT COALESCE(SUM(CASE WHEN ts >= ?1 THEN cost_usd END), 0),
+                COALESCE(SUM(CASE WHEN ts >= ?2 THEN cost_usd END), 0)
+         FROM call_costs WHERE ts >= MIN(?1, ?2)",
+        [month_start, day_start],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(Spending {
+        month,
+        projection: month * factor,
+        today,
+    })
 }
 
 /// Comprobaciones de todos los presupuestos de los ajustes.
 pub fn checks(conn: &Connection, s: &settings::Settings) -> Result<Vec<Check>> {
+    checks_with(conn, s, &spending(conn)?)
+}
+
+/// Comprobaciones de todos los presupuestos con el gasto del mes y de hoy ya leído.
+fn checks_with(
+    conn: &Connection,
+    s: &settings::Settings,
+    spending: &Spending,
+) -> Result<Vec<Check>> {
     let mut out = Vec::new();
     // El periodo forma parte de la identidad del aviso (ver `Check::id`).
     let now = chrono::Local::now();
     let month_key = now.format("%Y-%m");
-    let (_, projection) = queries::month_progress(conn, &queries::Filter::default())?;
     if let Some(b) = s.monthly_budget {
         out.push(Check {
             id: format!("month:{month_key}"),
             name: "tu presupuesto mensual".into(),
             measure: "La proyección del mes",
-            value: projection,
+            value: spending.projection,
             limit: b,
         });
     }
     if let Some(b) = s.daily_budget {
         let zone = crate::tz::parse(&crate::tz::system_name());
         let today = now.with_timezone(&zone).format("%Y-%m-%d");
-        let spent = spent_since(conn, crate::tz::day_start(now.timestamp_millis(), &zone))?;
         out.push(Check {
             id: format!("day:{today}"),
             name: "tu presupuesto diario".into(),
             measure: "El gasto de hoy",
-            value: spent,
+            value: spending.today,
             limit: b,
         });
     }
@@ -192,35 +216,47 @@ impl Alerts {
             .unwrap_or_else(|e| e.into_inner().clone())
     }
 
-    /// Tooltip de la bandeja y comprobaciones de presupuesto con los ajustes en memoria.
-    pub(crate) fn read(&self, conn: &Connection) -> (String, Vec<Check>) {
+    /// Tooltip de la bandeja, comprobaciones de presupuesto con los ajustes en memoria y el
+    /// gasto leído para ellos (que reutiliza el menú de la bandeja). El gasto se lee una vez.
+    pub(crate) fn read(&self, conn: &Connection) -> (String, Vec<Check>, Spending) {
         let s = self.settings();
-        let (spent, projection) =
-            queries::month_progress(conn, &queries::Filter::default()).unwrap_or((0.0, 0.0));
-        let today = s
-            .tray_shows_today
-            .then(|| today_spent(conn).ok())
-            .flatten()
-            .map(|t| format!(" · hoy: ${t:.2}"))
-            .unwrap_or_default();
+        let (spent, checks) = match spending(conn) {
+            Ok(sp) => (sp, checks_with(conn, &s, &sp).unwrap_or_default()),
+            Err(_) => (Spending::default(), Vec::new()),
+        };
+        let today = if s.tray_shows_today {
+            format!(" · hoy: ${:.2}", spent.today)
+        } else {
+            String::new()
+        };
         (
-            format!("AgentBoard — este mes: ${spent:.2} (proyección ${projection:.2}){today}"),
-            checks(conn, &s).unwrap_or_default(),
+            format!(
+                "AgentBoard — este mes: ${:.2} (proyección ${:.2}){today}",
+                spent.month, spent.projection
+            ),
+            checks,
+            spent,
         )
     }
 
     /// Recalcula tras un escaneo: refresca el tooltip de la bandeja (si cambió) y lanza los
-    /// avisos de presupuesto pendientes.
-    pub fn refresh(&self, app: &tauri::AppHandle, readers: &crate::db::ReadPool, tray: &TrayIcon) {
+    /// avisos de presupuesto pendientes. Devuelve el gasto leído para que el menú de la bandeja
+    /// no lo vuelva a consultar.
+    pub fn refresh(
+        &self,
+        app: &tauri::AppHandle,
+        readers: &crate::db::ReadPool,
+        tray: &TrayIcon,
+    ) -> Option<Spending> {
         let s = self.settings();
-        let Ok((tooltip, checks)) = readers.with(|conn| Ok(self.read(conn))) else {
-            return;
+        let Ok((tooltip, checks, spent)) = readers.with(|conn| Ok(self.read(conn))) else {
+            return None;
         };
         self.tooltip
             .apply_if_changed(tooltip, |t| tray.set_tooltip(Some(t)).is_ok());
 
         let Ok(mut notified) = self.notified.lock() else {
-            return;
+            return Some(spent);
         };
         let th = Thresholds {
             at_80: s.alert_at_80,
@@ -234,12 +270,13 @@ impl Alerts {
                 .body(&body)
                 .show();
         }
+        Some(spent)
     }
 
     /// Solo el tooltip de la bandeja (si cambió), sin lanzar avisos: al guardar un ajuste que
     /// lo afecta, como «gasto de hoy en la bandeja», no hace falta esperar al siguiente escaneo.
     pub fn refresh_tooltip(&self, readers: &crate::db::ReadPool, tray: &TrayIcon) {
-        let Ok((tooltip, _)) = readers.with(|conn| Ok(self.read(conn))) else {
+        let Ok((tooltip, _, _)) = readers.with(|conn| Ok(self.read(conn))) else {
             return;
         };
         self.tooltip
@@ -309,14 +346,14 @@ mod tests {
         let conn = db::open_in_memory().unwrap();
         testdata::seed(&conn);
         let without = Alerts::with_settings(Settings::default());
-        let (tip, _) = without.read(&conn);
+        let (tip, _, _) = without.read(&conn);
         assert!(tip.starts_with("AgentBoard — este mes: $"), "{tip}");
         assert!(!tip.contains("hoy"), "{tip}");
         let with = Alerts::with_settings(Settings {
             tray_shows_today: true,
             ..Default::default()
         });
-        let (tip, _) = with.read(&conn);
+        let (tip, _, _) = with.read(&conn);
         assert!(tip.contains(" · hoy: $"), "{tip}");
     }
 
@@ -328,7 +365,7 @@ mod tests {
             monthly_budget: Some(50.0),
             ..Default::default()
         });
-        let (_, checks) = alerts.read(&conn);
+        let (_, checks, _) = alerts.read(&conn);
         assert_eq!(checks.len(), 1);
         assert!(checks[0].id.starts_with("month:"));
     }
@@ -447,6 +484,90 @@ mod tests {
             ids[2]
         );
         assert!(c.iter().all(|x| x.value >= 0.0));
+    }
+
+    /// Las consultas de antes: `month_progress` y la suma con `JOIN` desde el inicio del día.
+    fn old_spending(conn: &Connection) -> (f64, f64, f64) {
+        let (month, projection) =
+            queries::month_progress(conn, &queries::Filter::default()).unwrap();
+        let today: f64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(c.cost_usd),0) FROM call_costs c JOIN sessions s ON s.id = c.session_id WHERE c.ts >= ?1",
+                [today_start()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        (month, projection, today)
+    }
+
+    #[test]
+    fn el_gasto_de_una_pasada_coincide_con_las_consultas_anteriores() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        let (month_start, _) = queries::month_factor();
+        let day = today_start();
+        let now = crate::ingest::now_ms();
+        for (id, ts, input) in [
+            ("p1", month_start - 1, 300_000),
+            ("p2", month_start, 200_000),
+            ("p3", day - 1, 150_000),
+            ("p4", day, 70_000),
+            ("p5", now, 12_345),
+        ] {
+            conn.execute(
+                "INSERT INTO calls (message_id,session_id,ts,model,input_tokens,output_tokens) VALUES (?1,'s1',?2,'claude-sonnet-4-5',?3,1000)",
+                rusqlite::params![id, ts, input],
+            )
+            .unwrap();
+        }
+        crate::pricing::tests::sync_used_prices(&conn);
+        let sp = spending(&conn).unwrap();
+        let (month, projection, today) = old_spending(&conn);
+        assert!(sp.month > 0.0 && sp.today > 0.0, "{sp:?}");
+        assert_eq!(
+            (sp.month, sp.projection, sp.today),
+            (month, projection, today)
+        );
+        assert_eq!(today_spent(&conn).unwrap(), today);
+    }
+
+    #[test]
+    fn la_lectura_comparte_el_gasto_entre_tooltip_avisos_y_menu() {
+        let conn = db::open_in_memory().unwrap();
+        testdata::seed(&conn);
+        let alerts = Alerts::with_settings(Settings {
+            monthly_budget: Some(50.0),
+            daily_budget: Some(5.0),
+            tray_shows_today: true,
+            ..Default::default()
+        });
+        let (tip, checks, spent) = alerts.read(&conn);
+        assert_eq!(spent, spending(&conn).unwrap());
+        assert!(
+            tip.contains(&format!(" · hoy: ${:.2}", spent.today)),
+            "{tip}"
+        );
+        assert_eq!(checks[0].value, spent.projection);
+        assert_eq!(checks[1].value, spent.today);
+    }
+
+    #[test]
+    fn el_refresco_no_repite_la_consulta_del_gasto() {
+        let src = include_str!("alerts.rs");
+        let read = &src[src.find("fn read(").unwrap()..src.find("pub fn refresh(").unwrap()];
+        assert_eq!(
+            read.matches("spending(conn)").count(),
+            1,
+            "una lectura por refresco"
+        );
+        assert!(!read.contains("month_progress") && !read.contains("today_spent"));
+        let tray = include_str!("tray.rs");
+        let refresh =
+            &tray[tray.find("pub fn refresh(").unwrap()..tray.find("fn build_menu(").unwrap()];
+        assert!(
+            !refresh.contains("readers"),
+            "el menú usa el gasto ya leído"
+        );
     }
 
     #[test]

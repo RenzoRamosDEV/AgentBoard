@@ -97,8 +97,10 @@ pub fn run() {
                 let menu = tray::LastApplied::default();
                 Arc::new(move || {
                     if let Ok(pool) = commands::current(&readers) {
-                        alerts.refresh(&app, &pool, &tray);
-                        tray::refresh(&app, &pool, &tray, &menu);
+                        // Un solo cálculo del gasto para el tooltip, los avisos y el menú.
+                        if let Some(spent) = alerts.refresh(&app, &pool, &tray) {
+                            tray::refresh(&app, spent.today, &tray, &menu);
+                        }
                     }
                 })
             };

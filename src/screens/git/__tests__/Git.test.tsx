@@ -119,10 +119,32 @@ describe("Git", () => {
         return new Promise(() => {});
       },
     });
+    // El resumen de git caduca al minuto; los avisos de datos de antes no lo vuelven a pedir.
+    vi.setSystemTime(NOW + 60_000);
     act(() => queryStore.setGeneration(queryStore.generation() + 1));
     renderScreen(Git, { settings: WITH_USER });
     expect(screen.getByText("Commits del periodo", { selector: ".kpi-label" })).toBeTruthy();
     await vi.waitFor(() => expect(requests).toBe(1));
+  });
+
+  it("un aviso de datos antes de un minuto no vuelve a leer los repos; pasado el minuto, sí", async () => {
+    let requests = 0;
+    backend({
+      get_git_overview: () => {
+        requests++;
+        return full();
+      },
+    });
+    renderScreen(Git, { settings: WITH_USER });
+    await screen.findByText("Commits del periodo", { selector: ".kpi-label" });
+    expect(requests).toBe(1);
+    vi.setSystemTime(NOW + 30_000);
+    act(() => queryStore.setGeneration(queryStore.generation() + 1));
+    await act(() => Promise.resolve());
+    expect(requests).toBe(1);
+    vi.setSystemTime(NOW + 60_000);
+    act(() => queryStore.setGeneration(queryStore.generation() + 1));
+    await vi.waitFor(() => expect(requests).toBe(2));
   });
 
   it("al abrir la app pinta el último resumen guardado mientras pide el actual y lo avisa", async () => {

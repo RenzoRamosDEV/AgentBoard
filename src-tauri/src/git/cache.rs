@@ -68,7 +68,7 @@ impl Default for RepoCache {
 }
 
 /// Inserta en `map` vaciándolo antes si está lleno y `key` es nueva.
-fn bounded_insert<K: Eq + std::hash::Hash, V>(
+pub(crate) fn bounded_insert<K: Eq + std::hash::Hash, V>(
     map: &mut HashMap<K, V>,
     capacity: usize,
     key: K,

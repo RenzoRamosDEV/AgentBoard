@@ -492,3 +492,161 @@ describe("ventana oculta", () => {
     expect(q.calls).toHaveLength(1);
   });
 });
+
+describe("respuestas iguales", () => {
+  it("una respuesta igual a la guardada conserva la instantánea y no avisa a los suscriptores", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<{ a: number[] }>();
+    let notified = 0;
+    store.subscribe("a", f.fetch, () => notified++);
+    f.calls[0].resolve({ a: [1, 2] });
+    await flush();
+    const before = store.snapshot("a");
+    store.setGeneration(1);
+    f.calls[1].resolve({ a: [1, 2] });
+    await flush();
+    expect(store.snapshot("a")).toBe(before);
+    expect(notified).toBe(1);
+  });
+
+  it("una respuesta distinta sí se publica y avisa", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<{ a: number[] }>();
+    let notified = 0;
+    store.subscribe("a", f.fetch, () => notified++);
+    f.calls[0].resolve({ a: [1, 2] });
+    await flush();
+    store.setGeneration(1);
+    f.calls[1].resolve({ a: [1, 3] });
+    await flush();
+    expect(store.snapshot("a").data).toEqual({ a: [1, 3] });
+    expect(notified).toBe(2);
+  });
+
+  it("una respuesta igual tras un error se publica para borrar el error", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop);
+    f.calls[0].resolve("x");
+    await flush();
+    store.setGeneration(1);
+    f.calls[1].reject(new Error("caído"));
+    await flush();
+    store.setGeneration(2);
+    f.calls[2].resolve("x");
+    await flush();
+    expect(store.snapshot("a")).toEqual({ data: "x", error: null });
+  });
+
+  it("la respuesta igual sigue contando como fresca: no se vuelve a pedir al suscribirse", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    const off = store.subscribe("a", f.fetch, noop);
+    f.calls[0].resolve("x");
+    await flush();
+    store.setGeneration(1);
+    f.calls[1].resolve("x");
+    await flush();
+    off();
+    store.subscribe("a", f.fetch, noop);
+    expect(f.calls).toHaveLength(2);
+  });
+});
+
+describe("promesa de invalidate", () => {
+  it("se resuelve al terminar la petición aunque la respuesta sea igual y no avise", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    let notified = 0;
+    store.subscribe("a", f.fetch, () => notified++);
+    f.calls[0].resolve("x");
+    await flush();
+    let done = false;
+    void store.invalidate("a").then(() => (done = true));
+    await flush();
+    expect(done).toBe(false);
+    f.calls[1].resolve("x");
+    await flush();
+    expect(done).toBe(true);
+    expect(notified).toBe(1);
+  });
+
+  it("sin suscriptores se resuelve al momento sin pedir nada", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop)();
+    await expect(store.invalidate("a")).resolves.toBeUndefined();
+    await expect(store.invalidate("nada")).resolves.toBeUndefined();
+    expect(f.calls).toHaveLength(1);
+  });
+});
+
+describe("consultas no vivas", () => {
+  const NOT_LIVE = { live: false };
+
+  it("los avisos de datos no vuelven a pedir una consulta no viva montada", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, NOT_LIVE);
+    f.calls[0].resolve("x");
+    await flush();
+    store.setGeneration(1);
+    store.setGeneration(2);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("tampoco al volver a suscribirse tras un aviso", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, NOT_LIVE)();
+    f.calls[0].resolve("x");
+    await flush();
+    store.setGeneration(1);
+    store.subscribe("a", f.fetch, noop, NOT_LIVE);
+    expect(f.calls).toHaveLength(1);
+    expect(store.snapshot("a").data).toBe("x");
+  });
+
+  it("invalidateAll e invalidate sí la vuelven a pedir", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, NOT_LIVE);
+    f.calls[0].resolve("x");
+    await flush();
+    store.invalidateAll();
+    expect(f.calls).toHaveLength(2);
+    f.calls[1].resolve("y");
+    await flush();
+    void store.invalidate("a");
+    expect(f.calls).toHaveLength(3);
+  });
+
+  it("con staleMs propio se vuelve a pedir con el primer aviso tras caducar, no antes", async () => {
+    const c = clock();
+    const store = createQueryStore({ now: c.now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, { live: false, staleMs: 60_000 });
+    f.calls[0].resolve("x");
+    await flush();
+    c.advance(30_000);
+    store.setGeneration(1);
+    expect(f.calls).toHaveLength(1);
+    c.advance(30_000);
+    store.setGeneration(2);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  it("las vivas siguen recargándose con cada aviso junto a las no vivas", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const live = fakeFetch<string>();
+    const still = fakeFetch<string>();
+    store.subscribe("viva", live.fetch, noop);
+    store.subscribe("quieta", still.fetch, noop, NOT_LIVE);
+    live.calls[0].resolve("x");
+    still.calls[0].resolve("y");
+    await flush();
+    store.setGeneration(1);
+    expect(live.calls).toHaveLength(2);
+    expect(still.calls).toHaveLength(1);
+  });
+});

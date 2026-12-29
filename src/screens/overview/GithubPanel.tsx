@@ -4,7 +4,7 @@ import { agoParts } from "../../lib/ago";
 import { fmt } from "../../lib/format";
 import { getLang, t } from "../../lib/i18n";
 import { identicon } from "../../lib/identicon";
-import { retryQuery, useQuery } from "../../lib/query";
+import { NOT_LIVE, retryQuery, useQuery } from "../../lib/query";
 import { EmptyState, ErrorState, Skeleton } from "../../components/Card";
 import { ContributionCalendar } from "../../components/charts";
 import { yearTotal } from "../../lib/calendar";
@@ -87,7 +87,7 @@ function Profile({ p }: { p: GithubProfile }) {
 }
 
 /** Perfil de la cuenta conectada: `login` vacío no lo pide (sin cuenta). Comparte caché con Ajustes. */
-export const useGithubProfile = (login: string) => useQuery<GithubProfile | null>("get_github_profile", login, () => (login ? api.githubProfile() : Promise.resolve(null)));
+export const useGithubProfile = (login: string) => useQuery<GithubProfile | null>("get_github_profile", login, () => (login ? api.githubProfile() : Promise.resolve(null)), NOT_LIVE);
 
 /** Perfil público y contribuciones de la cuenta de GitHub conectada. */
 export function GithubPanel({ openSettings }: { openSettings: (section: string) => void }) {

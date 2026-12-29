@@ -429,8 +429,10 @@ fn connected_account(
     settings: &Settings,
     store: &dyn crate::github::secrets::SecretStore,
 ) -> Option<crate::github::Account> {
-    match (settings.clone().normalized().github_user, store.get()) {
-        (Some(login), Ok(Some(token))) => Some(crate::github::Account { login, token }),
+    // Primero el login: sin cuenta no se consulta el llavero (D-Bus en Linux).
+    let login = settings.clone().normalized().github_user?;
+    match store.get() {
+        Ok(Some(token)) => Some(crate::github::Account { login, token }),
         _ => None,
     }
 }
@@ -589,8 +591,13 @@ pub async fn github_login_wait(
 
 #[tauri::command]
 #[tracing::instrument(name = "cmd.github_login_cancel", level = "info", skip_all)]
-pub fn github_login_cancel(state: tauri::State<'_, AppState>) {
-    login_cancel_for(&state.login);
+pub async fn github_login_cancel(state: tauri::State<'_, AppState>) -> CmdResult<()> {
+    // El candado de la sesión lo retienen también las escrituras al llavero al confirmar o
+    // desconectar la cuenta: se espera en una hebra aparte, no en la de la interfaz.
+    let slot = state.login.clone();
+    tauri::async_runtime::spawn_blocking(move || login_cancel_for(&slot))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1038,7 +1045,38 @@ mod tests {
     mod github_profile {
         use super::*;
         use crate::github::http::FakeGithubHttp;
-        use crate::github::secrets::MemorySecretStore;
+        use crate::github::secrets::{MemorySecretStore, SecretError, SecretStore};
+
+        /// Almacén que cuenta las lecturas del llavero.
+        #[derive(Default)]
+        struct CountingStore {
+            inner: MemorySecretStore,
+            reads: std::sync::atomic::AtomicUsize,
+        }
+
+        impl SecretStore for CountingStore {
+            fn get(&self) -> Result<Option<String>, SecretError> {
+                self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.inner.get()
+            }
+            fn set(&self, value: &str) -> Result<(), SecretError> {
+                self.inner.set(value)
+            }
+            fn delete(&self) -> Result<(), SecretError> {
+                self.inner.delete()
+            }
+        }
+
+        #[test]
+        fn sin_login_no_se_lee_el_llavero() {
+            let store = CountingStore::default();
+            store.inner.set("gho_x").unwrap();
+            assert_eq!(connected_account(&settings(None, false), &store), None);
+            assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+            let account = connected_account(&settings(Some("octocat"), false), &store);
+            assert_eq!(account.map(|a| a.token), Some("gho_x".to_string()));
+            assert_eq!(store.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
 
         const USER_URL: &str = "https://api.github.com/user";
         const GRAPHQL_URL: &str = "https://api.github.com/graphql";
@@ -1352,6 +1390,15 @@ mod tests {
         #[test]
         fn cancelar_sin_sesion_no_falla() {
             login_cancel_for(&LoginSlot::default());
+        }
+
+        #[test]
+        fn cancelar_no_bloquea_la_hebra_de_la_interfaz() {
+            // En Windows el checkout puede traer CRLF.
+            let src = include_str!("commands.rs").replace("\r\n", "\n");
+            let start = src.find("pub async fn github_login_cancel(").unwrap();
+            let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+            assert!(body.contains("spawn_blocking"), "{body}");
         }
 
         struct BlockingHttp {

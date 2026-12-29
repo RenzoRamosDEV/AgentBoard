@@ -8,20 +8,21 @@ import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { errorRate, RateCell } from "../tools/Tools";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["mcp", "agents", "tools"] as const;
 
 const toolsOf = (server: string, tools: BreakdownRow[]) => tools.filter((r) => r.key.startsWith(`mcp__${server}__`)).sort((a, b) => b.calls - a.calls);
 
-const columns = (): Column<BreakdownRow>[] => [
+const columns = memoLast((): Column<BreakdownRow>[] => [
   { key: "server", label: t("Servidor"), sortValue: (r) => r.label, render: (r) => <span className="mono">{r.label}</span> },
   { key: "calls", label: t("Llamadas"), align: "right", sortValue: (r) => r.calls, render: (r) => fmt.int(r.calls) },
   { key: "errors", label: t("Errores"), align: "right", sortValue: (r) => r.errors, render: (r) => fmt.int(r.errors) },
   { key: "rate", label: t("Tasa"), align: "right", sortValue: errorRate, render: (r) => <RateCell r={r} /> },
   { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
   { key: "overhead", label: t("Sobrecarga"), align: "right", sortValue: (r) => r.overheadTokens, render: (r) => (r.overheadTokens ? fmt.tokens(r.overheadTokens) : "—") },
-];
+]);
 
 function ToolList({ tools }: { tools: BreakdownRow[] }) {
   const max = tools[0]?.calls ?? 0;

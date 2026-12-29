@@ -10,6 +10,19 @@ pub type Headers = [(&'static str, String)];
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// Cabecera `ETag`, para repetir la petición con `If-None-Match` y recibir un 304 si el
+    /// recurso no cambió.
+    pub etag: Option<String>,
+}
+
+impl HttpResponse {
+    pub fn new(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: body.into(),
+            etag: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -58,14 +71,32 @@ pub struct ReqwestGithubHttp {
     client: Option<reqwest::blocking::Client>,
 }
 
+/// Veces que se ha construido el cliente de reqwest (debería ser una).
+static CLIENT_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Cliente de reqwest compartido por todos los comandos: cada cliente bloqueante arranca su
+/// propio runtime y carga los certificados, y compartirlo mantiene vivas las conexiones
+/// (keep-alive) entre comandos. Clonarlo es barato (un `Arc`).
+fn shared_client() -> Option<reqwest::blocking::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            CLIENT_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::pricing::http::install_crypto_provider();
+            reqwest::blocking::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok()
+        })
+        .clone()
+}
+
 impl ReqwestGithubHttp {
     pub fn new() -> Self {
-        crate::pricing::http::install_crypto_provider();
-        let client = reqwest::blocking::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .ok();
-        Self { client }
+        Self {
+            client: shared_client(),
+        }
     }
 
     fn send(
@@ -90,9 +121,14 @@ impl ReqwestGithubHttp {
     ) -> Result<HttpResponse, NetError> {
         let response = self.send(request, headers)?;
         let status = response.status().as_u16();
+        let etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let bytes = read_limited(response, limit).map_err(|_| NetError)?;
         let body = String::from_utf8_lossy(&bytes).into_owned();
-        Ok(HttpResponse { status, body })
+        Ok(HttpResponse { status, body, etag })
     }
 }
 
@@ -166,11 +202,19 @@ pub struct FakeGithubHttp {
 #[cfg(test)]
 impl FakeGithubHttp {
     fn on(mut self, method: &'static str, url: &str, status: u16, body: &str) -> Self {
+        self.responses
+            .insert((method, url.to_string()), HttpResponse::new(status, body));
+        self
+    }
+
+    /// Como `on_get`, con `ETag`: si la petición trae `If-None-Match` con ese valor, responde
+    /// 304 sin cuerpo, como GitHub.
+    pub fn on_get_with_etag(mut self, url: &str, status: u16, body: &str, etag: &str) -> Self {
         let response = HttpResponse {
-            status,
-            body: body.to_string(),
+            etag: Some(etag.to_string()),
+            ..HttpResponse::new(status, body)
         };
-        self.responses.insert((method, url.to_string()), response);
+        self.responses.insert(("GET", url.to_string()), response);
         self
     }
 
@@ -189,12 +233,7 @@ impl FakeGithubHttp {
     ) -> Self {
         let answers = answers
             .into_iter()
-            .map(|a| {
-                a.map(|(status, body)| HttpResponse {
-                    status,
-                    body: body.to_string(),
-                })
-            })
+            .map(|a| a.map(|(status, body)| HttpResponse::new(status, body)))
             .collect();
         self.sequences
             .insert(("POST", url.to_string()), std::sync::Mutex::new(answers));
@@ -241,10 +280,22 @@ impl FakeGithubHttp {
         if let Some(answers) = self.sequences.get(&(method, url.to_string())) {
             return answers.lock().unwrap().pop_front().unwrap_or(Err(NetError));
         }
-        self.responses
+        let response = self
+            .responses
             .get(&(method, url.to_string()))
             .cloned()
-            .ok_or(NetError)
+            .ok_or(NetError)?;
+        let asked = headers
+            .iter()
+            .find(|(name, _)| *name == "If-None-Match")
+            .map(|(_, v)| v.as_str());
+        match (&response.etag, asked) {
+            (Some(etag), Some(asked)) if etag == asked => Ok(HttpResponse {
+                etag: Some(etag.clone()),
+                ..HttpResponse::new(304, "")
+            }),
+            _ => Ok(response),
+        }
     }
 }
 
@@ -266,6 +317,59 @@ impl GithubHttp for FakeGithubHttp {
     fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
         self.record("GET", url, headers, None);
         self.binaries.get(url).cloned().ok_or(NetError)
+    }
+}
+
+/// Doble que cuenta cuántas peticiones de texto llegan a la vez: cada una espera un poco antes
+/// de delegar en `inner`.
+#[cfg(test)]
+pub struct Concurrent {
+    inner: FakeGithubHttp,
+    in_flight: std::sync::atomic::AtomicUsize,
+    max: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl Concurrent {
+    pub fn new(inner: FakeGithubHttp) -> Self {
+        Self {
+            inner,
+            in_flight: Default::default(),
+            max: Default::default(),
+        }
+    }
+
+    pub fn max_in_flight(&self) -> usize {
+        self.max.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn counted<T>(&self, call: impl FnOnce() -> T) -> T {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+        self.max.fetch_max(now, SeqCst);
+        std::thread::sleep(Duration::from_millis(60));
+        self.in_flight.fetch_sub(1, SeqCst);
+        call()
+    }
+}
+
+#[cfg(test)]
+impl GithubHttp for Concurrent {
+    fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
+        self.counted(|| self.inner.get(url, headers))
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &Headers,
+        body: &str,
+    ) -> Result<HttpResponse, NetError> {
+        self.counted(|| self.inner.post_json(url, headers, body))
+    }
+
+    fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
+        self.inner.get_bytes(url, headers)
     }
 }
 
@@ -460,6 +564,14 @@ mod tests {
         use std::net::TcpListener;
         use std::sync::mpsc;
 
+        #[test]
+        fn los_comandos_comparten_un_solo_cliente() {
+            for _ in 0..3 {
+                assert!(ReqwestGithubHttp::new().client.is_some());
+            }
+            assert_eq!(CLIENT_BUILDS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
+
         /// Servidor local de una respuesta; devuelve su URL y la petición recibida en crudo.
         fn serve_once(response: impl Into<String>) -> (String, mpsc::Receiver<String>) {
             let response = response.into();
@@ -568,13 +680,16 @@ mod tests {
             let (url, _) =
                 serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
             let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
-            assert_eq!(
-                response,
-                HttpResponse {
-                    status: 200,
-                    body: "ok".into()
-                }
+            assert_eq!(response, HttpResponse::new(200, "ok"));
+        }
+
+        #[test]
+        fn get_devuelve_el_etag_de_la_respuesta() {
+            let (url, _) = serve_once(
+                "HTTP/1.1 200 OK\r\nETag: W/\"abc\"\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
             );
+            let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
+            assert_eq!(response.etag.as_deref(), Some("W/\"abc\""));
         }
 
         #[test]
@@ -583,13 +698,7 @@ mod tests {
                 "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno",
             );
             let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
-            assert_eq!(
-                response,
-                HttpResponse {
-                    status: 404,
-                    body: "no".into()
-                }
-            );
+            assert_eq!(response, HttpResponse::new(404, "no"));
         }
 
         #[test]

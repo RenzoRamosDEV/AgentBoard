@@ -41,7 +41,16 @@ export function loadLastGit(key: string, storage: Storage | null = browserStorag
   return g && Array.isArray(g.daily) && Array.isArray(g.skipped) ? g : null;
 }
 
+/** Último guardado: la caché de consultas conserva la referencia si la respuesta no cambió. */
+let lastSaved: { key: string; data: GitOverview; storage: Storage | null } | null = null;
+
+/**
+ * Guarda `data` para `key`. Leer, convertir y escribir `localStorage` es síncrono y caro: si es
+ * la misma clave y el mismo objeto que el último guardado (respuesta igual), no hace nada.
+ */
 export function saveLastGit(key: string, data: GitOverview, storage: Storage | null = browserStorage()): void {
+  if (lastSaved && lastSaved.key === key && lastSaved.data === data && lastSaved.storage === storage) return;
+  lastSaved = { key, data, storage };
   const saved = read(storage);
   delete saved[key];
   const entries = Object.entries({ ...saved, [key]: data }).slice(-MAX_ENTRIES);

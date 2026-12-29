@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { retryQuery, useQuery, type QuerySnapshot } from "../../lib/query";
+import { NOT_LIVE, retryQuery, useQuery, type QuerySnapshot } from "../../lib/query";
 import { githubErrorText } from "./githubErrors";
 
 /**
@@ -12,7 +12,7 @@ export function useGithubQuery<T>(cmd: string, key: string, fetch: (force: boole
     const forced = force.current;
     force.current = false;
     return fetch(forced);
-  });
+  }, NOT_LIVE);
   const retry = () => {
     force.current = true;
     retryQuery(cmd, key);

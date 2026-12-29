@@ -11,8 +11,26 @@ type Storage = { getItem(k: string): string | null; setItem(k: string, v: string
 
 let stopRainbow: (() => void) | null = null;
 
+/** Tope de acentos recordados: el arcoíris recorre unos 200 tonos por vuelta y tema. */
+const MAX_SETS = 512;
+const sets = new Map<string, AccentSet>();
+
+/**
+ * `accentSet` recordado por color y tema: el arcoíris repinta 10 veces por segundo y repite los
+ * mismos tonos en cada vuelta, así que el ajuste de contraste (un bucle) se hace una vez por tono.
+ */
+export function cachedAccentSet(hex: string, theme: ThemeId): AccentSet {
+  const key = `${theme}|${hex}`;
+  let set = sets.get(key);
+  if (!set) {
+    if (sets.size >= MAX_SETS) sets.clear();
+    sets.set(key, (set = accentSet(hex, theme)));
+  }
+  return set;
+}
+
 const paint = (hex: string, root: Root, theme: ThemeId) => {
-  const set = accentSet(hex, theme);
+  const set = cachedAccentSet(hex, theme);
   root.style.setProperty("--accent", set.accent);
   root.style.setProperty("--accent-ink", set.ink);
   return set;

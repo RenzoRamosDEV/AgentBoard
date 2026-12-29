@@ -10,8 +10,10 @@ import { subscribeTray, type Listen } from "../lib/live";
 import { buckets } from "../lib/series";
 import { applyThemeAndAccent } from "../lib/theme";
 import { todayRanges } from "../lib/today";
-import { AreaLine, ProgressBar } from "../components/charts";
-import { Logo } from "../app/Sidebar";
+// Módulos concretos, no el índice de gráficos ni la barra lateral: el panel carga solo lo que usa.
+import { AreaLine } from "../components/charts/lines";
+import { ProgressBar } from "../components/charts/simple";
+import { Logo } from "../components/Logo";
 
 const HOUR_MS = 3_600_000;
 const TOP_PROJECTS = 3;

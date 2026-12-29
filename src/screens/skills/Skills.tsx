@@ -8,11 +8,12 @@ import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { pct1 } from "../tools/Tools";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["skills", "summary"] as const;
 
-const columns = (maxCalls: number): Column<BreakdownRow>[] => [
+const columns = memoLast((maxCalls: number): Column<BreakdownRow>[] => [
   {
     key: "name",
     label: t("Nombre"),
@@ -28,7 +29,7 @@ const columns = (maxCalls: number): Column<BreakdownRow>[] => [
   { key: "cost", label: t("Coste"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
   { key: "sessions", label: t("Sesiones"), align: "right", sortValue: (r) => r.sessions, render: (r) => fmt.int(r.sessions) },
   { key: "errors", label: t("Errores"), align: "right", sortValue: (r) => r.errors, render: (r) => fmt.int(r.errors) },
-];
+]);
 
 function Table({ title, rows, empty }: { title: string; rows: BreakdownRow[]; empty: string }) {
   return (

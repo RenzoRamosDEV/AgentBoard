@@ -9,11 +9,12 @@ import { Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
 import { errorRate, RateCell } from "../tools/Tools";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["commands"] as const;
 
-const columns = (maxCalls: number): Column<BreakdownRow>[] => [
+const columns = memoLast((maxCalls: number): Column<BreakdownRow>[] => [
   { key: "command", label: t("Comando"), sortValue: (r) => r.label, render: (r) => <span className="mono">{`$ ${r.label}`}</span> },
   {
     key: "calls",
@@ -29,7 +30,7 @@ const columns = (maxCalls: number): Column<BreakdownRow>[] => [
   { key: "errors", label: t("Errores"), align: "right", sortValue: (r) => r.errors, render: (r) => fmt.int(r.errors) },
   { key: "rate", label: t("Tasa de error"), align: "right", sortValue: errorRate, render: (r) => <RateCell r={r} /> },
   { key: "cost", label: t("Coste asociado"), align: "right", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
-];
+]);
 
 export function Shell(_: ScreenProps) {
   const { snap, retry } = useDashboard(SECTIONS);

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { BreakdownRow, PriceRow } from "../../lib/api";
 import { fmt, modelName } from "../../lib/format";
 import { t, tn } from "../../lib/i18n";
@@ -8,6 +9,7 @@ import { DataTable, type Column } from "../../components/table";
 import { HBars, Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ModelsShare, Partial, ScreenHeader, useDashboard, usePrices } from "../common";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["summary", "models", "activity"] as const;
@@ -32,7 +34,10 @@ function CostCell({ row, source, max }: { row: BreakdownRow; source: PriceRow["s
   );
 }
 
-function ranking(quality: Map<string, Quality>, sources: Map<string, PriceRow["source"]>, maxCost: number): Column<BreakdownRow>[] {
+/** Columnas recordadas mientras no cambien sus argumentos ni el idioma. */
+const ranking = memoLast(buildRanking);
+
+function buildRanking(quality: Map<string, Quality>, sources: Map<string, PriceRow["source"]>, maxCost: number): Column<BreakdownRow>[] {
   const q = (r: BreakdownRow) => quality.get(r.key);
   return [
     { key: "model", label: t("Modelo"), sortValue: (r) => r.label, render: (r) => (
@@ -53,8 +58,9 @@ function ranking(quality: Map<string, Quality>, sources: Map<string, PriceRow["s
 }
 
 function Content({ d, prices }: { d: Data; prices: PriceRow[] | undefined }) {
-  const quality = new Map(d.activity.models.map((m) => [m.model, m]));
-  const sources = new Map((prices ?? []).map((p) => [p.model, p.source]));
+  // Mapas estables por datos: las columnas del ranking se recuerdan mientras no cambien.
+  const quality = useMemo(() => new Map(d.activity.models.map((m) => [m.model, m])), [d.activity.models]);
+  const sources = useMemo(() => new Map((prices ?? []).map((p) => [p.model, p.source])), [prices]);
   const withData = d.activity.models;
   return (
     <>

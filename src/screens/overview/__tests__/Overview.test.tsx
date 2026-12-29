@@ -5,6 +5,7 @@ import { Overview } from "../Overview";
 import { backend, cachedAs, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { createMockHandler } from "../../../dev/mock";
 import { filterStore } from "../../../lib/filterStore";
+import { queryStore } from "../../../lib/query";
 
 beforeEach(() => resetAll());
 afterEach(() => {
@@ -287,6 +288,32 @@ describe("Resumen", () => {
     cachedAs("today_live", { at: Date.now(), today: 1, yesterday: 1, last: null });
     renderScreen(Overview);
     expect(await screen.findByRole("img", { name: "Gasto por hora hoy" })).toBeTruthy();
+  });
+
+  it("Hoy en vivo: cada 30 s vuelve a pedir el dato y pinta el nuevo", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let today = 1;
+      const calls = backend({ get_today_live: () => ({ today, lastMinute: 0, lastHour: 0, hourly: [], session: null }) });
+      const subscribe = vi.spyOn(queryStore, "subscribe");
+      renderScreen(Overview);
+      expect(await screen.findByText("$1.00", { selector: ".live-value" })).toBeTruthy();
+      const live = () => calls.filter((c) => c.cmd === "get_today_live").length;
+      expect(live()).toBe(1);
+      today = 2;
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(await screen.findByText("$2.00", { selector: ".live-value" })).toBeTruthy();
+      expect(live()).toBe(2);
+      // Misma respuesta: se pide de nuevo, sin cambiar lo pintado.
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      await waitFor(() => expect(live()).toBe(3));
+      expect(screen.getByText("$2.00", { selector: ".live-value" })).toBeTruthy();
+      // Una sola entrada de caché para todos los ticks: no se llena la caché de otras pantallas.
+      const ids = new Set(subscribe.mock.calls.map(([id]) => id).filter((id) => id.startsWith("today_live_scoped|")));
+      expect(ids.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("con la ventana oculta, «Hoy en vivo» no pide datos", async () => {

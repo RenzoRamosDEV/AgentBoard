@@ -35,9 +35,38 @@ pub fn key(path: &str) -> String {
     }
 }
 
+/// ¿Tienen `a` y `b` la misma `key`? Sin reservar memoria salvo con rutas de Windows, para
+/// las comparaciones en bucle.
+pub fn same_key(a: &str, b: &str) -> bool {
+    if is_windows(a) || is_windows(b) {
+        key(a) == key(b)
+    } else {
+        a == b
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_key_equivale_a_comparar_las_claves() {
+        let paths = [
+            "/home/renzo/repo",
+            "/home/renzo/Repo",
+            "/home/renzo/repo/",
+            r"C:\Users\renzo\Repo",
+            r"c:\users\renzo\repo\",
+            "C:/Users/renzo/Repo",
+            r"\\servidor\comun",
+            "",
+        ];
+        for a in paths {
+            for b in paths {
+                assert_eq!(same_key(a, b), key(a) == key(b), "{a:?} {b:?}");
+            }
+        }
+    }
 
     #[test]
     fn normaliza_rutas_de_windows() {

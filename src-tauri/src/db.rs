@@ -8,7 +8,7 @@ use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, RwLock};
+use std::sync::{Condvar, Mutex, RwLock};
 use std::time::Duration;
 
 /// Migraciones en orden; la versión aplicada se guarda en `PRAGMA user_version`.
@@ -356,7 +356,9 @@ pub fn is_corruption(e: &anyhow::Error) -> bool {
 /// lote confirmado mientras el escritor trabaja, con una pausa de admisión al truncar bajo
 /// presión. En memoria compartida esperan a que se confirme el lote (`unlock_notify`).
 pub struct ReadPool {
-    conns: Vec<Mutex<Connection>>,
+    /// Lectores libres; quien no encuentra ninguno espera en `freed` al primero que se libere.
+    idle: Mutex<Vec<Connection>>,
+    freed: Condvar,
     // El escritor cierra la entrada antes de esperar a las consultas en curso. Así una cadena de
     // lecturas solapadas no mantiene vivo el WAL indefinidamente.
     admission: Mutex<()>,
@@ -373,28 +375,38 @@ impl ReadPool {
             .map(|_| {
                 let conn = target.connect()?;
                 configure_reader(&conn)?;
-                Ok(Mutex::new(conn))
+                Ok(conn)
             })
             .collect::<Result<_>>()?;
         Ok(Self {
-            conns,
+            idle: Mutex::new(conns),
+            freed: Condvar::new(),
             admission: Mutex::new(()),
             active: RwLock::new(()),
         })
     }
 
-    /// Ejecuta `f` con el primer lector libre o, si están todos ocupados, esperando al primero.
+    /// Ejecuta `f` con un lector libre o, si están todos ocupados, con el primero que se libere.
     pub fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-        let guard = match self.conns.iter().find_map(|conn| conn.try_lock().ok()) {
-            Some(guard) => guard,
-            None => self.conns[0]
-                .lock()
-                .map_err(|e| anyhow::anyhow!("lector envenenado: {e}"))?,
-        };
+        let lease = self.acquire();
         let admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
         let _active = self.active.read().unwrap_or_else(|e| e.into_inner());
         drop(admission);
-        f(&guard)
+        f(lease.conn())
+    }
+
+    /// Saca un lector libre, esperando si hace falta; vuelve a la lista al soltar el préstamo.
+    fn acquire(&self) -> Lease<'_> {
+        let mut idle = self.idle.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(conn) = idle.pop() {
+                return Lease {
+                    pool: self,
+                    conn: Some(conn),
+                };
+            }
+            idle = self.freed.wait(idle).unwrap_or_else(|e| e.into_inner());
+        }
     }
 
     /// Si el WAL alcanza el umbral entre lotes, deja terminar las consultas activas y lo trunca
@@ -410,6 +422,33 @@ impl ReadPool {
         let _admission = self.admission.lock().unwrap_or_else(|e| e.into_inner());
         let _quiet = self.active.write().unwrap_or_else(|e| e.into_inner());
         truncate_wal(conn)
+    }
+}
+
+/// Lector prestado por `ReadPool::acquire`. Al soltarlo (también si `f` entra en pánico)
+/// vuelve a la lista y despierta a uno de los que esperan.
+struct Lease<'a> {
+    pool: &'a ReadPool,
+    conn: Option<Connection>,
+}
+
+impl Lease<'_> {
+    fn conn(&self) -> &Connection {
+        // Solo `drop` lo saca.
+        self.conn.as_ref().unwrap_or_else(|| unreachable!())
+    }
+}
+
+impl Drop for Lease<'_> {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            self.pool
+                .idle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(conn);
+            self.pool.freed.notify_one();
+        }
     }
 }
 
@@ -901,6 +940,65 @@ mod tests {
         let (n, waited) = reader.join().unwrap();
         assert_eq!(n, Ok(15), "sin SQLITE_LOCKED y con el lote entero");
         assert!(waited >= Duration::from_millis(250), "{waited:?}");
+    }
+
+    #[test]
+    fn con_los_lectores_ocupados_se_usa_el_primero_que_se_libera() {
+        use std::sync::mpsc::channel;
+        let target = Target::shared_memory();
+        let writer = open_writer(&target).unwrap();
+        insert_batch(&writer, 0, 3);
+        let pool = std::sync::Arc::new(ReadPool::open(&target, 2).unwrap());
+        // Ocupa un lector hasta que se le diga y devuelve aviso al tenerlo.
+        let hold = |release: std::sync::mpsc::Receiver<()>| {
+            let pool = pool.clone();
+            let (held_tx, held_rx) = channel();
+            let handle = std::thread::spawn(move || {
+                pool.with(|_| {
+                    held_tx.send(()).unwrap();
+                    release.recv().ok();
+                    Ok(())
+                })
+                .unwrap()
+            });
+            held_rx.recv().unwrap();
+            handle
+        };
+        let (release_long, long_rx) = channel();
+        let (release_short, short_rx) = channel();
+        let long = hold(long_rx);
+        let short = hold(short_rx);
+        let (done_tx, done_rx) = channel();
+        let third = {
+            let pool = pool.clone();
+            std::thread::spawn(move || {
+                let n = pool.with(|c| Ok(calls(c))).unwrap();
+                done_tx.send(n).unwrap();
+            })
+        };
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            done_rx.try_recv().is_err(),
+            "los dos lectores están ocupados"
+        );
+        // Se libera el segundo lector prestado: el tercer hilo no espera al primero.
+        release_short.send(()).unwrap();
+        let got = done_rx.recv_timeout(Duration::from_secs(5));
+        release_long.send(()).unwrap();
+        assert_eq!(got, Ok(3), "el tercero obtiene el lector que se liberó");
+        for h in [long, short, third] {
+            h.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn un_panico_en_la_consulta_devuelve_el_lector() {
+        let target = Target::shared_memory();
+        let _writer = open_writer(&target).unwrap();
+        let pool = std::sync::Arc::new(ReadPool::open(&target, 1).unwrap());
+        let p = pool.clone();
+        let _ = std::thread::spawn(move || p.with::<()>(|_| panic!("consulta rota"))).join();
+        assert_eq!(pool.with(|_| Ok(1)).unwrap(), 1);
     }
 
     #[test]

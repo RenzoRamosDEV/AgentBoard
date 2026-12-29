@@ -7,6 +7,7 @@ import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["tools", "summary"] as const;
@@ -44,7 +45,10 @@ function useAgentsPerTool(filter: Filter, agents: AgentRow[]) {
   });
 }
 
-function columns(perTool: Record<string, AgentRow[]> | undefined): Column<BreakdownRow>[] {
+/** Columnas recordadas mientras no cambien sus argumentos ni el idioma. */
+const columns = memoLast(buildColumns);
+
+function buildColumns(perTool: Record<string, AgentRow[]> | undefined): Column<BreakdownRow>[] {
   return [
     { key: "tool", label: t("Herramienta"), sortValue: (r) => r.label, render: (r) => <span className="mono">{r.label}</span> },
     {

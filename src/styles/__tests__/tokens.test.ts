@@ -67,7 +67,8 @@ describe("tokens.css", () => {
 
   it("el esqueleto de carga y el placeholder salen de los tokens", () => {
     const app = readFileSync(new URL("../app.css", import.meta.url), "utf8");
-    expect(block(".skeleton")).toContain("linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 50%, var(--skeleton) 100%)");
+    expect(block(".skeleton::before")).toContain("linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 50%, var(--skeleton) 100%)");
+    expect(block(".skeleton")).toContain("background: var(--skeleton);");
     expect(app).toContain(".input::placeholder { color: var(--placeholder); }");
   });
 

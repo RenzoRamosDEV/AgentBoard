@@ -9,6 +9,7 @@ import { DataTable, type Column } from "../../components/table";
 import { AreaLine } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { sessionColumns } from "../project/ProjectDetail";
+import { memoLast } from "../../lib/memoLast";
 
 const PAGE = 25;
 /** Sesiones del proyecto revisadas para encontrar la principal y los subagentes. */
@@ -47,7 +48,7 @@ function Facts({ s }: { s: SessionRow }) {
   );
 }
 
-const turnColumns = (): Column<TurnRow>[] => [
+const turnColumns = memoLast((): Column<TurnRow>[] => [
   { key: "n", label: "#", render: (r) => fmt.int(r.n) },
   { key: "time", label: t("Hora"), render: (r) => fmt.time(r.ts) },
   { key: "activity", label: t("Actividad"), render: (r) => t(activityLabel(r.activity)) },
@@ -64,7 +65,7 @@ const turnColumns = (): Column<TurnRow>[] => [
       </span>
     ),
   },
-];
+]);
 
 function Turns({ id }: { id: string }) {
   const [offset, setOffset] = useState(0);

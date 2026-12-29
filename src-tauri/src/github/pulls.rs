@@ -1,13 +1,13 @@
 //! Pull requests abiertas de los repos de GitHub de los proyectos y su detalle (API REST).
 
-use super::checked;
 use super::http::{headers_for, GithubHttp};
 use super::parse::{invalid, Failure};
 use super::remote::RepoId;
 use super::GithubError;
+use super::{checked, conditional_get, Conditional};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectRepo {
@@ -100,11 +100,70 @@ pub struct PullRequestDetail {
     pub stale: bool,
 }
 
-/// Lo descargado de cada repo y de cada detalle durante la vida de la app.
-#[derive(Default)]
+/// Lista de pull requests abiertas de un repo, compartida sin copiarla en cada acierto.
+#[derive(Clone)]
+struct ListEntry {
+    fetched_at: i64,
+    rows: Arc<Vec<PullRequestRow>>,
+    /// `ETag` de la primera página si la lista cabe en ella: al caducar se pide condicional y
+    /// un 304 renueva `fetched_at` sin volver a descargarla.
+    etag: Option<String>,
+}
+
+/// Lo descargado de cada repo y de cada detalle durante la vida de la app, con un tope de
+/// entradas por mapa (ver `insert_bounded`).
 pub struct PullCache {
-    lists: Mutex<HashMap<String, (i64, Vec<PullRequestRow>)>>,
-    details: Mutex<HashMap<String, PullRequestDetail>>,
+    lists: Mutex<HashMap<String, ListEntry>>,
+    details: Mutex<HashMap<String, Arc<PullRequestDetail>>>,
+    capacity: usize,
+}
+
+impl Default for PullCache {
+    fn default() -> Self {
+        Self::with_capacity(MAX_CACHED)
+    }
+}
+
+/// Algo cacheado con su momento de descarga.
+trait Fetched {
+    fn fetched_at(&self) -> i64;
+}
+
+impl Fetched for ListEntry {
+    fn fetched_at(&self) -> i64 {
+        self.fetched_at
+    }
+}
+
+impl Fetched for Arc<PullRequestDetail> {
+    fn fetched_at(&self) -> i64 {
+        self.as_ref().fetched_at
+    }
+}
+
+/// Inserta en `map` sin pasar de `capacity`: si está lleno y `key` es nueva, descarta primero
+/// las entradas vencidas y, si no basta, la más antigua.
+fn insert_bounded<V: Fetched>(
+    map: &mut HashMap<String, V>,
+    capacity: usize,
+    key: String,
+    value: V,
+    now: i64,
+) {
+    if map.len() >= capacity && !map.contains_key(&key) {
+        map.retain(|_, v| now - v.fetched_at() < CACHE_TTL_MS);
+        while map.len() >= capacity.max(1) {
+            let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, v)| v.fetched_at())
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            map.remove(&oldest);
+        }
+    }
+    map.insert(key, value);
 }
 
 const API: &str = "https://api.github.com/repos";
@@ -115,6 +174,10 @@ const MAX_COMMENT_PAGES: u32 = 10;
 const MAX_FILE_PAGES: u32 = 30;
 const MAX_PATCH_BYTES: usize = 20_000;
 const CACHE_TTL_MS: i64 = 5 * 60_000;
+/// Entradas como mucho en cada mapa de la caché (listas de repos y detalles).
+const MAX_CACHED: usize = 128;
+/// Repos descargados a la vez al pedir la lista de pull requests.
+const MAX_PARALLEL_REPOS: usize = 6;
 
 #[derive(Deserialize)]
 struct User {
@@ -200,14 +263,26 @@ fn paged<T: serde::de::DeserializeOwned>(
     url: &str,
     max_pages: u32,
 ) -> Result<(Vec<T>, bool), Failure> {
+    paged_from(http, token, url, 1, max_pages)
+}
+
+/// URL de la página `page` de `url` con `per_page=100`.
+fn page_url(url: &str, page: u32) -> String {
     let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}per_page={PAGE_SIZE}&page={page}")
+}
+
+/// Como `paged`, desde la página `first`.
+fn paged_from<T: serde::de::DeserializeOwned>(
+    http: &dyn GithubHttp,
+    token: Option<&str>,
+    url: &str,
+    first: u32,
+    max_pages: u32,
+) -> Result<(Vec<T>, bool), Failure> {
     let mut items = Vec::new();
-    for page in 1..=max_pages {
-        let batch: Vec<T> = get_json(
-            http,
-            token,
-            &format!("{url}{separator}per_page={PAGE_SIZE}&page={page}"),
-        )?;
+    for page in first..=max_pages {
+        let batch: Vec<T> = get_json(http, token, &page_url(url, page))?;
         let full = batch.len() == PAGE_SIZE;
         items.extend(batch);
         if !full {
@@ -240,14 +315,38 @@ pub fn pull_url(repo: &RepoId, number: i64) -> String {
     format!("https://github.com/{}/pull/{number}", repo.full_name())
 }
 
+/// Lista descargada (con el `ETag` que la identifica, si lo hay) o sin cambios.
+enum Listed {
+    Fresh(Vec<PullRequestRow>, Option<String>),
+    NotModified,
+}
+
+/// PRs abiertas de un repo. La primera página va con `If-None-Match: etag`; el `ETag` solo
+/// identifica esa página, así que se devuelve únicamente si la lista cabe en ella.
 fn download_list(
     http: &dyn GithubHttp,
     token: Option<&str>,
     repo: &RepoId,
-) -> Result<Vec<PullRequestRow>, Failure> {
+    etag: Option<&str>,
+) -> Result<Listed, Failure> {
     let url = format!("{API}/{}/pulls?state=open", repo.full_name());
-    let (pulls, _) = paged::<ApiPull>(http, token, &url, MAX_LIST_PAGES)?;
-    pulls.into_iter().map(|p| row(repo, p)).collect()
+    let (body, etag) = match conditional_get(http, token, &page_url(&url, 1), etag)? {
+        Conditional::NotModified => return Ok(Listed::NotModified),
+        Conditional::Fresh { body, etag } => (body, etag),
+    };
+    let mut pulls: Vec<ApiPull> = serde_json::from_str(&body).map_err(invalid)?;
+    let etag = if pulls.len() == PAGE_SIZE {
+        let (rest, _) = paged_from::<ApiPull>(http, token, &url, 2, MAX_LIST_PAGES)?;
+        pulls.extend(rest);
+        None
+    } else {
+        etag
+    };
+    let rows = pulls
+        .into_iter()
+        .map(|p| row(repo, p))
+        .collect::<Result<_, _>>()?;
+    Ok(Listed::Fresh(rows, etag))
 }
 
 fn reason(failure: Failure) -> String {
@@ -255,11 +354,19 @@ fn reason(failure: Failure) -> String {
 }
 
 impl PullCache {
-    fn list(&self) -> std::sync::MutexGuard<'_, HashMap<String, (i64, Vec<PullRequestRow>)>> {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            lists: Mutex::default(),
+            details: Mutex::default(),
+            capacity,
+        }
+    }
+
+    fn list(&self) -> std::sync::MutexGuard<'_, HashMap<String, ListEntry>> {
         self.lists.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn detail(&self) -> std::sync::MutexGuard<'_, HashMap<String, PullRequestDetail>> {
+    fn detail(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<PullRequestDetail>>> {
         self.details.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -279,20 +386,40 @@ fn repo_pulls(
     repo: &RepoId,
     force: bool,
     now: i64,
-) -> Result<(Vec<PullRequestRow>, bool), Failure> {
+) -> Result<(Arc<Vec<PullRequestRow>>, bool), Failure> {
     let cached = cache.list().get(&repo.key()).cloned();
-    if let Some((fetched_at, rows)) = &cached {
-        if !force && now - fetched_at < CACHE_TTL_MS {
-            return Ok((rows.clone(), false));
+    if let Some(entry) = &cached {
+        if !force && now - entry.fetched_at < CACHE_TTL_MS {
+            return Ok((entry.rows.clone(), false));
         }
     }
-    match download_list(http, token, repo) {
-        Ok(rows) => {
-            cache.list().insert(repo.key(), (now, rows.clone()));
+    let etag = cached.as_ref().and_then(|entry| entry.etag.as_deref());
+    match download_list(http, token, repo, etag) {
+        Ok(Listed::NotModified) => {
+            // Solo hay 304 si se envió el ETag de la copia cacheada.
+            let Some(entry) = cached else {
+                return Err(Failure::Transient);
+            };
+            let rows = entry.rows.clone();
+            let renewed = ListEntry {
+                fetched_at: now,
+                ..entry
+            };
+            insert_bounded(&mut cache.list(), cache.capacity, repo.key(), renewed, now);
+            Ok((rows, false))
+        }
+        Ok(Listed::Fresh(rows, etag)) => {
+            let rows = Arc::new(rows);
+            let entry = ListEntry {
+                fetched_at: now,
+                rows: rows.clone(),
+                etag,
+            };
+            insert_bounded(&mut cache.list(), cache.capacity, repo.key(), entry, now);
             Ok((rows, false))
         }
         Err(failure) => match cached {
-            Some((_, rows)) if failure.is_retryable() => Ok((rows, true)),
+            Some(entry) if failure.is_retryable() => Ok((entry.rows, true)),
             _ => Err(failure),
         },
     }
@@ -310,6 +437,13 @@ pub fn open_pulls(
     now: i64,
 ) -> PullRequestList {
     let mut seen = std::collections::HashSet::new();
+    let unique: Vec<&ProjectRepo> = repos.iter().filter(|r| seen.insert(r.repo.key())).collect();
+    // Cada repo es una descarga independiente: en paralelo, con un tope de hilos. Los
+    // resultados se recorren en el orden de `repos`, así fallos y conteos no dependen de qué
+    // hilo termina antes.
+    let results = super::parallel_map(&unique, MAX_PARALLEL_REPOS, |r| {
+        repo_pulls(http, token, cache, &r.repo, force, now)
+    });
     let mut out = PullRequestList {
         pulls: Vec::new(),
         repos: 0,
@@ -317,23 +451,20 @@ pub fn open_pulls(
         authenticated: token.is_some(),
         stale: false,
     };
-    for ProjectRepo { project, repo } in repos {
-        if !seen.insert(repo.key()) {
-            continue;
-        }
+    for (ProjectRepo { project, repo }, result) in unique.into_iter().zip(results) {
         out.repos += 1;
-        match repo_pulls(http, token, cache, repo, force, now) {
+        match result {
             Ok((rows, stale)) => {
                 out.stale |= stale;
                 out.pulls.extend(
-                    rows.into_iter()
+                    rows.iter()
                         .filter(|r| {
                             from.is_none_or(|f| r.created_at >= f)
                                 && to.is_none_or(|t| r.created_at < t)
                         })
                         .map(|r| PullRequestRow {
                             project: project.clone(),
-                            ..r
+                            ..r.clone()
                         }),
                 );
             }
@@ -384,6 +515,12 @@ fn comment(kind: &'static str, c: ApiComment) -> Result<PullComment, Failure> {
     })
 }
 
+/// Resultado de una descarga lanzada en otro hilo; si el hilo entró en pánico, fallo
+/// transitorio.
+fn joined<T>(handle: std::thread::ScopedJoinHandle<'_, Result<T, Failure>>) -> Result<T, Failure> {
+    handle.join().unwrap_or(Err(Failure::Transient))
+}
+
 fn download_detail(
     http: &dyn GithubHttp,
     token: Option<&str>,
@@ -392,25 +529,40 @@ fn download_detail(
     now: i64,
 ) -> Result<PullRequestDetail, Failure> {
     let base = format!("{API}/{}", repo.full_name());
-    let pull: ApiPullDetail = get_json(http, token, &format!("{base}/pulls/{number}"))?;
-    let (issue, _) = paged::<ApiComment>(
-        http,
-        token,
-        &format!("{base}/issues/{number}/comments"),
-        MAX_COMMENT_PAGES,
-    )?;
-    let (review, _) = paged::<ApiComment>(
-        http,
-        token,
-        &format!("{base}/pulls/{number}/comments"),
-        MAX_COMMENT_PAGES,
-    )?;
-    let (files, files_truncated) = paged::<ApiFile>(
-        http,
-        token,
-        &format!("{base}/pulls/{number}/files"),
-        MAX_FILE_PAGES,
-    )?;
+    // Las cuatro descargas son independientes: en paralelo. Los errores se comprueban en el
+    // mismo orden que antes (PR, comentarios, revisiones, archivos).
+    let (pull, issue, review, files) = std::thread::scope(|s| {
+        let issue = s.spawn(|| {
+            paged::<ApiComment>(
+                http,
+                token,
+                &format!("{base}/issues/{number}/comments"),
+                MAX_COMMENT_PAGES,
+            )
+        });
+        let review = s.spawn(|| {
+            paged::<ApiComment>(
+                http,
+                token,
+                &format!("{base}/pulls/{number}/comments"),
+                MAX_COMMENT_PAGES,
+            )
+        });
+        let files = s.spawn(|| {
+            paged::<ApiFile>(
+                http,
+                token,
+                &format!("{base}/pulls/{number}/files"),
+                MAX_FILE_PAGES,
+            )
+        });
+        let pull = get_json::<ApiPullDetail>(http, token, &format!("{base}/pulls/{number}"));
+        (pull, joined(issue), joined(review), joined(files))
+    });
+    let pull = pull?;
+    let (issue, _) = issue?;
+    let (review, _) = review?;
+    let (files, files_truncated) = files?;
     let mut comments = issue
         .into_iter()
         .map(|c| comment("comment", c))
@@ -485,18 +637,19 @@ pub fn pull_detail(
     let cached = cache.detail().get(&key).cloned();
     if let Some(detail) = &cached {
         if !force && now - detail.fetched_at < CACHE_TTL_MS {
-            return Ok(detail.clone());
+            return Ok(PullRequestDetail::clone(detail));
         }
     }
     match download_detail(http, token, repo, number, now) {
         Ok(detail) => {
-            cache.detail().insert(key, detail.clone());
+            let shared = Arc::new(detail.clone());
+            insert_bounded(&mut cache.detail(), cache.capacity, key, shared, now);
             Ok(detail)
         }
         Err(failure) => match cached {
             Some(detail) if failure.is_retryable() => Ok(PullRequestDetail {
                 stale: true,
-                ..detail
+                ..PullRequestDetail::clone(&detail)
             }),
             _ => Err(failure.into()),
         },
@@ -505,7 +658,7 @@ pub fn pull_detail(
 
 #[cfg(test)]
 mod tests {
-    use super::super::http::FakeGithubHttp;
+    use super::super::http::{Concurrent, FakeGithubHttp};
     use super::*;
 
     const NOW: i64 = 1_797_080_400_000; // 12 dic 2026 13:00 UTC
@@ -743,6 +896,55 @@ mod tests {
         }
 
         #[test]
+        fn los_repos_se_descargan_en_paralelo_y_los_fallos_salen_en_su_orden() {
+            let repo = |i: usize| ProjectRepo {
+                project: format!("p{i}"),
+                repo: RepoId::new("octo", &format!("r{i}")).unwrap(),
+            };
+            let repos: Vec<ProjectRepo> = (0..8).map(repo).collect();
+            let mut fake = FakeGithubHttp::default();
+            for i in [0, 2, 4, 6] {
+                fake = fake.on_get(
+                    &list_url(&format!("octo/r{i}"), 1),
+                    200,
+                    &page_of(i as i64 + 1, 1),
+                );
+            }
+            for i in [1, 5] {
+                fake = fake.on_get(&list_url(&format!("octo/r{i}"), 1), 404, "");
+            }
+            // r3 y r7 sin respuesta: fallo de red.
+            let http = Concurrent::new(fake);
+            let got = open_pulls(
+                &http,
+                Some(TOKEN),
+                &PullCache::default(),
+                &repos,
+                all(),
+                false,
+                NOW,
+            );
+            assert!(http.max_in_flight() > 1, "descargas en paralelo");
+            assert!(http.max_in_flight() <= MAX_PARALLEL_REPOS);
+            assert_eq!(got.repos, 8);
+            let failed: Vec<(&str, &str)> = got
+                .failures
+                .iter()
+                .map(|f| (f.project.as_str(), f.reason.as_str()))
+                .collect();
+            assert_eq!(
+                failed,
+                [
+                    ("p1", "not_found"),
+                    ("p3", "offline"),
+                    ("p5", "not_found"),
+                    ("p7", "offline")
+                ]
+            );
+            assert_eq!(got.pulls.len(), 4);
+        }
+
+        #[test]
         fn un_mismo_repo_en_dos_proyectos_se_pide_una_vez() {
             let http = FakeGithubHttp::default().on_get(&list_url("octo/hello", 1), 200, PULLS);
             let twin = ProjectRepo {
@@ -845,6 +1047,49 @@ mod tests {
 
     mod cache {
         use super::*;
+
+        fn if_none_match(r: &super::super::super::http::Recorded) -> Option<&str> {
+            r.headers
+                .iter()
+                .find(|(k, _)| *k == "If-None-Match")
+                .map(|(_, v)| v.as_str())
+        }
+
+        #[test]
+        fn una_lista_vencida_se_pide_condicional_y_un_304_la_renueva() {
+            let cache = PullCache::default();
+            let http = FakeGithubHttp::default().on_get_with_etag(
+                &list_url("octo/hello", 1),
+                200,
+                PULLS,
+                "\"v1\"",
+            );
+            let run = |at| open_pulls(&http, Some(TOKEN), &cache, &[hello()], all(), false, at);
+            let first = run(NOW);
+            let later = run(NOW + 6 * MINUTE);
+            assert_eq!((later.pulls.clone(), later.stale), (first.pulls, false));
+            let asked = http.requests();
+            assert_eq!(asked.len(), 2);
+            assert_eq!(if_none_match(&asked[0]), None);
+            assert_eq!(if_none_match(&asked[1]), Some("\"v1\""));
+            // El 304 renovó la copia: dentro del nuevo plazo no hay peticiones.
+            run(NOW + 10 * MINUTE);
+            assert_eq!(http.requests().len(), 2);
+        }
+
+        #[test]
+        fn una_lista_de_varias_paginas_no_se_pide_condicional() {
+            let cache = PullCache::default();
+            let http = FakeGithubHttp::default()
+                .on_get_with_etag(&list_url("octo/hello", 1), 200, &page_of(1, 100), "\"v1\"")
+                .on_get(&list_url("octo/hello", 2), 200, &page_of(101, 3));
+            let run = |at| open_pulls(&http, Some(TOKEN), &cache, &[hello()], all(), false, at);
+            assert_eq!(run(NOW).pulls.len(), 103);
+            assert_eq!(run(NOW + 6 * MINUTE).pulls.len(), 103);
+            let asked = http.requests();
+            assert_eq!(asked.len(), 4);
+            assert!(asked.iter().all(|r| if_none_match(r).is_none()));
+        }
 
         #[test]
         fn dentro_del_plazo_no_vuelve_a_pedir_y_al_vencer_si() {
@@ -995,8 +1240,28 @@ mod tests {
         fn pide_pr_comentarios_revisiones_y_archivos() {
             let http = complete();
             get(&http).unwrap();
-            let asked: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
-            assert_eq!(asked, urls().to_vec());
+            // En paralelo: el orden de llegada no está fijado.
+            let mut asked: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
+            asked.sort();
+            let mut expected = urls().to_vec();
+            expected.sort();
+            assert_eq!(asked, expected);
+        }
+
+        #[test]
+        fn las_cuatro_descargas_del_detalle_van_en_paralelo() {
+            let http = Concurrent::new(complete());
+            pull_detail(
+                &http,
+                Some(TOKEN),
+                &PullCache::default(),
+                &id(),
+                12,
+                false,
+                NOW,
+            )
+            .unwrap();
+            assert_eq!(http.max_in_flight(), 4);
         }
 
         #[test]
@@ -1150,6 +1415,69 @@ mod tests {
             pull_detail(&http, Some(TOKEN), &cache, &id(), 12, false, NOW).unwrap();
             pull_detail(&http, Some(TOKEN), &cache, &id(), 12, true, NOW + 1).unwrap();
             assert_eq!(http.requests().len(), 8);
+        }
+
+        #[test]
+        fn la_cache_de_detalles_tiene_tope_y_descarta_antes_lo_vencido() {
+            let mut http = FakeGithubHttp::default();
+            for n in 1..=4 {
+                http = http
+                    .on_get(
+                        &format!("{BASE}/pulls/{n}"),
+                        200,
+                        include_str!("fixtures/pull.json"),
+                    )
+                    .on_get(
+                        &format!("{BASE}/issues/{n}/comments?per_page=100&page=1"),
+                        200,
+                        "[]",
+                    )
+                    .on_get(
+                        &format!("{BASE}/pulls/{n}/comments?per_page=100&page=1"),
+                        200,
+                        "[]",
+                    )
+                    .on_get(
+                        &format!("{BASE}/pulls/{n}/files?per_page=100&page=1"),
+                        200,
+                        "[]",
+                    );
+            }
+            let cache = PullCache::with_capacity(2);
+            let fetch = |n: i64, at: i64| {
+                pull_detail(&http, Some(TOKEN), &cache, &id(), n, false, at).unwrap();
+            };
+            fetch(1, NOW - 10 * MINUTE); // vencido
+            fetch(2, NOW);
+            fetch(3, NOW + 1); // lleno: sale el vencido (1), no el reciente (2)
+            let keys = |cache: &PullCache| {
+                let mut k: Vec<String> = cache.detail().keys().cloned().collect();
+                k.sort();
+                k
+            };
+            assert_eq!(keys(&cache), ["octo/hello#2", "octo/hello#3"]);
+            fetch(4, NOW + 2); // sin vencidos: sale el más antiguo (2)
+            assert_eq!(keys(&cache), ["octo/hello#3", "octo/hello#4"]);
+        }
+
+        #[test]
+        fn un_acierto_de_la_cache_comparte_el_detalle_guardado() {
+            let cache = PullCache::default();
+            pull_detail(&complete(), Some(TOKEN), &cache, &id(), 12, false, NOW).unwrap();
+            let stored = cache.detail().get("octo/hello#12").cloned().unwrap();
+            let again = pull_detail(
+                &FakeGithubHttp::default(),
+                Some(TOKEN),
+                &cache,
+                &id(),
+                12,
+                false,
+                NOW + 1,
+            )
+            .unwrap();
+            assert_eq!(again, *stored);
+            // Solo la caché y esta copia: el acierto no guarda más clones.
+            assert_eq!(Arc::strong_count(&stored), 2);
         }
 
         #[test]

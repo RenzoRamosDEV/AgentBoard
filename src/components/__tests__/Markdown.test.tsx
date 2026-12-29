@@ -6,6 +6,15 @@ import { Markdown } from "../Markdown";
 const md = (text: string) => render(<Markdown text={text} />).container;
 
 describe("Markdown", () => {
+  it("al cambiar el texto vuelve a analizarlo; con el mismo, conserva lo pintado", () => {
+    const { container, rerender } = render(<Markdown text="uno" />);
+    const p = container.querySelector("p")!;
+    rerender(<Markdown text="uno" />);
+    expect(container.querySelector("p")).toBe(p);
+    rerender(<Markdown text="# dos" />);
+    expect(container.querySelector("h2")!.textContent).toBe("dos");
+  });
+
   it("encabezados de 1 a 6 niveles bajo el h1 de la pantalla", () => {
     const c = md("# Uno\n## Dos\n###### Seis\n####### siete");
     expect(c.querySelector("h2")!.textContent).toBe("Uno");

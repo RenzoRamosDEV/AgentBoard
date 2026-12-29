@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { api, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
 import { t, tn } from "../../lib/i18n";
-import { filterKey, retryQuery, useQuery } from "../../lib/query";
+import { filterKey, queryStore, retryQuery, useQuery } from "../../lib/query";
 import { lastGitKey, loadLastGit, saveLastGit } from "../../lib/lastGit";
 import { buckets } from "../../lib/series";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
@@ -19,12 +19,19 @@ import { PullRequests } from "./PullRequests";
 const MAX_PASSES = 20;
 const PASS_DELAY_MS = 1500;
 
+/** Intervalo mínimo entre dos lecturas de los repos provocadas por avisos de datos. */
+const GIT_OVERVIEW_QUERY = { live: false, staleMs: 60_000 } as const;
+
 const usdOrDash = (x: number | null) => (x === null ? "—" : fmt.usd(x));
 
 function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: number } }) {
-  const starts = buckets(range, "day", g.daily.map((d) => d.ts), Date.now());
-  const byDay = new Map(g.daily.map((d) => [new Date(d.ts).setHours(0, 0, 0, 0), d]));
-  const days = starts.map((ts) => byDay.get(ts) ?? { ts, commits: 0, costUsd: 0 });
+  // Días, etiquetas y series del gráfico solo se rehacen al cambiar los datos o el periodo.
+  const { labels, bars, line } = useMemo(() => {
+    const starts = buckets(range, "day", g.daily.map((d) => d.ts), Date.now());
+    const byDay = new Map(g.daily.map((d) => [new Date(d.ts).setHours(0, 0, 0, 0), d]));
+    const days = starts.map((ts) => byDay.get(ts) ?? { ts, commits: 0, costUsd: 0 });
+    return { labels: days.map((d) => fmt.day(d.ts)), bars: days.map((d) => d.commits), line: days.map((d) => d.costUsd) };
+  }, [g.daily, range.from, range.to]);
   return (
     <>
       <div className="kpis">
@@ -35,9 +42,9 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
       <Card title={t("Commits por día y gasto en IA")}>
         <DualAxis
           ariaLabel={t("Commits por día y gasto en IA")}
-          labels={days.map((d) => fmt.day(d.ts))}
-          bars={days.map((d) => d.commits)}
-          line={days.map((d) => d.costUsd)}
+          labels={labels}
+          bars={bars}
+          line={line}
           barLabel={t("Commits")}
           lineLabel={t("Gasto en IA")}
           lineFormat={fmt.usdAxis}
@@ -60,7 +67,9 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
 function GitData({ nav }: { nav: Nav }) {
   const { filter, period } = useFilter();
   const key = filterKey(filter);
-  const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter));
+  // Leer los repos es caro y no depende de cada aviso de datos: se refresca como mucho una vez
+  // por minuto (con el primer aviso tras caducar), además de «Reintentar» y las pasadas.
+  const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter), GIT_OVERVIEW_QUERY);
   // Al abrir la app la caché de consultas está vacía y leer los repos tarda: mientras llega la
   // respuesta se pinta el último resumen recibido para esta misma petición.
   const shape = lastGitKey(period, filter);
@@ -71,19 +80,35 @@ function GitData({ nav }: { nav: Nav }) {
   }, [fresh, shape]);
   // Con el plazo corto de la pantalla, los repos grandes llegan en pasadas: mientras queden
   // repos sin leer se vuelve a pedir (lo ya leído está en caché) hasta un máximo de pasadas.
+  // Una respuesta igual a la anterior no cambia `fresh` (la caché conserva la referencia), así
+  // que la siguiente pasada se encadena al terminar la petición y no a un cambio de los datos.
   const passes = useRef({ key, n: 0 });
   if (passes.current.key !== key) passes.current = { key, n: 0 };
+  const [, rerender] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
     if (!fresh?.unread?.length) {
       passes.current.n = 0;
       return;
     }
-    if (passes.current.n >= MAX_PASSES) return;
-    const id = setTimeout(() => {
-      passes.current.n += 1;
-      retryQuery("get_git_overview", key);
-    }, PASS_DELAY_MS);
-    return () => clearTimeout(id);
+    let cancelled = false;
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      if (cancelled) return;
+      // Sin más pasadas: se repinta para pasar de «Leyendo…» a «Resultados parciales».
+      if (passes.current.n >= MAX_PASSES) return rerender();
+      id = setTimeout(() => {
+        passes.current.n += 1;
+        // Si la pasada falla se deja de reintentar (el aviso pasa a «Resultados parciales»).
+        void retryQuery("get_git_overview", key).then(() => {
+          if (!queryStore.snapshot(`get_git_overview|${key}`).error) next();
+        });
+      }, PASS_DELAY_MS);
+    };
+    if (passes.current.n < MAX_PASSES) next();
+    return () => {
+      cancelled = true;
+      clearTimeout(id);
+    };
   }, [fresh, key]);
   const g = fresh ?? (snap.error ? undefined : (stored ?? undefined));
   const updating = !fresh && g !== undefined;

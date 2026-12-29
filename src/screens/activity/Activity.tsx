@@ -5,6 +5,7 @@ import { Card, ErrorState, Skeleton } from "../../components/Card";
 import { DataTable, type Column } from "../../components/table";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["activity"] as const;
@@ -12,7 +13,10 @@ const SECTIONS = ["activity"] as const;
 const label = (key: string) => t(activityLabel(key));
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
-function columns(total: number): Column<ActivityRow>[] {
+/** Columnas recordadas mientras no cambien sus argumentos ni el idioma. */
+const columns = memoLast(buildColumns);
+
+function buildColumns(total: number): Column<ActivityRow>[] {
   return [
     { key: "activity", label: t("Actividad"), sortValue: (r) => label(r.key), render: (r) => label(r.key) },
     {

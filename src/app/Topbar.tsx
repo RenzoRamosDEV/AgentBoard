@@ -1,4 +1,5 @@
 import { memo, useEffect, useReducer, useState, useSyncExternalStore } from "react";
+import { useDataStatus, type DataStatusStore } from "../lib/dataStatus";
 import { agoParts, scheduleAgo } from "../lib/ago";
 import { agentStyle } from "../lib/agents";
 import type { AgentRow, ProjectRow } from "../lib/api";
@@ -157,7 +158,8 @@ export function TopbarView(p: {
 const subscribePending = (l: () => void) => queryStore.onPending(l);
 
 /** Barra superior conectada al filtro global y a la caché de consultas. */
-export const Topbar = memo(function Topbar({ lastUpdate, onSearch }: { lastUpdate: number | null; onSearch: () => void }) {
+export const Topbar = memo(function Topbar({ status, onSearch }: { status: DataStatusStore; onSearch: () => void }) {
+  const lastUpdate = useDataStatus(status, "lastUpdate");
   const { agents, projects } = useLists();
   const s = useFilterState((x) => x);
   const pending = useSyncExternalStore(subscribePending, () => queryStore.pending() > 0);

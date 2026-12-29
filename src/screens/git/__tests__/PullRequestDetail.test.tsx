@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { PullRequestDetail } from "../PullRequestDetail";
 import { backend, renderScreen, resetAll, SETTINGS } from "../../__tests__/harness";
 import { loadLanguage, setLang } from "../../../lib/i18n";
@@ -118,9 +118,37 @@ describe("PullRequestDetail", () => {
     expect(within(theme).getByText("+10")).toBeTruthy();
     expect(within(theme).getByText("−2")).toBeTruthy();
     expect(theme.open).toBe(false);
+    // Plegado no pinta las líneas del diff; se pintan al desplegarlo.
+    expect(theme.querySelector(".diff")).toBeNull();
+    act(() => {
+      theme.open = true;
+      fireEvent(theme, new Event("toggle"));
+    });
     expect(theme.querySelector(".diff-add")!.textContent).toBe("+const a = 2;");
     expect(theme.querySelector(".diff-del")!.textContent).toBe("-const a = 1;");
     expect(within(section.getByText("assets/logo.png").closest("details")!).getByText("Sin diff: archivo binario o demasiado grande.")).toBeTruthy();
+  });
+
+  it("al volver a plegar un archivo deja de pintar su diff", async () => {
+    open();
+    const theme = (await screen.findByText("src/theme.ts", { selector: ".ellipsis" })).closest("details")!;
+    act(() => {
+      theme.open = true;
+      fireEvent(theme, new Event("toggle"));
+    });
+    expect(theme.querySelector(".diff")).not.toBeNull();
+    act(() => {
+      theme.open = false;
+      fireEvent(theme, new Event("toggle"));
+    });
+    expect(theme.querySelector(".diff")).toBeNull();
+  });
+
+  it("al pulsar el archivo para desplegarlo pinta el diff sin esperar al evento toggle", async () => {
+    open();
+    const summary = (await screen.findByText("src/theme.ts", { selector: ".ellipsis" })).closest("summary")!;
+    fireEvent.click(summary);
+    expect(summary.parentElement!.querySelector(".diff-add")!.textContent).toBe("+const a = 2;");
   });
 
   it("un diff recortado enlaza a GitHub", async () => {

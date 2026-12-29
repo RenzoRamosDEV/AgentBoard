@@ -8,6 +8,29 @@ const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFra
 const pct = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
 const locale = () => LOCALES[getLang()];
 
+/**
+ * Formatos de fecha reutilizados: crear un `Intl.DateTimeFormat` (lo que hace por dentro cada
+ * `toLocale*String` con opciones) es caro. Uno por idioma y tipo; al cambiar el idioma se usa
+ * (o se crea) el del nuevo, con la misma salida que `toLocale*String`.
+ */
+const DATE_OPTIONS = {
+  date: { day: "numeric", month: "short", year: "numeric" },
+  monthYear: { month: "short", year: "numeric" },
+  month: { month: "long" },
+  dateTime: { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" },
+  time: { hour: "2-digit", minute: "2-digit" },
+  day: { day: "numeric", month: "short" },
+  weekday: { weekday: "short" },
+} satisfies Record<string, Intl.DateTimeFormatOptions>;
+const dateFormats = new Map<string, Intl.DateTimeFormat>();
+const dateFormat = (kind: keyof typeof DATE_OPTIONS, ts: number) => {
+  const loc = locale();
+  const key = `${loc}|${kind}`;
+  let f = dateFormats.get(key);
+  if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(loc, DATE_OPTIONS[kind])));
+  return f.format(ts);
+};
+
 export const fmt = {
   usd: (n: number) => (n !== 0 && Math.abs(n) < 0.01 ? usd4 : usd2).format(n),
   /** Importe pequeño con tres decimales: «$0.016». */
@@ -18,15 +41,11 @@ export const fmt = {
   usdAxis: (n: number) =>
     n >= 1000 ? `$${compact.format(n)}` : Number.isInteger(n) ? `$${n}` : `$${n.toFixed(2)}`,
   pct: (n: number) => pct.format(n),
-  date: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short", year: "numeric" }),
-  monthYear: (ts: number) => new Date(ts).toLocaleDateString(locale(), { month: "short", year: "numeric" }),
-  monthYearLong: (ts: number) => {
-    const d = new Date(ts);
-    return `${d.toLocaleDateString(locale(), { month: "long" })} ${d.getFullYear()}`;
-  },
-  dateTime: (ts: number) =>
-    new Date(ts).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
-  time: (ts: number) => new Date(ts).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }),
+  date: (ts: number) => dateFormat("date", ts),
+  monthYear: (ts: number) => dateFormat("monthYear", ts),
+  monthYearLong: (ts: number) => `${dateFormat("month", ts)} ${new Date(ts).getFullYear()}`,
+  dateTime: (ts: number) => dateFormat("dateTime", ts),
+  time: (ts: number) => dateFormat("time", ts),
   /** Duración legible: «< 1 min», «42 min», «2 h 35 min». */
   duration: (ms: number) => {
     const min = Math.round(ms / 60_000);
@@ -62,11 +81,11 @@ export const fmt = {
     const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     if (ts >= dayStart(n)) return t("hoy {hora}", { hora: hm });
     if (ts >= dayStart(n, 1)) return t("ayer {hora}", { hora: hm });
-    return `${d.toLocaleDateString(locale(), { day: "numeric", month: "short" }).replace(".", "")} ${hm}`;
+    return `${dateFormat("day", ts).replace(".", "")} ${hm}`;
   },
-  day: (ts: number) => new Date(ts).toLocaleDateString(locale(), { day: "numeric", month: "short" }),
+  day: (ts: number) => dateFormat("day", ts),
   /** Día de la semana corto en el idioma de la interfaz, sin el punto de pt y fr: «dom», «Sun», «dim». */
-  weekday: (ts: number) => new Date(ts).toLocaleDateString(locale(), { weekday: "short" }).replace(".", ""),
+  weekday: (ts: number) => dateFormat("weekday", ts).replace(".", ""),
   bytes: (n: number) => {
     const units = ["B", "KB", "MB", "GB"];
     let i = 0;

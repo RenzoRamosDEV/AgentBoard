@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { GitOverview } from "../api";
 import { lastGitKey, loadLastGit, saveLastGit } from "../lastGit";
 
@@ -62,6 +62,21 @@ describe("lastGit", () => {
     saveLastGit("nuevo", overview(1), storage);
     expect(loadLastGit("k0", storage)?.commits).toBe(100);
     expect(loadLastGit("k1", storage)).toBeNull();
+  });
+
+  it("volver a guardar el mismo objeto con la misma clave no toca el almacenamiento", () => {
+    const storage = memoryStorage();
+    const writes = vi.spyOn(storage, "setItem");
+    const reads = vi.spyOn(storage, "getItem");
+    const data = overview(3);
+    saveLastGit("a", data, storage);
+    saveLastGit("a", data, storage);
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(reads).toHaveBeenCalledTimes(1);
+    // Otra clave u otro objeto (aunque igual) sí se guardan.
+    saveLastGit("b", data, storage);
+    saveLastGit("b", overview(3), storage);
+    expect(writes).toHaveBeenCalledTimes(3);
   });
 
   it("ignora un contenido dañado, de otra forma o sin almacenamiento", () => {

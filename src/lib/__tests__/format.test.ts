@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fmt, modelName } from "../format";
-import { loadLanguage, setLang } from "../i18n";
+import { LOCALES, loadLanguage, setLang } from "../i18n";
 
 describe("modelName", () => {
   it("acorta modelos de Claude", () => {
@@ -83,5 +83,45 @@ describe("día de la semana corto", () => {
     expect(fmt.weekday(new Date(2026, 11, 13).getTime())).toBe(sunday);
     expect(fmt.weekday(new Date(2026, 11, 5, 23, 59).getTime())).toBe(saturday);
     setLang("es");
+  });
+});
+
+describe("formatos de fecha reutilizados", () => {
+  const ts = [new Date(2026, 0, 1, 0, 5).getTime(), new Date(2026, 11, 12, 20, 41).getTime(), new Date(2025, 6, 30, 9, 3).getTime()];
+  it.each(["es", "en", "pt", "fr"] as const)("en %s dan la misma salida que toLocale*String", async (lang) => {
+    await loadLanguage(lang);
+    setLang(lang);
+    const loc = LOCALES[lang];
+    for (const x of ts) {
+      const d = new Date(x);
+      expect(fmt.date(x)).toBe(d.toLocaleDateString(loc, { day: "numeric", month: "short", year: "numeric" }));
+      expect(fmt.monthYear(x)).toBe(d.toLocaleDateString(loc, { month: "short", year: "numeric" }));
+      expect(fmt.monthYearLong(x)).toBe(`${d.toLocaleDateString(loc, { month: "long" })} ${d.getFullYear()}`);
+      expect(fmt.dateTime(x)).toBe(d.toLocaleString(loc, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+      expect(fmt.time(x)).toBe(d.toLocaleTimeString(loc, { hour: "2-digit", minute: "2-digit" }));
+      expect(fmt.day(x)).toBe(d.toLocaleDateString(loc, { day: "numeric", month: "short" }));
+      expect(fmt.weekday(x)).toBe(d.toLocaleDateString(loc, { weekday: "short" }).replace(".", ""));
+    }
+    setLang("es");
+  });
+
+  it("al cambiar de idioma usa el formato del nuevo", async () => {
+    const x = new Date(2026, 11, 12).getTime();
+    setLang("es");
+    expect(fmt.date(x)).toBe("12 dic 2026");
+    await loadLanguage("en");
+    setLang("en");
+    expect(fmt.date(x)).toBe("Dec 12, 2026");
+    setLang("es");
+    expect(fmt.date(x)).toBe("12 dic 2026");
+  });
+
+  it("no crea un formato nuevo en cada llamada", () => {
+    setLang("es");
+    fmt.date(0);
+    const spy = vi.spyOn(Intl, "DateTimeFormat");
+    for (let i = 0; i < 50; i++) fmt.date(i * 86_400_000);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 });

@@ -4,6 +4,17 @@ Todos los cambios destacables de AgentBoard. El proyecto sigue [Versionado Semá
 
 Las versiones anteriores a la 2.0.17 están descritas en las [releases de GitHub](https://github.com/RenzoRamosDEV/AgentBoard/releases).
 
+## 3.0.3 — 2026-12-29
+
+Parche: rendimiento, sin cambios visibles ni funciones nuevas.
+
+### Mejorado
+- Con un agente trabajando, la app deja de repetir trabajo con cada actualización de datos. La tarjeta de GitHub, las pull requests y la versión ya no se vuelven a pedir; el resumen de Git se relee como mucho una vez por minuto; las pantallas y gráficos solo se repintan si sus datos cambian, y los avisos de presupuesto y la bandeja calculan el gasto una vez en lugar de hasta cinco.
+- Pull requests más rápidas: los repos y las partes del detalle de una PR se descargan en paralelo, el remoto de cada proyecto se recuerda y las listas sin cambios no se vuelven a descargar (ETag), lo que también ahorra cupo de la API de GitHub.
+- Abrir una PR con muchos archivos es más ligero: cada diff se pinta al desplegarlo.
+- Volver a una pantalla ya visitada vuelve a ser inmediato después de tener un rato abierto «Hoy en vivo».
+- Pasar el ratón por los gráficos y desplazarse por tablas largas cuesta menos, y el panel de la bandeja carga menos código.
+
 ## 3.0.2 — 2026-12-28
 
 Parche: ajustes visuales de varias pantallas sin añadir funciones.

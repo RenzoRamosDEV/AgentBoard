@@ -1,9 +1,10 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType } from "react";
 import { api, type PullRef, type Settings, type SettingsPatch } from "../lib/api";
 import { filterStore, useFilter } from "../lib/filterStore";
 import { LangContext, loadLanguage, rememberLang, resolveLang, setLang, t, type Lang } from "../lib/i18n";
 import { subscribeApp, type Listen } from "../lib/live";
 import { loadScreen, saveScreen, type ScreenId } from "../lib/nav";
+import { createDataStatus, useDataStatus, type DataStatusStore } from "../lib/dataStatus";
 import { filterKey, queryStore, useQuery } from "../lib/query";
 
 import { applyThemeAndAccent, initialAccent, initialTheme } from "../lib/theme";
@@ -96,6 +97,11 @@ function PaletteHost({ onPick, onClose }: { onPick: (a: PaletteAction) => void; 
   return <CommandPalette items={items} onPick={onPick} onClose={onClose} />;
 }
 
+/** Barra lateral con los archivos vigilados leídos del estado de los datos. */
+function SidebarHost({ status, ...p }: Omit<ComponentProps<typeof Sidebar>, "watchedFiles"> & { status: DataStatusStore }) {
+  return <Sidebar {...p} watchedFiles={useDataStatus(status, "watchedFiles")} />;
+}
+
 /**
  * Estructura de la app: barra lateral, barra superior, pantalla activa (o detalle de proyecto o
  * sesión con sus migas) y paleta. Pantallas, eventos y almacenamiento se inyectan (tests).
@@ -121,8 +127,9 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage));
   const [palette, setPalette] = useState(false);
   const [firstRun, setFirstRun] = useState(false);
-  const [watchedFiles, setWatchedFiles] = useState<number | null>(null);
-  const [lastUpdate, setLastUpdate] = useState<number | null>(null);
+  // Última actualización y archivos vigilados: fuera del estado de la app para que cada aviso
+  // de datos repinte solo las barras que los muestran.
+  const [status] = useState(createDataStatus);
   const updater = useUpdater();
   setLang(lang);
 
@@ -140,8 +147,7 @@ export function AppShell({
       api
         .dataInfo()
         .then((info) => {
-          setWatchedFiles(info.watchedFiles);
-          if (info.lastScan !== null) setLastUpdate(info.lastScan);
+          status.set(info.lastScan !== null ? { watchedFiles: info.watchedFiles, lastUpdate: info.lastScan } : { watchedFiles: info.watchedFiles });
           return info;
         })
         .catch(() => null);
@@ -151,12 +157,12 @@ export function AppShell({
     return subscribeApp(listen, queryStore, {
       changed: () => {
         setFirstRun(false);
-        setLastUpdate(Date.now());
+        status.set({ lastUpdate: Date.now() });
         void readInfo();
       },
       live: () => undefined,
     });
-  }, [listen, storage]);
+  }, [listen, storage, status]);
 
   // Cada pantalla empieza arriba: sin esto se abría a la altura de la anterior y una pantalla
   // corta podía verse en blanco.
@@ -214,39 +220,50 @@ export function AppShell({
     [nav],
   );
 
+  const toggleCollapsed = useCallback(
+    () =>
+      setCollapsed((c) => {
+        saveCollapsed(!c, storage);
+        return !c;
+      }),
+    [storage],
+  );
+  const openCurrentProject = useCallback(() => view.project && nav.openProject(view.project.key, view.project.name), [view.project, nav]);
+  const closePalette = useCallback(() => setPalette(false), []);
+
   const Screen = view.pull ? details.pull : view.sessionId ? details.session : view.project ? details.project : screens[view.screen];
-  const props: ScreenProps = { nav, projectKey: view.project?.key, sessionId: view.sessionId, section: view.section, pull: view.pull, settings, saveSettings };
+  // La pantalla solo se vuelve a crear al cambiar la vista o sus props, no con cada estado del
+  // armazón (paleta, barra lateral, primer arranque…).
+  const screenElement = useMemo(
+    () => <Screen nav={nav} projectKey={view.project?.key} sessionId={view.sessionId} section={view.section} pull={view.pull} settings={settings} saveSettings={saveSettings} />,
+    [Screen, nav, view, settings, saveSettings],
+  );
 
   return (
     <LangContext.Provider value={lang}>
       <div className="app" key={lang}>
-        <Sidebar
+        <SidebarHost
+          status={status}
           screen={view.screen}
           onNavigate={nav.go}
           collapsed={collapsed}
-          onToggleCollapsed={() =>
-            setCollapsed((c) => {
-              saveCollapsed(!c, storage);
-              return !c;
-            })
-          }
-          watchedFiles={watchedFiles}
+          onToggleCollapsed={toggleCollapsed}
           update={updater.state}
           onInstall={updater.install}
           onDismiss={updater.dismiss}
         />
         <div className="main-col">
-          <Topbar lastUpdate={lastUpdate} onSearch={togglePalette} />
+          <Topbar status={status} onSearch={togglePalette} />
           <main className="content">
-            <Crumbs view={view} nav={nav} onProject={() => view.project && nav.openProject(view.project.key, view.project.name)} />
+            <Crumbs view={view} nav={nav} onProject={openCurrentProject} />
             <ErrorBoundary key={viewKey(view)} fallback={(error, reset) => <ErrorState title={t("Algo salió mal")} message={error.message} retry={reset} />}>
               <Suspense fallback={<div className="skeleton" style={{ height: 240 }} aria-busy="true" />}>
-                <Screen {...props} />
+                {screenElement}
               </Suspense>
             </ErrorBoundary>
           </main>
         </div>
-        {palette && <PaletteHost onPick={onPick} onClose={() => setPalette(false)} />}
+        {palette && <PaletteHost onPick={onPick} onClose={closePalette} />}
         {firstRun && <FirstRun />}
       </div>
     </LangContext.Provider>

@@ -13,9 +13,13 @@ import { accentSet } from "../../lib/accent";
 
 setLang("es");
 
+/** Pintados de las pantallas falsas. */
+let screenRenders = 0;
+
 /** Pantallas falsas: muestran su id y exponen la navegación. */
 const Fake = (id: string) =>
   function FakeScreen({ nav, projectKey, sessionId, pull, saveSettings }: ScreenProps) {
+    screenRenders++;
     return (
       <div data-testid="screen">
         {id}
@@ -201,6 +205,16 @@ describe("App", () => {
   it("pie con los archivos vigilados", async () => {
     mount();
     expect(await screen.findByText("Local · 212 archivos")).toBeTruthy();
+  });
+
+  it("un aviso de datos actualiza el pie sin volver a pintar la pantalla activa", async () => {
+    const { emit } = mount();
+    await screen.findByText("Local · 212 archivos");
+    const before = screenRenders;
+    dataInfo = { ...dataInfo, watchedFiles: 300 };
+    act(() => emit("data:changed", { generation: 1, agents: [], days: [] }));
+    expect(await screen.findByText("Local · 300 archivos")).toBeTruthy();
+    expect(screenRenders).toBe(before);
   });
 
   it("oculta no relee el estado de los datos con cada aviso: una vez al volver a ser visible", async () => {

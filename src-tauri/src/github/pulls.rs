@@ -7,7 +7,7 @@ use super::remote::RepoId;
 use super::GithubError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectRepo {
@@ -100,11 +100,67 @@ pub struct PullRequestDetail {
     pub stale: bool,
 }
 
-/// Lo descargado de cada repo y de cada detalle durante la vida de la app.
-#[derive(Default)]
+/// Lista de pull requests abiertas de un repo, compartida sin copiarla en cada acierto.
+#[derive(Clone)]
+struct ListEntry {
+    fetched_at: i64,
+    rows: Arc<Vec<PullRequestRow>>,
+}
+
+/// Lo descargado de cada repo y de cada detalle durante la vida de la app, con un tope de
+/// entradas por mapa (ver `insert_bounded`).
 pub struct PullCache {
-    lists: Mutex<HashMap<String, (i64, Vec<PullRequestRow>)>>,
-    details: Mutex<HashMap<String, PullRequestDetail>>,
+    lists: Mutex<HashMap<String, ListEntry>>,
+    details: Mutex<HashMap<String, Arc<PullRequestDetail>>>,
+    capacity: usize,
+}
+
+impl Default for PullCache {
+    fn default() -> Self {
+        Self::with_capacity(MAX_CACHED)
+    }
+}
+
+/// Algo cacheado con su momento de descarga.
+trait Fetched {
+    fn fetched_at(&self) -> i64;
+}
+
+impl Fetched for ListEntry {
+    fn fetched_at(&self) -> i64 {
+        self.fetched_at
+    }
+}
+
+impl Fetched for Arc<PullRequestDetail> {
+    fn fetched_at(&self) -> i64 {
+        self.as_ref().fetched_at
+    }
+}
+
+/// Inserta en `map` sin pasar de `capacity`: si está lleno y `key` es nueva, descarta primero
+/// las entradas vencidas y, si no basta, la más antigua.
+fn insert_bounded<V: Fetched>(
+    map: &mut HashMap<String, V>,
+    capacity: usize,
+    key: String,
+    value: V,
+    now: i64,
+) {
+    if map.len() >= capacity && !map.contains_key(&key) {
+        map.retain(|_, v| now - v.fetched_at() < CACHE_TTL_MS);
+        while map.len() >= capacity.max(1) {
+            let Some(oldest) = map
+                .iter()
+                .min_by_key(|(_, v)| v.fetched_at())
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            map.remove(&oldest);
+        }
+    }
+    map.insert(key, value);
 }
 
 const API: &str = "https://api.github.com/repos";
@@ -115,6 +171,8 @@ const MAX_COMMENT_PAGES: u32 = 10;
 const MAX_FILE_PAGES: u32 = 30;
 const MAX_PATCH_BYTES: usize = 20_000;
 const CACHE_TTL_MS: i64 = 5 * 60_000;
+/// Entradas como mucho en cada mapa de la caché (listas de repos y detalles).
+const MAX_CACHED: usize = 128;
 /// Repos descargados a la vez al pedir la lista de pull requests.
 const MAX_PARALLEL_REPOS: usize = 6;
 
@@ -257,11 +315,19 @@ fn reason(failure: Failure) -> String {
 }
 
 impl PullCache {
-    fn list(&self) -> std::sync::MutexGuard<'_, HashMap<String, (i64, Vec<PullRequestRow>)>> {
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            lists: Mutex::default(),
+            details: Mutex::default(),
+            capacity,
+        }
+    }
+
+    fn list(&self) -> std::sync::MutexGuard<'_, HashMap<String, ListEntry>> {
         self.lists.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    fn detail(&self) -> std::sync::MutexGuard<'_, HashMap<String, PullRequestDetail>> {
+    fn detail(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<PullRequestDetail>>> {
         self.details.lock().unwrap_or_else(|p| p.into_inner())
     }
 
@@ -281,20 +347,25 @@ fn repo_pulls(
     repo: &RepoId,
     force: bool,
     now: i64,
-) -> Result<(Vec<PullRequestRow>, bool), Failure> {
+) -> Result<(Arc<Vec<PullRequestRow>>, bool), Failure> {
     let cached = cache.list().get(&repo.key()).cloned();
-    if let Some((fetched_at, rows)) = &cached {
-        if !force && now - fetched_at < CACHE_TTL_MS {
-            return Ok((rows.clone(), false));
+    if let Some(entry) = &cached {
+        if !force && now - entry.fetched_at < CACHE_TTL_MS {
+            return Ok((entry.rows.clone(), false));
         }
     }
     match download_list(http, token, repo) {
         Ok(rows) => {
-            cache.list().insert(repo.key(), (now, rows.clone()));
+            let rows = Arc::new(rows);
+            let entry = ListEntry {
+                fetched_at: now,
+                rows: rows.clone(),
+            };
+            insert_bounded(&mut cache.list(), cache.capacity, repo.key(), entry, now);
             Ok((rows, false))
         }
         Err(failure) => match cached {
-            Some((_, rows)) if failure.is_retryable() => Ok((rows, true)),
+            Some(entry) if failure.is_retryable() => Ok((entry.rows, true)),
             _ => Err(failure),
         },
     }
@@ -332,14 +403,14 @@ pub fn open_pulls(
             Ok((rows, stale)) => {
                 out.stale |= stale;
                 out.pulls.extend(
-                    rows.into_iter()
+                    rows.iter()
                         .filter(|r| {
                             from.is_none_or(|f| r.created_at >= f)
                                 && to.is_none_or(|t| r.created_at < t)
                         })
                         .map(|r| PullRequestRow {
                             project: project.clone(),
-                            ..r
+                            ..r.clone()
                         }),
                 );
             }
@@ -512,18 +583,19 @@ pub fn pull_detail(
     let cached = cache.detail().get(&key).cloned();
     if let Some(detail) = &cached {
         if !force && now - detail.fetched_at < CACHE_TTL_MS {
-            return Ok(detail.clone());
+            return Ok(PullRequestDetail::clone(detail));
         }
     }
     match download_detail(http, token, repo, number, now) {
         Ok(detail) => {
-            cache.detail().insert(key, detail.clone());
+            let shared = Arc::new(detail.clone());
+            insert_bounded(&mut cache.detail(), cache.capacity, key, shared, now);
             Ok(detail)
         }
         Err(failure) => match cached {
             Some(detail) if failure.is_retryable() => Ok(PullRequestDetail {
                 stale: true,
-                ..detail
+                ..PullRequestDetail::clone(&detail)
             }),
             _ => Err(failure.into()),
         },
@@ -1246,6 +1318,69 @@ mod tests {
             pull_detail(&http, Some(TOKEN), &cache, &id(), 12, false, NOW).unwrap();
             pull_detail(&http, Some(TOKEN), &cache, &id(), 12, true, NOW + 1).unwrap();
             assert_eq!(http.requests().len(), 8);
+        }
+
+        #[test]
+        fn la_cache_de_detalles_tiene_tope_y_descarta_antes_lo_vencido() {
+            let mut http = FakeGithubHttp::default();
+            for n in 1..=4 {
+                http = http
+                    .on_get(
+                        &format!("{BASE}/pulls/{n}"),
+                        200,
+                        include_str!("fixtures/pull.json"),
+                    )
+                    .on_get(
+                        &format!("{BASE}/issues/{n}/comments?per_page=100&page=1"),
+                        200,
+                        "[]",
+                    )
+                    .on_get(
+                        &format!("{BASE}/pulls/{n}/comments?per_page=100&page=1"),
+                        200,
+                        "[]",
+                    )
+                    .on_get(
+                        &format!("{BASE}/pulls/{n}/files?per_page=100&page=1"),
+                        200,
+                        "[]",
+                    );
+            }
+            let cache = PullCache::with_capacity(2);
+            let fetch = |n: i64, at: i64| {
+                pull_detail(&http, Some(TOKEN), &cache, &id(), n, false, at).unwrap();
+            };
+            fetch(1, NOW - 10 * MINUTE); // vencido
+            fetch(2, NOW);
+            fetch(3, NOW + 1); // lleno: sale el vencido (1), no el reciente (2)
+            let keys = |cache: &PullCache| {
+                let mut k: Vec<String> = cache.detail().keys().cloned().collect();
+                k.sort();
+                k
+            };
+            assert_eq!(keys(&cache), ["octo/hello#2", "octo/hello#3"]);
+            fetch(4, NOW + 2); // sin vencidos: sale el más antiguo (2)
+            assert_eq!(keys(&cache), ["octo/hello#3", "octo/hello#4"]);
+        }
+
+        #[test]
+        fn un_acierto_de_la_cache_comparte_el_detalle_guardado() {
+            let cache = PullCache::default();
+            pull_detail(&complete(), Some(TOKEN), &cache, &id(), 12, false, NOW).unwrap();
+            let stored = cache.detail().get("octo/hello#12").cloned().unwrap();
+            let again = pull_detail(
+                &FakeGithubHttp::default(),
+                Some(TOKEN),
+                &cache,
+                &id(),
+                12,
+                false,
+                NOW + 1,
+            )
+            .unwrap();
+            assert_eq!(again, *stored);
+            // Solo la caché y esta copia: el acierto no guarda más clones.
+            assert_eq!(Arc::strong_count(&stored), 2);
         }
 
         #[test]

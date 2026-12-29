@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accentSet } from "../accent";
 import { RAINBOW, RAINBOW_CYCLE_MS, rainbowHex, type RainbowEnv } from "../rainbow";
-import { ACCENT_KEY, applyAccent, applyTheme, initialAccent, initialTheme, THEME_KEY } from "../theme";
+import { ACCENT_KEY, applyAccent, applyTheme, cachedAccentSet, initialAccent, initialTheme, THEME_KEY } from "../theme";
 
 /** Raíz y almacenamiento falsos, en memoria. */
 const fakeRoot = () => {
@@ -91,6 +91,23 @@ describe("applyAccent en modo arcoíris", () => {
     applyAccent(RAINBOW, fakeRoot(), null, "oscuro", env());
     applyAccent(RAINBOW, fakeRoot(), null, "oscuro", env());
     expect(vi.getTimerCount()).toBe(1);
+  });
+});
+
+describe("acentos recordados", () => {
+  it("dan el mismo resultado que accentSet y se calculan una vez por color y tema", () => {
+    const a = cachedAccentSet("#3aa0f2", "oscuro");
+    expect(a).toEqual(accentSet("#3aa0f2", "oscuro"));
+    expect(cachedAccentSet("#3aa0f2", "oscuro")).toBe(a);
+    expect(cachedAccentSet("#3aa0f2", "piedra")).toEqual(accentSet("#3aa0f2", "piedra"));
+    expect(cachedAccentSet("#3aa0f2", "piedra")).not.toBe(a);
+  });
+
+  it("una vuelta completa del arcoíris repite los mismos objetos en la siguiente", () => {
+    const lap = (start: number) => Array.from({ length: 200 }, (_, i) => cachedAccentSet(rainbowHex(start + i * 100), "oscuro"));
+    const first = lap(0);
+    const second = lap(RAINBOW_CYCLE_MS);
+    expect(second.every((s, i) => s === first[i])).toBe(true);
   });
 });
 

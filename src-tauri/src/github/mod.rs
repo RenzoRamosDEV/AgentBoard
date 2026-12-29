@@ -109,12 +109,17 @@ pub fn profile(
         }
     }
     match download(http, &account.token, now, cached.as_ref()) {
-        Ok((profile, avatar_url)) => {
+        Ok(Downloaded {
+            profile,
+            avatar_url,
+            user_etag,
+        }) => {
             let entry = CachedProfile {
                 login: profile.login.clone(),
                 fetched_at: now,
                 profile: profile.clone(),
                 avatar_url,
+                user_etag,
             };
             if cache.save(&entry).is_err() {
                 tracing::warn!("no se pudo guardar la caché del perfil de GitHub");
@@ -173,21 +178,65 @@ pub(crate) fn parallel_map<T: Sync, R: Send>(
         .collect()
 }
 
+/// Respuesta a un GET que puede ser condicional.
+pub(super) enum Conditional {
+    /// 304: la copia con el `ETag` enviado sigue valiendo.
+    NotModified,
+    Fresh {
+        body: String,
+        etag: Option<String>,
+    },
+}
+
+/// GET con `If-None-Match: etag` si hay `etag`. Los 304 no gastan cuota de la API.
+pub(super) fn conditional_get(
+    http: &dyn GithubHttp,
+    token: Option<&str>,
+    url: &str,
+    etag: Option<&str>,
+) -> Result<Conditional, Failure> {
+    let mut headers = headers_for(url, token);
+    if let Some(etag) = etag {
+        headers.push(("If-None-Match", etag.to_string()));
+    }
+    let response = http
+        .get(url, &headers)
+        .map_err(|NetError| Failure::Transient)?;
+    if response.status == 304 && etag.is_some() {
+        return Ok(Conditional::NotModified);
+    }
+    parse::classify(response.status, &response.body)?;
+    Ok(Conditional::Fresh {
+        body: response.body,
+        etag: response.etag,
+    })
+}
+
 pub(super) fn checked(response: Result<HttpResponse, NetError>) -> Result<String, Failure> {
     let response = response.map_err(|NetError| Failure::Transient)?;
     parse::classify(response.status, &response.body)?;
     Ok(response.body)
 }
 
-/// Perfil de `/user` y calendario de GraphQL, pedidos a la vez; devuelve también la URL del
-/// avatar para la caché. Si el avatar no cambió de URL, se reutiliza el de `previous` sin
-/// descargarlo.
+/// Perfil descargado con lo que se guarda en la caché para la próxima vez.
+struct Downloaded {
+    profile: GithubProfile,
+    /// URL de la que salió el avatar (ver `CachedProfile::avatar_url`).
+    avatar_url: Option<String>,
+    /// `ETag` de `/user` (ver `CachedProfile::user_etag`).
+    user_etag: Option<String>,
+}
+
+/// Perfil de `/user` y calendario de GraphQL, pedidos a la vez. `/user` es condicional con el
+/// `ETag` de la caché: con un 304 se reutilizan sus datos. Si el avatar no cambió de URL, se
+/// reutiliza el de `previous` sin descargarlo.
 fn download(
     http: &dyn GithubHttp,
     token: &str,
     now: i64,
     previous: Option<&CachedProfile>,
-) -> Result<(GithubProfile, Option<String>), Failure> {
+) -> Result<Downloaded, Failure> {
+    let sent_etag = previous.and_then(|p| p.user_etag.as_deref());
     let (user, graphql) = std::thread::scope(|s| {
         let graphql = s.spawn(|| {
             checked(http.post_json(
@@ -196,11 +245,25 @@ fn download(
                 &parse::graphql_body(),
             ))
         });
-        let user = checked(http.get(USER_URL, &headers_for(USER_URL, Some(token))));
+        let user = conditional_get(http, Some(token), USER_URL, sent_etag);
         (user, graphql.join().unwrap_or(Err(Failure::Transient)))
     });
     // Los errores, en el mismo orden que en serie: primero el perfil y luego el calendario.
-    let rest = parse::parse_user(&user?)?;
+    let (rest, user_etag) = match (user?, previous) {
+        (Conditional::NotModified, Some(p)) => (
+            parse::User {
+                login: p.profile.login.clone(),
+                name: p.profile.name.clone(),
+                bio: p.profile.bio.clone(),
+                public_repos: p.profile.public_repos,
+                followers: p.profile.followers,
+                avatar_url: p.avatar_url.clone(),
+            },
+            p.user_etag.clone(),
+        ),
+        (Conditional::NotModified, None) => return Err(Failure::Transient),
+        (Conditional::Fresh { body, etag }, _) => (parse::parse_user(&body)?, etag),
+    };
     let previous_avatar = previous.and_then(|p| p.profile.avatar_data_url.as_deref());
     let unchanged = previous
         .filter(|p| p.avatar_url.is_some() && p.avatar_url == rest.avatar_url)
@@ -232,7 +295,14 @@ fn download(
         stale: false,
         avatar_data_url,
     };
-    Ok((profile, avatar_source))
+    // El ETag solo se guarda con el avatar resuelto: tras un 304 la URL del avatar sale de la
+    // caché, y si su descarga falló hay que volver a pedir `/user` entero para reintentarla.
+    let settled = avatar_source == rest.avatar_url;
+    Ok(Downloaded {
+        profile,
+        avatar_url: avatar_source,
+        user_etag: user_etag.filter(|_| settled),
+    })
 }
 
 /// Sin token aunque lo haya: el host de avatares no es la API.
@@ -365,6 +435,7 @@ mod profile_tests {
                 fetched_at,
                 profile,
                 avatar_url: None,
+                user_etag: None,
             })
             .unwrap();
         cache
@@ -440,6 +511,7 @@ mod profile_tests {
                     fetched_at: NOW,
                     profile: expected(NOW),
                     avatar_url: Some(AVATAR_SOURCE.into()),
+                    user_etag: None,
                 })
             );
         }
@@ -549,6 +621,7 @@ mod profile_tests {
                     fetched_at: NOW - 2 * HOUR,
                     profile,
                     avatar_url: source.map(str::to_string),
+                    user_etag: None,
                 })
                 .unwrap();
             cache
@@ -596,6 +669,63 @@ mod profile_tests {
             assert_eq!(cache.load().unwrap().avatar_url, None);
         }
 
+        fn if_none_match(r: &Recorded) -> Option<&str> {
+            r.headers
+                .iter()
+                .find(|(k, _)| *k == "If-None-Match")
+                .map(|(_, v)| v.as_str())
+        }
+
+        fn connected_with_etag() -> FakeGithubHttp {
+            FakeGithubHttp::default()
+                .on_get_with_etag(USER_URL, 200, USER_JSON, "\"u1\"")
+                .on_get_bytes(AVATAR_URL, 200, Some("image/png"), b"foo")
+                .on_post(GRAPHQL_URL, 200, GRAPHQL)
+        }
+
+        #[test]
+        fn un_perfil_sin_cambios_responde_304_y_reutiliza_sus_datos() {
+            let http = connected_with_etag();
+            let cache = MemoryCache::default();
+            run(&http, &cache, false).unwrap();
+            assert_eq!(cache.load().unwrap().user_etag.as_deref(), Some("\"u1\""));
+            let later = profile(&http, &cache, Some(&account()), true, NOW + 1)
+                .unwrap()
+                .unwrap();
+            assert_eq!(later, expected(NOW + 1));
+            let users: Vec<Recorded> = http
+                .requests()
+                .into_iter()
+                .filter(|r| r.url == USER_URL)
+                .collect();
+            assert_eq!(users.len(), 2);
+            assert_eq!(if_none_match(&users[0]), None);
+            assert_eq!(if_none_match(&users[1]), Some("\"u1\""));
+            // El avatar no se volvió a descargar.
+            let avatars = http
+                .requests()
+                .iter()
+                .filter(|r| r.url == AVATAR_URL)
+                .count();
+            assert_eq!(avatars, 1);
+            let stored = cache.load().unwrap();
+            assert_eq!(
+                (stored.fetched_at, stored.user_etag.as_deref()),
+                (NOW + 1, Some("\"u1\""))
+            );
+        }
+
+        #[test]
+        fn si_el_avatar_falla_no_se_guarda_el_etag_del_perfil() {
+            let http = FakeGithubHttp::default()
+                .on_get_with_etag(USER_URL, 200, USER_JSON, "\"u1\"")
+                .on_get_bytes(AVATAR_URL, 404, Some("image/png"), b"")
+                .on_post(GRAPHQL_URL, 200, GRAPHQL);
+            let cache = MemoryCache::default();
+            run(&http, &cache, false).unwrap();
+            assert_eq!(cache.load().unwrap().user_etag, None);
+        }
+
         #[test]
         fn una_cache_sin_url_del_avatar_se_sigue_leyendo() {
             let mut json = serde_json::to_value(CachedProfile {
@@ -603,11 +733,13 @@ mod profile_tests {
                 fetched_at: NOW,
                 profile: expected(NOW),
                 avatar_url: None,
+                user_etag: None,
             })
             .unwrap();
             json.as_object_mut().unwrap().remove("avatarUrl");
+            json.as_object_mut().unwrap().remove("userEtag");
             let back: CachedProfile = serde_json::from_value(json).unwrap();
-            assert_eq!(back.avatar_url, None);
+            assert_eq!((back.avatar_url, back.user_etag), (None, None));
             assert_eq!(back.profile, expected(NOW));
         }
 

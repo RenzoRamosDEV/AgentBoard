@@ -10,6 +10,19 @@ pub type Headers = [(&'static str, String)];
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// Cabecera `ETag`, para repetir la petición con `If-None-Match` y recibir un 304 si el
+    /// recurso no cambió.
+    pub etag: Option<String>,
+}
+
+impl HttpResponse {
+    pub fn new(status: u16, body: impl Into<String>) -> Self {
+        Self {
+            status,
+            body: body.into(),
+            etag: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,9 +121,14 @@ impl ReqwestGithubHttp {
     ) -> Result<HttpResponse, NetError> {
         let response = self.send(request, headers)?;
         let status = response.status().as_u16();
+        let etag = response
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         let bytes = read_limited(response, limit).map_err(|_| NetError)?;
         let body = String::from_utf8_lossy(&bytes).into_owned();
-        Ok(HttpResponse { status, body })
+        Ok(HttpResponse { status, body, etag })
     }
 }
 
@@ -184,11 +202,19 @@ pub struct FakeGithubHttp {
 #[cfg(test)]
 impl FakeGithubHttp {
     fn on(mut self, method: &'static str, url: &str, status: u16, body: &str) -> Self {
+        self.responses
+            .insert((method, url.to_string()), HttpResponse::new(status, body));
+        self
+    }
+
+    /// Como `on_get`, con `ETag`: si la petición trae `If-None-Match` con ese valor, responde
+    /// 304 sin cuerpo, como GitHub.
+    pub fn on_get_with_etag(mut self, url: &str, status: u16, body: &str, etag: &str) -> Self {
         let response = HttpResponse {
-            status,
-            body: body.to_string(),
+            etag: Some(etag.to_string()),
+            ..HttpResponse::new(status, body)
         };
-        self.responses.insert((method, url.to_string()), response);
+        self.responses.insert(("GET", url.to_string()), response);
         self
     }
 
@@ -207,12 +233,7 @@ impl FakeGithubHttp {
     ) -> Self {
         let answers = answers
             .into_iter()
-            .map(|a| {
-                a.map(|(status, body)| HttpResponse {
-                    status,
-                    body: body.to_string(),
-                })
-            })
+            .map(|a| a.map(|(status, body)| HttpResponse::new(status, body)))
             .collect();
         self.sequences
             .insert(("POST", url.to_string()), std::sync::Mutex::new(answers));
@@ -259,10 +280,22 @@ impl FakeGithubHttp {
         if let Some(answers) = self.sequences.get(&(method, url.to_string())) {
             return answers.lock().unwrap().pop_front().unwrap_or(Err(NetError));
         }
-        self.responses
+        let response = self
+            .responses
             .get(&(method, url.to_string()))
             .cloned()
-            .ok_or(NetError)
+            .ok_or(NetError)?;
+        let asked = headers
+            .iter()
+            .find(|(name, _)| *name == "If-None-Match")
+            .map(|(_, v)| v.as_str());
+        match (&response.etag, asked) {
+            (Some(etag), Some(asked)) if etag == asked => Ok(HttpResponse {
+                etag: Some(etag.clone()),
+                ..HttpResponse::new(304, "")
+            }),
+            _ => Ok(response),
+        }
     }
 }
 
@@ -647,13 +680,16 @@ mod tests {
             let (url, _) =
                 serve_once("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok");
             let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
-            assert_eq!(
-                response,
-                HttpResponse {
-                    status: 200,
-                    body: "ok".into()
-                }
+            assert_eq!(response, HttpResponse::new(200, "ok"));
+        }
+
+        #[test]
+        fn get_devuelve_el_etag_de_la_respuesta() {
+            let (url, _) = serve_once(
+                "HTTP/1.1 200 OK\r\nETag: W/\"abc\"\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
             );
+            let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
+            assert_eq!(response.etag.as_deref(), Some("W/\"abc\""));
         }
 
         #[test]
@@ -662,13 +698,7 @@ mod tests {
                 "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\nno",
             );
             let response = ReqwestGithubHttp::new().get(&url, &[]).unwrap();
-            assert_eq!(
-                response,
-                HttpResponse {
-                    status: 404,
-                    body: "no".into()
-                }
-            );
+            assert_eq!(response, HttpResponse::new(404, "no"));
         }
 
         #[test]

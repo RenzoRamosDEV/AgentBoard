@@ -1,10 +1,10 @@
 //! Pull requests abiertas de los repos de GitHub de los proyectos y su detalle (API REST).
 
-use super::checked;
 use super::http::{headers_for, GithubHttp};
 use super::parse::{invalid, Failure};
 use super::remote::RepoId;
 use super::GithubError;
+use super::{checked, conditional_get, Conditional};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -105,6 +105,9 @@ pub struct PullRequestDetail {
 struct ListEntry {
     fetched_at: i64,
     rows: Arc<Vec<PullRequestRow>>,
+    /// `ETag` de la primera página si la lista cabe en ella: al caducar se pide condicional y
+    /// un 304 renueva `fetched_at` sin volver a descargarla.
+    etag: Option<String>,
 }
 
 /// Lo descargado de cada repo y de cada detalle durante la vida de la app, con un tope de
@@ -260,14 +263,26 @@ fn paged<T: serde::de::DeserializeOwned>(
     url: &str,
     max_pages: u32,
 ) -> Result<(Vec<T>, bool), Failure> {
+    paged_from(http, token, url, 1, max_pages)
+}
+
+/// URL de la página `page` de `url` con `per_page=100`.
+fn page_url(url: &str, page: u32) -> String {
     let separator = if url.contains('?') { '&' } else { '?' };
+    format!("{url}{separator}per_page={PAGE_SIZE}&page={page}")
+}
+
+/// Como `paged`, desde la página `first`.
+fn paged_from<T: serde::de::DeserializeOwned>(
+    http: &dyn GithubHttp,
+    token: Option<&str>,
+    url: &str,
+    first: u32,
+    max_pages: u32,
+) -> Result<(Vec<T>, bool), Failure> {
     let mut items = Vec::new();
-    for page in 1..=max_pages {
-        let batch: Vec<T> = get_json(
-            http,
-            token,
-            &format!("{url}{separator}per_page={PAGE_SIZE}&page={page}"),
-        )?;
+    for page in first..=max_pages {
+        let batch: Vec<T> = get_json(http, token, &page_url(url, page))?;
         let full = batch.len() == PAGE_SIZE;
         items.extend(batch);
         if !full {
@@ -300,14 +315,38 @@ pub fn pull_url(repo: &RepoId, number: i64) -> String {
     format!("https://github.com/{}/pull/{number}", repo.full_name())
 }
 
+/// Lista descargada (con el `ETag` que la identifica, si lo hay) o sin cambios.
+enum Listed {
+    Fresh(Vec<PullRequestRow>, Option<String>),
+    NotModified,
+}
+
+/// PRs abiertas de un repo. La primera página va con `If-None-Match: etag`; el `ETag` solo
+/// identifica esa página, así que se devuelve únicamente si la lista cabe en ella.
 fn download_list(
     http: &dyn GithubHttp,
     token: Option<&str>,
     repo: &RepoId,
-) -> Result<Vec<PullRequestRow>, Failure> {
+    etag: Option<&str>,
+) -> Result<Listed, Failure> {
     let url = format!("{API}/{}/pulls?state=open", repo.full_name());
-    let (pulls, _) = paged::<ApiPull>(http, token, &url, MAX_LIST_PAGES)?;
-    pulls.into_iter().map(|p| row(repo, p)).collect()
+    let (body, etag) = match conditional_get(http, token, &page_url(&url, 1), etag)? {
+        Conditional::NotModified => return Ok(Listed::NotModified),
+        Conditional::Fresh { body, etag } => (body, etag),
+    };
+    let mut pulls: Vec<ApiPull> = serde_json::from_str(&body).map_err(invalid)?;
+    let etag = if pulls.len() == PAGE_SIZE {
+        let (rest, _) = paged_from::<ApiPull>(http, token, &url, 2, MAX_LIST_PAGES)?;
+        pulls.extend(rest);
+        None
+    } else {
+        etag
+    };
+    let rows = pulls
+        .into_iter()
+        .map(|p| row(repo, p))
+        .collect::<Result<_, _>>()?;
+    Ok(Listed::Fresh(rows, etag))
 }
 
 fn reason(failure: Failure) -> String {
@@ -354,12 +393,27 @@ fn repo_pulls(
             return Ok((entry.rows.clone(), false));
         }
     }
-    match download_list(http, token, repo) {
-        Ok(rows) => {
+    let etag = cached.as_ref().and_then(|entry| entry.etag.as_deref());
+    match download_list(http, token, repo, etag) {
+        Ok(Listed::NotModified) => {
+            // Solo hay 304 si se envió el ETag de la copia cacheada.
+            let Some(entry) = cached else {
+                return Err(Failure::Transient);
+            };
+            let rows = entry.rows.clone();
+            let renewed = ListEntry {
+                fetched_at: now,
+                ..entry
+            };
+            insert_bounded(&mut cache.list(), cache.capacity, repo.key(), renewed, now);
+            Ok((rows, false))
+        }
+        Ok(Listed::Fresh(rows, etag)) => {
             let rows = Arc::new(rows);
             let entry = ListEntry {
                 fetched_at: now,
                 rows: rows.clone(),
+                etag,
             };
             insert_bounded(&mut cache.list(), cache.capacity, repo.key(), entry, now);
             Ok((rows, false))
@@ -993,6 +1047,49 @@ mod tests {
 
     mod cache {
         use super::*;
+
+        fn if_none_match(r: &super::super::super::http::Recorded) -> Option<&str> {
+            r.headers
+                .iter()
+                .find(|(k, _)| *k == "If-None-Match")
+                .map(|(_, v)| v.as_str())
+        }
+
+        #[test]
+        fn una_lista_vencida_se_pide_condicional_y_un_304_la_renueva() {
+            let cache = PullCache::default();
+            let http = FakeGithubHttp::default().on_get_with_etag(
+                &list_url("octo/hello", 1),
+                200,
+                PULLS,
+                "\"v1\"",
+            );
+            let run = |at| open_pulls(&http, Some(TOKEN), &cache, &[hello()], all(), false, at);
+            let first = run(NOW);
+            let later = run(NOW + 6 * MINUTE);
+            assert_eq!((later.pulls.clone(), later.stale), (first.pulls, false));
+            let asked = http.requests();
+            assert_eq!(asked.len(), 2);
+            assert_eq!(if_none_match(&asked[0]), None);
+            assert_eq!(if_none_match(&asked[1]), Some("\"v1\""));
+            // El 304 renovó la copia: dentro del nuevo plazo no hay peticiones.
+            run(NOW + 10 * MINUTE);
+            assert_eq!(http.requests().len(), 2);
+        }
+
+        #[test]
+        fn una_lista_de_varias_paginas_no_se_pide_condicional() {
+            let cache = PullCache::default();
+            let http = FakeGithubHttp::default()
+                .on_get_with_etag(&list_url("octo/hello", 1), 200, &page_of(1, 100), "\"v1\"")
+                .on_get(&list_url("octo/hello", 2), 200, &page_of(101, 3));
+            let run = |at| open_pulls(&http, Some(TOKEN), &cache, &[hello()], all(), false, at);
+            assert_eq!(run(NOW).pulls.len(), 103);
+            assert_eq!(run(NOW + 6 * MINUTE).pulls.len(), 103);
+            let asked = http.requests();
+            assert_eq!(asked.len(), 4);
+            assert!(asked.iter().all(|r| if_none_match(r).is_none()));
+        }
 
         #[test]
         fn dentro_del_plazo_no_vuelve_a_pedir_y_al_vencer_si() {

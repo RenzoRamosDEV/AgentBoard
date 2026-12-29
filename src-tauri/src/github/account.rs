@@ -496,6 +496,7 @@ mod account_tests {
                     avatar_data_url: None,
                 },
                 avatar_url: None,
+                user_etag: None,
             }
         }
 

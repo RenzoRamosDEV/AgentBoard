@@ -1,5 +1,5 @@
 import { memo } from "react";
-import { BrandMark } from "../components/BrandMark";
+import { Logo } from "../components/Logo";
 import { fmt } from "../lib/format";
 import { t, tn } from "../lib/i18n";
 import { NAV_GROUPS, type ScreenId } from "../lib/nav";
@@ -32,11 +32,7 @@ export const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
   </svg>
 );
 
-export const Logo = () => (
-  <span className="logo-icon" aria-hidden>
-    <BrandMark />
-  </span>
-);
+export { Logo };
 
 /** El aviso lateral se ve con una versión nueva sin aplazar y mientras se instala. */
 const showsNotice = (u: UpdaterState) => (u.status === "available" && !u.dismissed) || isInstalling(u);

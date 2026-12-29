@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { TrayWindow } from "../TrayWindow";
-import { Logo } from "../../app/Sidebar";
+import { Logo } from "../../components/Logo";
 import { resetAll, SETTINGS } from "../../screens/__tests__/harness";
 import { getLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";

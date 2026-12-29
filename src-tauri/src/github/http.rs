@@ -269,6 +269,59 @@ impl GithubHttp for FakeGithubHttp {
     }
 }
 
+/// Doble que cuenta cuántas peticiones de texto llegan a la vez: cada una espera un poco antes
+/// de delegar en `inner`.
+#[cfg(test)]
+pub struct Concurrent {
+    inner: FakeGithubHttp,
+    in_flight: std::sync::atomic::AtomicUsize,
+    max: std::sync::atomic::AtomicUsize,
+}
+
+#[cfg(test)]
+impl Concurrent {
+    pub fn new(inner: FakeGithubHttp) -> Self {
+        Self {
+            inner,
+            in_flight: Default::default(),
+            max: Default::default(),
+        }
+    }
+
+    pub fn max_in_flight(&self) -> usize {
+        self.max.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn counted<T>(&self, call: impl FnOnce() -> T) -> T {
+        use std::sync::atomic::Ordering::SeqCst;
+        let now = self.in_flight.fetch_add(1, SeqCst) + 1;
+        self.max.fetch_max(now, SeqCst);
+        std::thread::sleep(Duration::from_millis(60));
+        self.in_flight.fetch_sub(1, SeqCst);
+        call()
+    }
+}
+
+#[cfg(test)]
+impl GithubHttp for Concurrent {
+    fn get(&self, url: &str, headers: &Headers) -> Result<HttpResponse, NetError> {
+        self.counted(|| self.inner.get(url, headers))
+    }
+
+    fn post_json(
+        &self,
+        url: &str,
+        headers: &Headers,
+        body: &str,
+    ) -> Result<HttpResponse, NetError> {
+        self.counted(|| self.inner.post_json(url, headers, body))
+    }
+
+    fn get_bytes(&self, url: &str, headers: &Headers) -> Result<BinaryResponse, NetError> {
+        self.inner.get_bytes(url, headers)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

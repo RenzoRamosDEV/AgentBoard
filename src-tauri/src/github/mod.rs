@@ -108,15 +108,13 @@ pub fn profile(
             return Ok(Some(cached.profile.clone()));
         }
     }
-    let previous_avatar = cached
-        .as_ref()
-        .and_then(|entry| entry.profile.avatar_data_url.as_deref());
-    match download(http, &account.token, now, previous_avatar) {
-        Ok(profile) => {
+    match download(http, &account.token, now, cached.as_ref()) {
+        Ok((profile, avatar_url)) => {
             let entry = CachedProfile {
                 login: profile.login.clone(),
                 fetched_at: now,
                 profile: profile.clone(),
+                avatar_url,
             };
             if cache.save(&entry).is_err() {
                 tracing::warn!("no se pudo guardar la caché del perfil de GitHub");
@@ -181,26 +179,45 @@ pub(super) fn checked(response: Result<HttpResponse, NetError>) -> Result<String
     Ok(response.body)
 }
 
+/// Perfil de `/user` y calendario de GraphQL, pedidos a la vez; devuelve también la URL del
+/// avatar para la caché. Si el avatar no cambió de URL, se reutiliza el de `previous` sin
+/// descargarlo.
 fn download(
     http: &dyn GithubHttp,
     token: &str,
     now: i64,
-    previous_avatar: Option<&str>,
-) -> Result<GithubProfile, Failure> {
-    let rest = parse::parse_user(&checked(
-        http.get(USER_URL, &headers_for(USER_URL, Some(token))),
-    )?)?;
-    let avatar_data_url = rest
-        .avatar_url
-        .as_deref()
-        .and_then(|url| download_avatar(http, url).or_else(|| previous_avatar.map(str::to_owned)));
-    let days = calendar::normalize(parse::parse_graphql(&checked(http.post_json(
-        GRAPHQL_URL,
-        &headers_for(GRAPHQL_URL, Some(token)),
-        &parse::graphql_body(),
-    ))?)?);
+    previous: Option<&CachedProfile>,
+) -> Result<(GithubProfile, Option<String>), Failure> {
+    let (user, graphql) = std::thread::scope(|s| {
+        let graphql = s.spawn(|| {
+            checked(http.post_json(
+                GRAPHQL_URL,
+                &headers_for(GRAPHQL_URL, Some(token)),
+                &parse::graphql_body(),
+            ))
+        });
+        let user = checked(http.get(USER_URL, &headers_for(USER_URL, Some(token))));
+        (user, graphql.join().unwrap_or(Err(Failure::Transient)))
+    });
+    // Los errores, en el mismo orden que en serie: primero el perfil y luego el calendario.
+    let rest = parse::parse_user(&user?)?;
+    let previous_avatar = previous.and_then(|p| p.profile.avatar_data_url.as_deref());
+    let unchanged = previous
+        .filter(|p| p.avatar_url.is_some() && p.avatar_url == rest.avatar_url)
+        .and(previous_avatar);
+    // La URL solo se guarda si el avatar salió de ella: si se conserva el anterior porque la
+    // descarga falló, la próxima vez se vuelve a intentar.
+    let (avatar_data_url, avatar_source) = match (unchanged, rest.avatar_url.as_deref()) {
+        (Some(data), _) => (Some(data.to_owned()), rest.avatar_url.clone()),
+        (None, None) => (None, None),
+        (None, Some(url)) => match download_avatar(http, url) {
+            Some(data) => (Some(data), rest.avatar_url.clone()),
+            None => (previous_avatar.map(str::to_owned), None),
+        },
+    };
+    let days = calendar::normalize(parse::parse_graphql(&graphql?)?);
     let (current_streak, longest_streak) = calendar::streaks(&days);
-    Ok(GithubProfile {
+    let profile = GithubProfile {
         login: rest.login,
         name: rest.name,
         bio: rest.bio,
@@ -214,7 +231,8 @@ fn download(
         fetched_at: now,
         stale: false,
         avatar_data_url,
-    })
+    };
+    Ok((profile, avatar_source))
 }
 
 /// Sin token aunque lo haya: el host de avatares no es la API.
@@ -269,7 +287,7 @@ mod tests {
 #[cfg(test)]
 mod profile_tests {
     use super::cache::{CachedProfile, DiskCache, MemoryCache, ProfileCache};
-    use super::http::{FakeGithubHttp, Recorded};
+    use super::http::{Concurrent, FakeGithubHttp, Recorded};
     use super::*;
 
     const NOW: i64 = 1_765_000_000_000;
@@ -277,6 +295,8 @@ mod profile_tests {
     const USER_URL: &str = "https://api.github.com/user";
     const GRAPHQL_URL: &str = "https://api.github.com/graphql";
     const AVATAR_URL: &str = "https://avatars.githubusercontent.com/u/1?v=4&s=96";
+    /// `avatar_url` de `user.json`.
+    const AVATAR_SOURCE: &str = "https://avatars.githubusercontent.com/u/1?v=4";
     const USER_JSON: &str = include_str!("fixtures/user.json");
     const GRAPHQL: &str = include_str!("fixtures/graphql-calendar.json");
     const VIEWER_BODY: &str = r#"{"query":"query{viewer{contributionsCollection{contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}}}}"}"#;
@@ -344,6 +364,7 @@ mod profile_tests {
                 login: login.into(),
                 fetched_at,
                 profile,
+                avatar_url: None,
             })
             .unwrap();
         cache
@@ -383,25 +404,31 @@ mod profile_tests {
             let http = connected();
             let cache = MemoryCache::default();
             assert_eq!(run(&http, &cache, false), Ok(Some(expected(NOW))));
+            // El calendario va en paralelo con el perfil: se ordenan por URL.
+            let mut requests = http.requests();
+            requests.sort_by(|a, b| a.url.cmp(&b.url));
+            let asked: Vec<(&str, &str)> = requests
+                .iter()
+                .map(|r| (r.method, r.url.as_str()))
+                .collect();
             assert_eq!(
-                urls(&http),
+                asked,
                 [
-                    ("GET", USER_URL.to_string()),
-                    ("GET", AVATAR_URL.to_string()),
-                    ("POST", GRAPHQL_URL.to_string())
+                    ("POST", GRAPHQL_URL),
+                    ("GET", USER_URL),
+                    ("GET", AVATAR_URL)
                 ]
             );
-            let requests = http.requests();
             let with_authorization: Vec<bool> = requests.iter().map(has_authorization).collect();
-            assert_eq!(with_authorization, [true, false, true]);
-            assert!(requests[0]
+            assert_eq!(with_authorization, [true, true, false]);
+            assert!(requests[1]
                 .headers
                 .contains(&("Authorization", "Bearer gho_x".to_string())));
             assert_eq!(
-                requests[1].headers,
+                requests[2].headers,
                 [("User-Agent", "AgentBoard".to_string())]
             );
-            assert_eq!(requests[2].body.as_deref(), Some(VIEWER_BODY));
+            assert_eq!(requests[0].body.as_deref(), Some(VIEWER_BODY));
             assert!(requests.iter().all(|r| !r.url.contains("octocat")));
             assert!(requests
                 .iter()
@@ -412,18 +439,29 @@ mod profile_tests {
                     login: "octocat".into(),
                     fetched_at: NOW,
                     profile: expected(NOW),
+                    avatar_url: Some(AVATAR_SOURCE.into()),
                 })
             );
         }
 
         #[test]
-        fn perfil_inexistente_no_pide_el_calendario() {
-            let http = FakeGithubHttp::default().on_get(USER_URL, 404, "{}");
+        fn perfil_inexistente_es_no_encontrado_aunque_el_calendario_responda() {
+            let http = FakeGithubHttp::default()
+                .on_get(USER_URL, 404, "{}")
+                .on_post(GRAPHQL_URL, 200, GRAPHQL);
             assert_eq!(
                 run(&http, &MemoryCache::default(), false),
                 Err(GithubError::NotFound)
             );
-            assert_eq!(urls(&http), [("GET", USER_URL.to_string())]);
+            // El calendario se pide a la vez que el perfil; el avatar ya no.
+            assert!(http.requests().iter().all(|r| r.url != AVATAR_URL));
+        }
+
+        #[test]
+        fn el_perfil_y_el_calendario_se_piden_a_la_vez() {
+            let http = Concurrent::new(connected());
+            profile(&http, &MemoryCache::default(), Some(&account()), false, NOW).unwrap();
+            assert_eq!(http.max_in_flight(), 2);
         }
 
         #[test]
@@ -489,13 +527,88 @@ mod profile_tests {
                 .on_get(USER_URL, 200, &user)
                 .on_post(GRAPHQL_URL, 200, GRAPHQL);
             assert_eq!(avatar_of(&http).avatar_data_url, None);
+            let mut asked = urls(&http);
+            asked.sort();
             assert_eq!(
-                urls(&http),
+                asked,
                 [
                     ("GET", USER_URL.to_string()),
                     ("POST", GRAPHQL_URL.to_string())
                 ]
             );
+        }
+
+        /// Caché antigua con el avatar descargado de `source`.
+        fn cache_with_avatar(source: Option<&str>) -> MemoryCache {
+            let cache = MemoryCache::default();
+            let mut profile = expected(NOW - 2 * HOUR);
+            profile.avatar_data_url = Some("data:image/png;base64,YW50ZXJpb3I=".into());
+            cache
+                .save(&CachedProfile {
+                    login: "octocat".into(),
+                    fetched_at: NOW - 2 * HOUR,
+                    profile,
+                    avatar_url: source.map(str::to_string),
+                })
+                .unwrap();
+            cache
+        }
+
+        #[test]
+        fn un_avatar_con_la_misma_url_no_se_vuelve_a_descargar() {
+            let http = connected();
+            let cache = cache_with_avatar(Some(AVATAR_SOURCE));
+            let got = run(&http, &cache, false).unwrap().unwrap();
+            assert_eq!(
+                got.avatar_data_url.as_deref(),
+                Some("data:image/png;base64,YW50ZXJpb3I=")
+            );
+            assert!(http.requests().iter().all(|r| r.url != AVATAR_URL));
+            assert_eq!(
+                cache.load().unwrap().avatar_url.as_deref(),
+                Some(AVATAR_SOURCE)
+            );
+        }
+
+        #[test]
+        fn un_avatar_con_otra_url_o_sin_url_guardada_se_descarga() {
+            for source in [Some("https://avatars.githubusercontent.com/u/1?v=3"), None] {
+                let http = connected();
+                let cache = cache_with_avatar(source);
+                assert_eq!(run(&http, &cache, false), Ok(Some(expected(NOW))));
+                assert!(http.requests().iter().any(|r| r.url == AVATAR_URL));
+                assert_eq!(
+                    cache.load().unwrap().avatar_url.as_deref(),
+                    Some(AVATAR_SOURCE)
+                );
+            }
+        }
+
+        #[test]
+        fn si_el_avatar_nuevo_falla_no_se_guarda_su_url() {
+            let http = with_avatar(404, Some("image/png"), b"");
+            let cache = cache_with_avatar(Some("https://avatars.githubusercontent.com/u/1?v=3"));
+            let got = run(&http, &cache, false).unwrap().unwrap();
+            assert_eq!(
+                got.avatar_data_url.as_deref(),
+                Some("data:image/png;base64,YW50ZXJpb3I=")
+            );
+            assert_eq!(cache.load().unwrap().avatar_url, None);
+        }
+
+        #[test]
+        fn una_cache_sin_url_del_avatar_se_sigue_leyendo() {
+            let mut json = serde_json::to_value(CachedProfile {
+                login: "octocat".into(),
+                fetched_at: NOW,
+                profile: expected(NOW),
+                avatar_url: None,
+            })
+            .unwrap();
+            json.as_object_mut().unwrap().remove("avatarUrl");
+            let back: CachedProfile = serde_json::from_value(json).unwrap();
+            assert_eq!(back.avatar_url, None);
+            assert_eq!(back.profile, expected(NOW));
         }
 
         #[test]

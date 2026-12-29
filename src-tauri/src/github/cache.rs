@@ -41,6 +41,10 @@ pub struct CachedProfile {
     pub login: String,
     pub fetched_at: i64,
     pub profile: GithubProfile,
+    /// URL de la que salió `profile.avatar_data_url`: si no cambia, el avatar no se vuelve a
+    /// descargar. Las cachés anteriores no la tienen.
+    #[serde(default)]
+    pub avatar_url: Option<String>,
 }
 
 pub trait ProfileCache: Send + Sync {
@@ -196,6 +200,7 @@ mod tests {
                 stale: false,
                 avatar_data_url: Some("data:image/png;base64,Zm9v".into()),
             },
+            avatar_url: None,
         }
     }
 

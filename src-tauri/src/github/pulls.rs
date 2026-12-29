@@ -532,62 +532,8 @@ pub fn pull_detail(
 
 #[cfg(test)]
 mod tests {
-    use super::super::http::FakeGithubHttp;
+    use super::super::http::{Concurrent, FakeGithubHttp};
     use super::*;
-
-    /// Doble que cuenta cuántas peticiones llegan a la vez: cada una espera un poco antes de
-    /// delegar en `inner`.
-    pub(super) struct Concurrent {
-        inner: FakeGithubHttp,
-        in_flight: std::sync::atomic::AtomicUsize,
-        max: std::sync::atomic::AtomicUsize,
-    }
-
-    impl Concurrent {
-        pub(super) fn new(inner: FakeGithubHttp) -> Self {
-            Self {
-                inner,
-                in_flight: Default::default(),
-                max: Default::default(),
-            }
-        }
-
-        pub(super) fn max_in_flight(&self) -> usize {
-            self.max.load(std::sync::atomic::Ordering::SeqCst)
-        }
-    }
-
-    impl GithubHttp for Concurrent {
-        fn get(
-            &self,
-            url: &str,
-            headers: &super::super::http::Headers,
-        ) -> Result<super::super::http::HttpResponse, super::super::http::NetError> {
-            use std::sync::atomic::Ordering::SeqCst;
-            let now = self.in_flight.fetch_add(1, SeqCst) + 1;
-            self.max.fetch_max(now, SeqCst);
-            std::thread::sleep(std::time::Duration::from_millis(60));
-            self.in_flight.fetch_sub(1, SeqCst);
-            self.inner.get(url, headers)
-        }
-
-        fn post_json(
-            &self,
-            url: &str,
-            headers: &super::super::http::Headers,
-            body: &str,
-        ) -> Result<super::super::http::HttpResponse, super::super::http::NetError> {
-            self.inner.post_json(url, headers, body)
-        }
-
-        fn get_bytes(
-            &self,
-            url: &str,
-            headers: &super::super::http::Headers,
-        ) -> Result<super::super::http::BinaryResponse, super::super::http::NetError> {
-            self.inner.get_bytes(url, headers)
-        }
-    }
 
     const NOW: i64 = 1_797_080_400_000; // 12 dic 2026 13:00 UTC
     const MINUTE: i64 = 60_000;

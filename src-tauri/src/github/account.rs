@@ -495,6 +495,7 @@ mod account_tests {
                     stale: false,
                     avatar_data_url: None,
                 },
+                avatar_url: None,
             }
         }
 

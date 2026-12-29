@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api, type ProjectDetail as Detail, type SessionRow, type SessionSort, type ToolStat } from "../../lib/api";
 import { useFilter } from "../../lib/filterStore";
 import { activityLabel, fmt, modelName } from "../../lib/format";
@@ -11,6 +11,7 @@ import { Kpi, Monogram } from "../../components/controls";
 import { DataTable, type Column, type Sort } from "../../components/table";
 import { AreaLine, HBars, Meter } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
+import { memoLast } from "../../lib/memoLast";
 
 const PAGE = 25;
 const HIGH_ERROR_RATE = 0.1;
@@ -21,7 +22,8 @@ export const periodLabel = (p: Period) => (p.kind === "custom" ? t("rango person
 export function ToolsTable({ tools }: { tools: ToolStat[] }) {
   const rate = (r: ToolStat) => (r.calls ? r.errors / r.calls : 0);
   const maxCalls = Math.max(0, ...tools.map((r) => r.calls));
-  const columns: Column<ToolStat>[] = [
+  // Columnas por datos: un array nuevo en cada pintado obligaría a la tabla a reordenar.
+  const columns = useMemo((): Column<ToolStat>[] => [
     { key: "tool", label: t("Herramienta"), sortValue: (r) => r.tool, render: (r) => <span className="mono">{r.tool}</span> },
     {
       key: "calls",
@@ -36,11 +38,15 @@ export function ToolsTable({ tools }: { tools: ToolStat[] }) {
     },
     { key: "errors", label: t("Errores"), align: "right", sortValue: (r) => r.errors, render: (r) => fmt.int(r.errors) },
     { key: "rate", label: t("Tasa de error"), align: "right", sortValue: rate, render: (r) => <span className={rate(r) > HIGH_ERROR_RATE ? "text-error" : undefined}>{`${(rate(r) * 100).toFixed(1)}%`}</span> },
-  ];
+  ], [tools]);
+
   return <DataTable rows={tools} columns={columns} rowKey={(r) => r.tool} defaultSort={{ key: "calls", desc: true }} minWidth={520} />;
 }
 
-export function sessionColumns(): Column<SessionRow>[] {
+/** Columnas recordadas mientras no cambien sus argumentos ni el idioma. */
+export const sessionColumns = memoLast(buildSessionColumns);
+
+function buildSessionColumns(): Column<SessionRow>[] {
   const sortable = (v: (r: SessionRow) => number | string) => v;
   return [
     { key: "started", label: t("Inicio"), sortValue: sortable((r) => r.startedAt), render: (r) => fmt.dateTime(r.startedAt) },

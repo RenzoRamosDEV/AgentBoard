@@ -115,8 +115,9 @@ export function Projects({ nav }: ScreenProps) {
   const rows = useMemo(() => (snap.data ?? []).filter((r) => !q || matches(r, q)), [snap.data, q]);
   const sum = (f: (r: ProjectSummary) => number) => rows.reduce((a, r) => a + f(r), 0);
   const [visible, setVisible] = useState(loadColumns);
-  const all = columns(Date.now());
-  const shown = all.filter((c) => c.key === "name" || visible.includes(c.key));
+  // «Ahora» de las fechas relativas, fijado por respuesta: las columnas no cambian en cada pintado.
+  const all = useMemo(() => columns(Date.now()), [snap.data]);
+  const shown = useMemo(() => all.filter((c) => c.key === "name" || visible.includes(c.key)), [all, visible]);
   const toggle = (key: string) => {
     const next = COLUMN_ORDER.filter((k) => (k === key ? !visible.includes(k) : visible.includes(k)));
     setVisible(next);

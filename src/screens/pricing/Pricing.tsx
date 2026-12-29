@@ -14,6 +14,7 @@ import { DataTable, type Column } from "../../components/table";
 import { ProgressBar } from "../../components/charts";
 import type { Nav, ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["month"] as const;
@@ -47,7 +48,7 @@ function SourceTag({ source }: { source: PriceSource }) {
   );
 }
 
-const columns = (): Column<PriceRow>[] => [
+const columns = memoLast((): Column<PriceRow>[] => [
   { key: "model", label: t("Modelo"), width: "21%", sortValue: (r) => r.model, render: (r) => <span className="mono" title={r.model}>{r.model}</span> },
   ...PRICE_LABELS.map(
     (label, i): Column<PriceRow> => ({ key: `p${i}`, label: t(label), align: "right", width: "8.4%", sortValue: (r) => r.prices?.[i] ?? -1, render: (r) => (r.prices ? `$${r.prices[i].toFixed(2)}` : "—") }),
@@ -55,7 +56,7 @@ const columns = (): Column<PriceRow>[] => [
   { key: "source", label: t("Origen"), width: "15%", sortValue: (r) => r.source, render: (r) => <SourceTag source={r.source} /> },
   { key: "calls", label: t("Llamadas"), align: "right", width: "9%", sortValue: (r) => r.calls, render: (r) => (r.calls ? fmt.int(r.calls) : "—") },
   { key: "cost", label: t("Coste"), align: "right", width: "13%", sortValue: (r) => r.costUsd, render: (r) => <span className="cost">{fmt.usd(r.costUsd)}</span> },
-];
+]);
 
 function Groups({ rows }: { rows: PriceRow[] }) {
   const priced = rows.filter((r) => r.source !== "missing");

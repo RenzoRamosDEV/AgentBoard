@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { BreakdownRow } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { t } from "../../lib/i18n";
@@ -60,7 +61,8 @@ function Content({ d }: { d: Data }) {
   const sub = total - main;
   const top = [...d.agentTypes].sort((a, b) => b.costUsd - a.costUsd)[0];
   const agentCost = new Map(d.agents.map((a) => [a.key, a]));
-  const columns: Column<BreakdownRow>[] = [
+  // Columnas por datos: un array nuevo en cada pintado obligaría a la tabla a reordenar.
+  const columns = useMemo((): Column<BreakdownRow>[] => [
     {
       key: "type",
       label: t("Tipo"),
@@ -94,7 +96,8 @@ function Content({ d }: { d: Data }) {
         return pct1(a > 0 ? r.costUsd / a : 0);
       },
     },
-  ];
+  ], [d]);
+
   return (
     <>
       <div className="kpis">

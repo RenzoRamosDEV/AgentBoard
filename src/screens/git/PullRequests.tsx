@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { api, type PullRequestList, type PullRequestRow } from "../../lib/api";
 import { useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
@@ -76,6 +77,8 @@ export function PullRequests({ nav }: { nav: Nav }) {
   const { filter } = useFilter();
   const key = filterKey(filter);
   const { snap, retry } = useGithubQuery<PullRequestList>(QUERY, key, (force) => api.pullRequests(filter, force));
+  // «Ahora» de las fechas relativas, fijado por respuesta: las columnas no cambian en cada pintado.
+  const cols = useMemo(() => columns(Date.now()), [snap.data]);
   return (
     <Card title={t("Pull requests")} snap={snap} retry={retry}>
       {(list) => (
@@ -88,7 +91,7 @@ export function PullRequests({ nav }: { nav: Nav }) {
           ) : (
             <DataTable
               rows={list.pulls}
-              columns={columns(Date.now())}
+              columns={cols}
               rowKey={(r) => `${r.owner}/${r.repo}#${r.number}`}
               defaultSort={{ key: "created", desc: true }}
               onRowClick={(r) => nav.openPullRequest({ owner: r.owner, repo: r.repo, number: r.number, title: r.title })}

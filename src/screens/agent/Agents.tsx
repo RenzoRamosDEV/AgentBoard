@@ -11,6 +11,7 @@ import { DataTable, type Column } from "../../components/table";
 import { Sparkline } from "../../components/charts";
 import type { ScreenProps } from "../../app/App";
 import { ScreenHeader, useDashboard } from "../common";
+import { memoLast } from "../../lib/memoLast";
 
 /** Los apartados del Resumen que lee esta pantalla. */
 const SECTIONS = ["agents", "dailyByAgent"] as const;
@@ -133,7 +134,10 @@ function ModelList({ names }: { names: string[] | undefined }) {
   );
 }
 
-function comparison(total: number, models: Record<string, string[]> | undefined): Column<BreakdownRow>[] {
+/** Columnas recordadas mientras no cambien sus argumentos ni el idioma. */
+const comparison = memoLast(buildComparison);
+
+function buildComparison(total: number, models: Record<string, string[]> | undefined): Column<BreakdownRow>[] {
   return [
     {
       key: "agent",

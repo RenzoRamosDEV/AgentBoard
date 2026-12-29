@@ -6,6 +6,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { AreaLine, ContributionCalendar, DualAxis, HBars, Meter, ProgressBar, ShareBar, Sparkline, StackedArea, type StackedBar } from "../index";
 import { AXIS_BOTTOM, AXIS_LEFT } from "../frame";
 import { setLang } from "../../../lib/i18n";
+import { fmt } from "../../../lib/format";
 
 setLang("es");
 
@@ -264,6 +265,52 @@ describe("ContributionCalendar", () => {
     week2.focus();
     fireEvent.keyDown(week2, { key: "ArrowLeft" });
     expect(document.activeElement).toBe(first);
+  });
+
+  it("un único manejador en la rejilla: las celdas llevan su índice y no manejadores propios", () => {
+    const { container } = cal();
+    const cells = [...container.querySelectorAll<HTMLElement>("[role='gridcell']")];
+    expect(cells.every((c, n) => c.dataset.i !== undefined && Number(c.dataset.i) >= 0 && (n === 0 || c.dataset.i !== cells[n - 1].dataset.i))).toBe(true);
+    // Índice por columnas: la fila r de la semana w es la celda w·7 + r.
+    const dec3 = screen.getByRole("gridcell", { name: "12 contribuciones el 3 dic 2026" });
+    const dec4 = screen.getByRole("gridcell", { name: "7 contribuciones el 4 dic 2026" });
+    expect(Number(dec4.dataset.i)).toBe(Number(dec3.dataset.i) + 1);
+  });
+
+  it("al enfocar una celda pasa a ser la única con tabindex 0 y se anuncia", () => {
+    cal();
+    const cell = screen.getByRole("gridcell", { name: "2 contribuciones el 1 ene 2026" });
+    fireEvent.focus(cell);
+    expect(cell.tabIndex).toBe(0);
+    const focusable = screen.getAllByRole("gridcell").filter((c) => c.getAttribute("tabindex") === "0");
+    expect(focusable).toEqual([cell]);
+    expect(screen.getByText("2 contribuciones el 1 ene 2026", { selector: "[aria-live]" })).toBeTruthy();
+  });
+
+  it("enfocar una celda vacía no cambia la activa ni anuncia nada", () => {
+    const { container } = cal();
+    const blank = container.querySelector<HTMLElement>(".cal-future")!;
+    fireEvent.focus(blank);
+    expect(container.querySelector("[aria-live]")!.textContent).toBe("");
+    expect(screen.getByRole("gridcell", { name: "0 contribuciones el 12 dic 2026" }).tabIndex).toBe(0);
+  });
+
+  it("con los mismos datos no vuelve a pintarse", () => {
+    const spy = vi.spyOn(fmt, "date");
+    const { rerender } = cal();
+    const n = spy.mock.calls.length;
+    expect(n).toBeGreaterThan(0);
+    rerender(<ContributionCalendar days={days} today={today} lang="es" />);
+    expect(spy.mock.calls.length).toBe(n);
+    spy.mockRestore();
+  });
+
+  it("formatea cada fecha una sola vez por pintado", () => {
+    const spy = vi.spyOn(fmt, "date");
+    cal();
+    // 365 días de 2026 con dato (pasados o de hoy) como mucho; antes eran dos por celda.
+    expect(spy.mock.calls.length).toBeLessThanOrEqual(365);
+    spy.mockRestore();
   });
 
   it("celdas y leyenda usan la escala del acento (--heat-N), que sigue al arcoíris", () => {

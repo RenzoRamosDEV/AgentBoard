@@ -4,7 +4,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, REBUILD_STATUS, type AgentRow, type DataInfo, type RebuildStatus, type Settings as S, type SettingsPatch } from "../../lib/api";
 import { fmt } from "../../lib/format";
 import { LANGS, msg, resolveLang, t, tn, type Lang } from "../../lib/i18n";
-import { useQuery } from "../../lib/query";
+import { NOT_LIVE, useQuery } from "../../lib/query";
 import { useUpdater } from "../../lib/useUpdater";
 import { installingText, isInstalling } from "../../lib/updaterText";
 import { Card } from "../../components/Card";
@@ -223,7 +223,7 @@ function UpdateStatus() {
 }
 
 function About() {
-  const version = useQuery<string>("app_version", "", () => getVersion());
+  const version = useQuery<string>("app_version", "", () => getVersion(), NOT_LIVE);
   return (
     <div className="settings-stack">
       <span>{version.data ? t("Versión {v}", { v: version.data }) : "…"}</span>

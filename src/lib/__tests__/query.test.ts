@@ -580,3 +580,73 @@ describe("promesa de invalidate", () => {
     expect(f.calls).toHaveLength(1);
   });
 });
+
+describe("consultas no vivas", () => {
+  const NOT_LIVE = { live: false };
+
+  it("los avisos de datos no vuelven a pedir una consulta no viva montada", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, NOT_LIVE);
+    f.calls[0].resolve("x");
+    await flush();
+    store.setGeneration(1);
+    store.setGeneration(2);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("tampoco al volver a suscribirse tras un aviso", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, NOT_LIVE)();
+    f.calls[0].resolve("x");
+    await flush();
+    store.setGeneration(1);
+    store.subscribe("a", f.fetch, noop, NOT_LIVE);
+    expect(f.calls).toHaveLength(1);
+    expect(store.snapshot("a").data).toBe("x");
+  });
+
+  it("invalidateAll e invalidate sí la vuelven a pedir", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, NOT_LIVE);
+    f.calls[0].resolve("x");
+    await flush();
+    store.invalidateAll();
+    expect(f.calls).toHaveLength(2);
+    f.calls[1].resolve("y");
+    await flush();
+    void store.invalidate("a");
+    expect(f.calls).toHaveLength(3);
+  });
+
+  it("con staleMs propio se vuelve a pedir con el primer aviso tras caducar, no antes", async () => {
+    const c = clock();
+    const store = createQueryStore({ now: c.now });
+    const f = fakeFetch<string>();
+    store.subscribe("a", f.fetch, noop, { live: false, staleMs: 60_000 });
+    f.calls[0].resolve("x");
+    await flush();
+    c.advance(30_000);
+    store.setGeneration(1);
+    expect(f.calls).toHaveLength(1);
+    c.advance(30_000);
+    store.setGeneration(2);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  it("las vivas siguen recargándose con cada aviso junto a las no vivas", async () => {
+    const store = createQueryStore({ now: clock().now });
+    const live = fakeFetch<string>();
+    const still = fakeFetch<string>();
+    store.subscribe("viva", live.fetch, noop);
+    store.subscribe("quieta", still.fetch, noop, NOT_LIVE);
+    live.calls[0].resolve("x");
+    still.calls[0].resolve("y");
+    await flush();
+    store.setGeneration(1);
+    expect(live.calls).toHaveLength(2);
+    expect(still.calls).toHaveLength(1);
+  });
+});

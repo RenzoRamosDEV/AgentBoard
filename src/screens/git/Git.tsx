@@ -19,6 +19,9 @@ import { PullRequests } from "./PullRequests";
 const MAX_PASSES = 20;
 const PASS_DELAY_MS = 1500;
 
+/** Intervalo mínimo entre dos lecturas de los repos provocadas por avisos de datos. */
+const GIT_OVERVIEW_QUERY = { live: false, staleMs: 60_000 } as const;
+
 const usdOrDash = (x: number | null) => (x === null ? "—" : fmt.usd(x));
 
 function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: number } }) {
@@ -60,7 +63,9 @@ function Content({ g, range }: { g: GitOverview; range: { from?: number; to?: nu
 function GitData({ nav }: { nav: Nav }) {
   const { filter, period } = useFilter();
   const key = filterKey(filter);
-  const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter));
+  // Leer los repos es caro y no depende de cada aviso de datos: se refresca como mucho una vez
+  // por minuto (con el primer aviso tras caducar), además de «Reintentar» y las pasadas.
+  const snap = useQuery<GitOverview>("get_git_overview", key, () => api.gitOverview(filter), GIT_OVERVIEW_QUERY);
   // Al abrir la app la caché de consultas está vacía y leer los repos tarda: mientras llega la
   // respuesta se pinta el último resumen recibido para esta misma petición.
   const shape = lastGitKey(period, filter);

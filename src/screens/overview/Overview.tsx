@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { api, type AgentRow, type BreakdownRow, type Filter, type Summary, type TodayLiveData } from "../../lib/api";
 import { agentStyle, byStackOrder } from "../../lib/agents";
 import { budgetStatus } from "../../lib/budget";
@@ -130,15 +130,24 @@ function useVisible() {
 
 function TodayLive({ filter, nav }: { filter: Filter; nav: Nav }) {
   const visible = useVisible();
-  const [tick, setTick] = useState(Date.now);
+  const scope: Filter = { agents: filter.agents, projects: filter.projects };
+  const today = todayRanges(Date.now()).today;
+  const scopeKey = `${filterKey(scope)}|${today}`;
+  // Clave estable (sin la marca del tick): cada tick vuelve a pedir la misma entrada en vez de
+  // crear otra, que llenaría la caché y expulsaría lo cargado por otras pantallas.
+  const key = scopeKey;
+  const current = useRef({ key, today });
+  current.current = { key, today };
+  const [, rerender] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
     if (!visible) return;
-    const id = setInterval(() => setTick(Date.now()), LIVE_TICK_MS);
+    const id = setInterval(() => {
+      // Al cambiar de día se repinta para usar la clave del día nuevo; si no, se repite la petición.
+      if (todayRanges(Date.now()).today !== current.current.today) rerender();
+      else void retryQuery(LIVE_QUERY, current.current.key);
+    }, LIVE_TICK_MS);
     return () => clearInterval(id);
   }, [visible]);
-  const scope: Filter = { agents: filter.agents, projects: filter.projects };
-  const scopeKey = `${filterKey(scope)}|${todayRanges(Date.now()).today}`;
-  const key = `${scopeKey}|${tick}`;
   const q = useQuery<Live | null>(LIVE_QUERY, visible ? key : "hidden", async () => {
     if (!visible) return null;
     const at = Date.now();

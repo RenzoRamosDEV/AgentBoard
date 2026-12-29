@@ -58,14 +58,32 @@ pub struct ReqwestGithubHttp {
     client: Option<reqwest::blocking::Client>,
 }
 
+/// Veces que se ha construido el cliente de reqwest (debería ser una).
+static CLIENT_BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Cliente de reqwest compartido por todos los comandos: cada cliente bloqueante arranca su
+/// propio runtime y carga los certificados, y compartirlo mantiene vivas las conexiones
+/// (keep-alive) entre comandos. Clonarlo es barato (un `Arc`).
+fn shared_client() -> Option<reqwest::blocking::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            CLIENT_BUILDS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::pricing::http::install_crypto_provider();
+            reqwest::blocking::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .ok()
+        })
+        .clone()
+}
+
 impl ReqwestGithubHttp {
     pub fn new() -> Self {
-        crate::pricing::http::install_crypto_provider();
-        let client = reqwest::blocking::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .ok();
-        Self { client }
+        Self {
+            client: shared_client(),
+        }
     }
 
     fn send(
@@ -512,6 +530,14 @@ mod tests {
         use std::io::{Read, Write};
         use std::net::TcpListener;
         use std::sync::mpsc;
+
+        #[test]
+        fn los_comandos_comparten_un_solo_cliente() {
+            for _ in 0..3 {
+                assert!(ReqwestGithubHttp::new().client.is_some());
+            }
+            assert_eq!(CLIENT_BUILDS.load(std::sync::atomic::Ordering::SeqCst), 1);
+        }
 
         /// Servidor local de una respuesta; devuelve su URL y la petición recibida en crudo.
         fn serve_once(response: impl Into<String>) -> (String, mpsc::Receiver<String>) {

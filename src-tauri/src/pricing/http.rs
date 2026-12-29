@@ -45,14 +45,22 @@ pub(crate) fn install_crypto_provider() {
     }
 }
 
+/// Cliente de reqwest para los precios, construido una vez (runtime y certificados).
+fn shared_client() -> Result<reqwest::blocking::Client> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> =
+        std::sync::OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            install_crypto_provider();
+            reqwest::blocking::Client::builder().build().ok()
+        })
+        .clone()
+        .ok_or_else(|| anyhow::anyhow!("no se pudo crear el cliente HTTP"))
+}
+
 impl Fetcher for HttpFetcher {
     fn fetch(&self) -> Result<String> {
-        install_crypto_provider();
-        let response = reqwest::blocking::Client::builder()
-            .build()?
-            .get(&self.url)
-            .timeout(TIMEOUT)
-            .send()?;
+        let response = shared_client()?.get(&self.url).timeout(TIMEOUT).send()?;
         if response.status() != reqwest::StatusCode::OK {
             bail!("HTTP {}", response.status().as_u16());
         }

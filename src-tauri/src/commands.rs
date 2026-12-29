@@ -591,8 +591,13 @@ pub async fn github_login_wait(
 
 #[tauri::command]
 #[tracing::instrument(name = "cmd.github_login_cancel", level = "info", skip_all)]
-pub fn github_login_cancel(state: tauri::State<'_, AppState>) {
-    login_cancel_for(&state.login);
+pub async fn github_login_cancel(state: tauri::State<'_, AppState>) -> CmdResult<()> {
+    // El candado de la sesión lo retienen también las escrituras al llavero al confirmar o
+    // desconectar la cuenta: se espera en una hebra aparte, no en la de la interfaz.
+    let slot = state.login.clone();
+    tauri::async_runtime::spawn_blocking(move || login_cancel_for(&slot))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1385,6 +1390,14 @@ mod tests {
         #[test]
         fn cancelar_sin_sesion_no_falla() {
             login_cancel_for(&LoginSlot::default());
+        }
+
+        #[test]
+        fn cancelar_no_bloquea_la_hebra_de_la_interfaz() {
+            let src = include_str!("commands.rs");
+            let start = src.find("pub async fn github_login_cancel(").unwrap();
+            let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+            assert!(body.contains("spawn_blocking"), "{body}");
         }
 
         struct BlockingHttp {

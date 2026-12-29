@@ -81,11 +81,24 @@ textarea {
   animation: ab-pulse 1.8s ease-in-out infinite;
 }
 
+/* El brillo es un pseudo-elemento que se desplaza con transform (sin repintar el fondo en cada
+   fotograma). Mismo dibujo que animar background-position de 100% a -100% con el degradado al
+   200%: una onda de periodo 2 anchos, con el pseudo de 4 anchos movido de −3 a −1 anchos. */
 .skeleton {
-  background: linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 50%, var(--skeleton) 100%);
-  background-size: 200% 100%;
-  animation: ab-shimmer 1.4s ease-in-out infinite;
+  position: relative;
+  overflow: hidden;
+  background: var(--skeleton);
   border-radius: var(--radius-chip);
+}
+
+.skeleton::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 400%;
+  background: linear-gradient(90deg, var(--skeleton) 0%, var(--skeleton-shine) 50%, var(--skeleton) 100%);
+  background-size: 50% 100%;
+  animation: ab-shimmer 1.4s ease-in-out infinite;
 }
 
 .spin {
@@ -99,8 +112,8 @@ textarea {
 }
 
 @keyframes ab-shimmer {
-  0% { background-position: 100% 0; }
-  100% { background-position: -100% 0; }
+  0% { transform: translateX(-75%); }
+  100% { transform: translateX(-25%); }
 }
 
 @keyframes ab-spin {
@@ -108,10 +121,11 @@ textarea {
 }
 
 /* Con la ventana oculta tampoco se anima nada. */
-:root[data-hidden] * {
+:root[data-hidden] *,
+:root[data-hidden] .skeleton::before {
   animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pulse, .skeleton, .spin { animation: none; }
+  .pulse, .skeleton::before, .spin { animation: none; }
 }

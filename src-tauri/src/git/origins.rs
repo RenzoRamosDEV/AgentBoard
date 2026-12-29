@@ -5,8 +5,11 @@ use crate::github::pulls::ProjectRepo;
 use crate::github::remote::parse_remote;
 use crate::queries::Filter;
 use rusqlite::{params_from_iter, Connection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 
 pub const ORIGIN_URL: &[&str] = &["config", "--get", "remote.origin.url"];
 
@@ -35,6 +38,88 @@ fn roots(conn: &Connection, filter: &Filter) -> anyhow::Result<Vec<(String, Stri
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Máximo de carpetas raíz recordadas en la caché de remotos.
+const ORIGIN_CAPACITY: usize = 512;
+
+/// Fecha de modificación y tamaño de `.git/config`.
+type Fingerprint = (SystemTime, u64);
+
+/// Remoto leído de una raíz: `Ok(None)` si git falló (sin `origin`).
+type Origin = Result<Option<String>, GitError>;
+
+/// Huella de `<raíz>/.git/config`: fecha de modificación y tamaño. Si `.git` es un archivo
+/// (worktree enlazado) o no se puede leer, no hay huella y se pregunta siempre a git.
+fn config_fingerprint(root: &Path) -> Option<Fingerprint> {
+    let meta = std::fs::metadata(root.join(".git").join("config")).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// Salida de `git config --get remote.origin.url` por carpeta raíz, válida mientras no cambie
+/// `.git/config`: `get_pull_requests` no vuelve a lanzar un proceso por raíz en cada llamada.
+/// Guarda también los fallos de git (raíz sin `origin`), no la falta de git ni los plazos.
+#[derive(Default)]
+pub struct OriginCache {
+    entries: Mutex<HashMap<String, (Fingerprint, Option<String>)>>,
+}
+
+impl OriginCache {
+    /// La caché compartida por los comandos.
+    pub fn global() -> &'static Self {
+        static CACHE: LazyLock<OriginCache> = LazyLock::new(OriginCache::default);
+        &CACHE
+    }
+
+    fn get(&self, root: &str, fingerprint: Option<Fingerprint>) -> Option<Option<String>> {
+        let fingerprint = fingerprint?;
+        let entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        entries
+            .get(root)
+            .filter(|(at, _)| *at == fingerprint)
+            .map(|(_, url)| url.clone())
+    }
+
+    fn put(&self, root: &str, fingerprint: Option<Fingerprint>, url: Option<String>) {
+        let Some(fingerprint) = fingerprint else {
+            return;
+        };
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        super::cache::bounded_insert(
+            &mut entries,
+            ORIGIN_CAPACITY,
+            root.to_string(),
+            (fingerprint, url),
+        );
+    }
+}
+
+/// Hilos para lanzar los `git config` que falten.
+fn origin_workers() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().min(4))
+}
+
+/// Remoto de una raíz: de la caché o lanzando git (y guardándolo si procede).
+fn read_origin(
+    git: &dyn GitCli,
+    cache: &OriginCache,
+    root: &str,
+    fingerprint: Option<Fingerprint>,
+) -> Origin {
+    match git.run(Path::new(root), ORIGIN_URL) {
+        Ok(url) => {
+            cache.put(root, fingerprint, Some(url.clone()));
+            Ok(Some(url))
+        }
+        Err(GitError::Failed(_)) => {
+            cache.put(root, fingerprint, None);
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// Repos de GitHub de los proyectos del filtro, cada uno una vez. El periodo no cuenta: las pull
 /// requests se filtran por su fecha de creación.
 pub fn origin_repos<R: Reader + ?Sized>(
@@ -42,20 +127,75 @@ pub fn origin_repos<R: Reader + ?Sized>(
     git: &dyn GitCli,
     filter: &Filter,
 ) -> anyhow::Result<Vec<ProjectRepo>> {
+    origin_repos_cached(reader, git, filter, OriginCache::global())
+}
+
+/// Como `origin_repos`, con la caché de remotos dada. Las raíces que no están en la caché se
+/// leen en paralelo; la primera, sola, para no lanzar más procesos si falta git.
+pub fn origin_repos_cached<R: Reader + ?Sized>(
+    reader: &R,
+    git: &dyn GitCli,
+    filter: &Filter,
+    cache: &OriginCache,
+) -> anyhow::Result<Vec<ProjectRepo>> {
     if filter.no_project {
         return Ok(Vec::new());
     }
-    let roots = reader.read(|c| roots(c, filter))?;
+    let roots: Vec<(String, String)> = reader
+        .read(|c| roots(c, filter))?
+        .into_iter()
+        .filter(|(root, _)| Path::new(root).is_dir())
+        .collect();
+    let fingerprints: Vec<_> = roots
+        .iter()
+        .map(|(root, _)| config_fingerprint(Path::new(root)))
+        .collect();
+    // `None` = sin leer todavía; `Some(Err(NotInstalled))` corta la lista, como en serie.
+    let urls: Vec<Mutex<Option<Origin>>> = roots
+        .iter()
+        .zip(&fingerprints)
+        .map(|((root, _), fp)| Mutex::new(cache.get(root, *fp).map(Ok)))
+        .collect();
+    let pending: Vec<usize> = (0..roots.len())
+        .filter(|&i| urls[i].lock().is_ok_and(|u| u.is_none()))
+        .collect();
+    let stop = AtomicBool::new(false);
+    let run = |i: usize| {
+        let result = read_origin(git, cache, &roots[i].0, fingerprints[i]);
+        if matches!(result, Err(GitError::NotInstalled)) {
+            stop.store(true, Ordering::SeqCst);
+        }
+        if let Ok(mut slot) = urls[i].lock() {
+            *slot = Some(result);
+        }
+    };
+    if let Some((&first, rest)) = pending.split_first() {
+        run(first);
+        let next = AtomicUsize::new(0);
+        let work = || loop {
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
+            let Some(&i) = rest.get(next.fetch_add(1, Ordering::SeqCst)) else {
+                break;
+            };
+            run(i);
+        };
+        std::thread::scope(|s| {
+            for _ in 1..origin_workers().clamp(1, rest.len().max(1)) {
+                s.spawn(work);
+            }
+            work();
+        });
+    }
     let mut seen = HashSet::new();
     let mut repos = Vec::new();
-    for (root, project) in roots {
-        if !Path::new(&root).is_dir() {
-            continue;
-        }
-        let url = match git.run(Path::new(&root), ORIGIN_URL) {
-            Ok(url) => url,
-            Err(GitError::NotInstalled) => break,
-            Err(_) => continue,
+    for ((_, project), url) in roots.into_iter().zip(urls) {
+        let url = match url.into_inner().unwrap_or_else(|e| e.into_inner()) {
+            Some(Ok(Some(url))) => url,
+            // Sin leer solo queda lo que sigue a la falta de git.
+            Some(Err(GitError::NotInstalled)) | None => break,
+            Some(Ok(None)) | Some(Err(_)) => continue,
         };
         if let Some(repo) = parse_remote(&url) {
             if seen.insert(repo.key()) {
@@ -234,6 +374,97 @@ mod tests {
             ..Filter::default()
         };
         assert_eq!(w.repos(&git, &recent), [pair("alpha", "octo/alpha")]);
+    }
+
+    /// Crea `<raíz>/.git/config` con `content` y fecha de modificación `secs` (epoch).
+    fn git_config(root: &str, content: &str, secs: u64) {
+        let dir = Path::new(root).join(".git");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config");
+        std::fs::write(&file, content).unwrap();
+        let at = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    #[test]
+    fn el_origin_se_recuerda_mientras_no_cambie_el_config_del_repo() {
+        let w = World::new();
+        let a = w.root("a");
+        w.project(1, "alpha", &a, &a);
+        git_config(&a, "[remote]", 1_000);
+        let cache = OriginCache::default();
+        let git = origin(FakeGit::default(), &a, "git@github.com:octo/alpha.git");
+        let read = || {
+            origin_repos_cached(&w.conn, &git, &Filter::default(), &cache)
+                .unwrap()
+                .into_iter()
+                .map(|r| r.repo.full_name())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read(), ["octo/alpha"]);
+        assert_eq!(read(), ["octo/alpha"]);
+        assert_eq!(git.calls().len(), 1, "la segunda vez sale de la caché");
+        git_config(&a, "[remote]", 2_000);
+        assert_eq!(read(), ["octo/alpha"]);
+        assert_eq!(git.calls().len(), 2, "config cambiado: se vuelve a leer");
+    }
+
+    #[test]
+    fn sin_config_legible_como_en_un_worktree_se_pregunta_siempre_a_git() {
+        let w = World::new();
+        let a = w.root("a");
+        w.project(1, "alpha", &a, &a);
+        // En un worktree enlazado `.git` es un archivo.
+        std::fs::write(Path::new(&a).join(".git"), "gitdir: /otro/sitio").unwrap();
+        let cache = OriginCache::default();
+        let git = origin(FakeGit::default(), &a, "git@github.com:octo/alpha.git");
+        for _ in 0..2 {
+            origin_repos_cached(&w.conn, &git, &Filter::default(), &cache).unwrap();
+        }
+        assert_eq!(git.calls().len(), 2);
+    }
+
+    #[test]
+    fn la_falta_de_git_no_se_recuerda() {
+        let w = World::new();
+        let a = w.root("a");
+        w.project(1, "alpha", &a, &a);
+        git_config(&a, "[remote]", 1_000);
+        let cache = OriginCache::default();
+        let missing = FakeGit::default().with(&a, ORIGIN_URL, Err(GitError::NotInstalled));
+        assert!(
+            origin_repos_cached(&w.conn, &missing, &Filter::default(), &cache)
+                .unwrap()
+                .is_empty()
+        );
+        let git = origin(FakeGit::default(), &a, "git@github.com:octo/alpha.git");
+        assert_eq!(
+            origin_repos_cached(&w.conn, &git, &Filter::default(), &cache)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn muchas_raices_se_leen_en_paralelo_sin_cambiar_el_orden() {
+        let w = World::new();
+        let mut git = FakeGit::default();
+        let mut expected = Vec::new();
+        for i in 0..12 {
+            let name = format!("r{i:02}");
+            let root = w.root(&name);
+            w.project(i + 1, &name, &root, &root);
+            git = origin(git, &root, &format!("git@github.com:octo/{name}.git"));
+            expected.push(pair(&name, &format!("octo/{name}")));
+        }
+        assert_eq!(w.repos(&git, &Filter::default()), expected);
+        assert_eq!(git.calls().len(), 12);
     }
 
     #[test]

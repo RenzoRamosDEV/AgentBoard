@@ -64,6 +64,40 @@ describe("DataTable", () => {
     expect(document.querySelector("[data-virtual='true']")).toBeTruthy();
   });
 
+  it("al desplazarse pinta las filas del nuevo tramo", () => {
+    const { container } = render(<DataTable rows={rows(500)} columns={columns} rowKey={(r) => r.name} paginate={false} defaultSort={{ key: "name", desc: false }} />);
+    const scroller = container.querySelector(".table-scroll") as HTMLElement;
+    expect(bodyNames()).toContain("p000");
+    scroller.scrollTop = 300 * 37;
+    fireEvent.scroll(scroller);
+    expect(bodyNames()).toContain("p300");
+    expect(bodyNames()).not.toContain("p000");
+  });
+
+  it("un desplazamiento dentro del mismo tramo de filas no vuelve a pintar la tabla", () => {
+    let renders = 0;
+    const counted: Column<Row>[] = [{ ...columns[0], render: (r) => (renders++, r.name) }, columns[1]];
+    const { container } = render(<DataTable rows={rows(500)} columns={counted} rowKey={(r) => r.name} paginate={false} />);
+    const scroller = container.querySelector(".table-scroll") as HTMLElement;
+    const before = renders;
+    // Menos de una fila (37 px): el rango visible no cambia.
+    scroller.scrollTop = 10;
+    fireEvent.scroll(scroller);
+    scroller.scrollTop = 20;
+    fireEvent.scroll(scroller);
+    expect(renders).toBe(before);
+  });
+
+  it("no vuelve a ordenar si las columnas y las filas son las mismas", () => {
+    const sortValue = vi.fn((r: Row) => r.cost);
+    const cols: Column<Row>[] = [columns[0], { ...columns[1], sortValue }];
+    const data = rows(30);
+    const { rerender } = render(<DataTable rows={data} columns={cols} rowKey={(r) => r.name} defaultSort={{ key: "cost", desc: true }} />);
+    const calls = sortValue.mock.calls.length;
+    rerender(<DataTable rows={data} columns={cols} rowKey={(r) => r.name} defaultSort={{ key: "cost", desc: true }} />);
+    expect(sortValue.mock.calls.length).toBe(calls);
+  });
+
   it("contenedor con scroll horizontal y ancho mínimo", () => {
     const { container } = render(<DataTable rows={rows(2)} columns={columns} rowKey={(r) => r.name} minWidth={1100} />);
     expect(container.querySelector(".table-scroll")).toBeTruthy();

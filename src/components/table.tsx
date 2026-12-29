@@ -1,4 +1,4 @@
-import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../lib/i18n";
 import { shouldVirtualize, visibleRange } from "../lib/virtual";
 
@@ -76,8 +76,12 @@ export function DataTable<R>(p: {
   const [localSort, setLocalSort] = useState<Sort | null>(p.defaultSort ?? null);
   const [page, setPage] = useState(0);
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  // Desplazamiento guardado en estado solo cuando cambia el rango de filas visibles; el último
+  // valor real va en una ref para recalcular el rango al cambiar el alto del contenedor.
   const [scrollTop, setScrollTop] = useState(0);
+  const lastScrollTop = useRef(0);
   const [viewport, setViewport] = useState(0);
+  const scroller = useRef<HTMLDivElement>(null);
   const sort = p.server ? p.server.sort : localSort;
   const sorted = useMemo(() => (p.server ? p.rows : sortRows(p.rows, p.columns, localSort)), [p.rows, p.columns, localSort, p.server]);
 
@@ -85,11 +89,24 @@ export function DataTable<R>(p: {
   const virtual = !p.server && p.paginate === false && shouldVirtualize(sorted.length);
   const offset = paginate ? Math.min(page * PAGE, Math.max(0, Math.floor((sorted.length - 1) / PAGE) * PAGE)) : 0;
   let shown = paginate ? sorted.slice(offset, offset + PAGE) : sorted;
+  const rangeAt = (top: number) => visibleRange({ scrollTop: top, viewport: viewport || FALLBACK_VIEWPORT, offsetTop: ROW_HEIGHT, rowHeight: ROW_HEIGHT, count: sorted.length, overscan: 10 });
   let range = { start: 0, end: shown.length };
   if (virtual) {
-    range = visibleRange({ scrollTop, viewport: viewport || FALLBACK_VIEWPORT, offsetTop: ROW_HEIGHT, rowHeight: ROW_HEIGHT, count: sorted.length, overscan: 10 });
+    range = rangeAt(scrollTop);
     shown = sorted.slice(range.start, range.end);
   }
+
+  // Alto visible medido con ResizeObserver (no en cada evento de scroll).
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!virtual || !el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      setViewport(el.clientHeight);
+      setScrollTop(lastScrollTop.current);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [virtual]);
 
   const toggleSort = (key: string) => {
     const next = { key, desc: sort?.key === key ? !sort.desc : true };
@@ -111,13 +128,16 @@ export function DataTable<R>(p: {
   return (
     <div className="table-wrap">
       <div
+        ref={scroller}
         className={`table-scroll ${virtual ? "table-virtual" : ""}`}
         data-virtual={virtual || undefined}
         onScroll={
           virtual
             ? (e) => {
-                setScrollTop(e.currentTarget.scrollTop);
-                setViewport(e.currentTarget.clientHeight);
+                const top = e.currentTarget.scrollTop;
+                lastScrollTop.current = top;
+                const next = rangeAt(top);
+                if (next.start !== range.start || next.end !== range.end) setScrollTop(top);
               }
             : undefined
         }

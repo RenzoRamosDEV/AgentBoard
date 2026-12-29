@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { AppShell, type ScreenProps } from "../App";
+import { AppShell, onlyLooks, type ScreenProps } from "../App";
+import { queryStore } from "../../lib/query";
 import { setLang } from "../../lib/i18n";
 import type { Listen } from "../../lib/live";
 import type { ScreenId } from "../../lib/nav";
@@ -160,6 +161,23 @@ describe("App", () => {
     await waitFor(() => expect(document.documentElement.getAttribute("data-theme")).toBe("piedra"));
     expect(storage.m.get("agentboard.theme")).toBe("piedra");
     expect(document.documentElement.style.getPropertyValue("--accent")).toBe(accentSet("#3aa0f2", "piedra").accent);
+  });
+
+  it("guardar solo el tema no deja obsoletos los datos cargados; cambiar el idioma sí", async () => {
+    mount(memStorage({ "agentboard.screen": "settings" }));
+    const before = queryStore.generation();
+    fireEvent.click(screen.getByRole("button", { name: "Tema piedra" }));
+    await waitFor(() => expect(document.documentElement.getAttribute("data-theme")).toBe("piedra"));
+    expect(queryStore.generation()).toBe(before);
+    fireEvent.click(screen.getByRole("button", { name: "Português" }));
+    await waitFor(() => expect(queryStore.generation()).toBe(before + 1));
+  });
+
+  it("onlyLooks distingue los ajustes de aspecto de los que cambian datos", () => {
+    expect(onlyLooks({ theme: "piedra" })).toBe(true);
+    expect(onlyLooks({ theme: "oscuro", accent: "#3aa0f2" })).toBe(true);
+    expect(onlyLooks({ accent: "#3aa0f2", monthlyBudget: 10 })).toBe(false);
+    expect(onlyLooks({ language: "en" })).toBe(false);
   });
 
   it("primer arranque hasta ingest://done", async () => {

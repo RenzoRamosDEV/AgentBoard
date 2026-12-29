@@ -40,6 +40,10 @@ type View = { screen: ScreenId; project?: { key: string; name: string }; session
 
 const RECENT_SESSIONS = 10;
 
+/** Ajustes que no afectan a ningún dato: guardarlos no invalida la caché de consultas. */
+const LOOK_KEYS = new Set<string>(["theme", "accent"]);
+export const onlyLooks = (patch: SettingsPatch) => Object.keys(patch).every((k) => LOOK_KEYS.has(k));
+
 function Crumbs({ view, nav, onProject }: { view: View; nav: Nav; onProject: () => void }) {
   if (view.pull)
     return (
@@ -188,7 +192,8 @@ export function AppShell({
         setPreferences((previous) => ({ settings: saved, lang: nextLang ?? previous.lang }));
         applyThemeAndAccent(saved.theme, saved.accent, document.documentElement, storage);
         rememberLang(saved.language, storage);
-        queryStore.invalidateAll();
+        // Tema y acento solo cambian el aspecto: los datos cargados siguen valiendo.
+        if (!onlyLooks(patch)) queryStore.invalidateAll();
         return saved;
       });
       pendingSave.current = request.catch(() => undefined);

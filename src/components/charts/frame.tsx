@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 /** Ancho del contenedor (se vuelve a medir al redimensionar); 800 hasta la primera medida. */
 export function useWidth<T extends HTMLElement>(fallback = 800): [RefObject<T | null>, number] {
@@ -40,6 +40,10 @@ export function labelIndexes(n: number, max = 8): number[] {
  */
 export function useHoverKey(keys: readonly string[]): [number | null, (i: number | null) => void] {
   const [key, setKey] = useState<string | null>(null);
+  const latest = useRef(keys);
+  latest.current = keys;
+  // Función estable: las capas memoizadas del gráfico pueden guardarla sin rehacerse.
+  const set = useCallback((i: number | null) => setKey(i === null ? null : (latest.current[i] ?? null)), []);
   const index = key === null ? -1 : keys.indexOf(key);
-  return [index < 0 ? null : index, (i) => setKey(i === null ? null : (keys[i] ?? null))];
+  return [index < 0 ? null : index, set];
 }

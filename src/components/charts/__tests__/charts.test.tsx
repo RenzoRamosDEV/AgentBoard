@@ -403,6 +403,25 @@ describe("StackedArea", () => {
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
 
+  it("los segmentos en otro orden se leen por su clave", () => {
+    const swapped = { key: "d2", label: "5 dic", segments: [{ key: "codex", label: "Codex", color: "var(--cat-2)", value: 1 }, { key: "claude-code", label: "Claude Code", color: "var(--cat-1)", value: 3 }] };
+    const { container } = render(<StackedArea bars={[bars[0], swapped]} ariaLabel="x" format={(v) => `${v} USD`} />);
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[1]);
+    expect([...screen.getByRole("tooltip").querySelectorAll(".tip-row")].map((r) => r.textContent)).toEqual(["Codex1 USD", "Claude Code3 USD", "Total4 USD"]);
+  });
+
+  it("al mover el ratón la capa fija del gráfico no se vuelve a crear", () => {
+    const { container } = render(<StackedArea bars={bars} ariaLabel="x" />);
+    const area = container.querySelector("path.area")!;
+    const hit = container.querySelectorAll("rect.hit")[1];
+    const onEnter = Object.entries(hit).find(([k]) => k.startsWith("__reactProps"))![1].onMouseEnter;
+    fireEvent.mouseEnter(container.querySelectorAll("rect.hit")[0]);
+    fireEvent.mouseEnter(hit);
+    expect(container.querySelector("path.area")).toBe(area);
+    // Mismo manejador: React no ha tenido que rehacer las zonas de ratón.
+    expect(Object.entries(hit).find(([k]) => k.startsWith("__reactProps"))![1].onMouseEnter).toBe(onEnter);
+  });
+
   it("un agente sin gasto ese día sigue en el tooltip a 0 y sin punto", () => {
     const zero = { ...bars[1], segments: [...bars[1].segments, { key: "codex", label: "Codex", color: "var(--cat-2)", value: 0 }] };
     const { container } = render(<StackedArea bars={[bars[0], zero]} ariaLabel="x" format={(v) => `${v} USD`} />);

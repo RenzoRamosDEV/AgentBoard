@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useReducer, useRef } from "react";
 import { api, type GitOverview } from "../../lib/api";
 import { filterStore, useFilter } from "../../lib/filterStore";
 import { fmt } from "../../lib/format";
 import { t, tn } from "../../lib/i18n";
-import { filterKey, retryQuery, useQuery } from "../../lib/query";
+import { filterKey, queryStore, retryQuery, useQuery } from "../../lib/query";
 import { lastGitKey, loadLastGit, saveLastGit } from "../../lib/lastGit";
 import { buckets } from "../../lib/series";
 import { Card, EmptyState, ErrorState, Skeleton } from "../../components/Card";
@@ -71,19 +71,35 @@ function GitData({ nav }: { nav: Nav }) {
   }, [fresh, shape]);
   // Con el plazo corto de la pantalla, los repos grandes llegan en pasadas: mientras queden
   // repos sin leer se vuelve a pedir (lo ya leído está en caché) hasta un máximo de pasadas.
+  // Una respuesta igual a la anterior no cambia `fresh` (la caché conserva la referencia), así
+  // que la siguiente pasada se encadena al terminar la petición y no a un cambio de los datos.
   const passes = useRef({ key, n: 0 });
   if (passes.current.key !== key) passes.current = { key, n: 0 };
+  const [, rerender] = useReducer((x: number) => x + 1, 0);
   useEffect(() => {
     if (!fresh?.unread?.length) {
       passes.current.n = 0;
       return;
     }
-    if (passes.current.n >= MAX_PASSES) return;
-    const id = setTimeout(() => {
-      passes.current.n += 1;
-      retryQuery("get_git_overview", key);
-    }, PASS_DELAY_MS);
-    return () => clearTimeout(id);
+    let cancelled = false;
+    let id: ReturnType<typeof setTimeout> | undefined;
+    const next = () => {
+      if (cancelled) return;
+      // Sin más pasadas: se repinta para pasar de «Leyendo…» a «Resultados parciales».
+      if (passes.current.n >= MAX_PASSES) return rerender();
+      id = setTimeout(() => {
+        passes.current.n += 1;
+        // Si la pasada falla se deja de reintentar (el aviso pasa a «Resultados parciales»).
+        void retryQuery("get_git_overview", key).then(() => {
+          if (!queryStore.snapshot(`get_git_overview|${key}`).error) next();
+        });
+      }, PASS_DELAY_MS);
+    };
+    if (passes.current.n < MAX_PASSES) next();
+    return () => {
+      cancelled = true;
+      clearTimeout(id);
+    };
   }, [fresh, key]);
   const g = fresh ?? (snap.error ? undefined : (stored ?? undefined));
   const updating = !fresh && g !== undefined;

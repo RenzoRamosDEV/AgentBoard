@@ -9,6 +9,7 @@
  */
 import { useCallback, useRef, useSyncExternalStore } from "react";
 import type { Filter } from "./api";
+import { jsonEqual } from "./jsonEqual";
 
 export interface QuerySnapshot<T = unknown> {
   data: T | undefined;
@@ -24,6 +25,8 @@ interface Entry {
   fetchedAt: number;
   /** Generación de la petición en curso (−1 sin petición). */
   inflightGeneration: number;
+  /** Petición en curso (se resuelve al llegar la respuesta o el error). */
+  inflight: Promise<void> | null;
   fetcher: Fetcher;
   listeners: Set<() => void>;
   lastUsed: number;
@@ -38,8 +41,11 @@ export interface QueryStore {
   setGeneration(g: number): void;
   /** Ajustes guardados: todo lo cargado queda obsoleto. */
   invalidateAll(): void;
-  /** «Reintentar»: solo `id` queda obsoleto y se vuelve a pedir si está montado. */
-  invalidate(id: string): void;
+  /**
+   * «Reintentar»: solo `id` queda obsoleto y se vuelve a pedir si está montado. La promesa se
+   * resuelve al terminar esa petición (aunque la respuesta sea igual y no se avise a nadie).
+   */
+  invalidate(id: string): Promise<void>;
   /** Olvida todo lo cargado (aislamiento entre tests). */
   clear(): void;
   onGeneration(listener: () => void): () => void;
@@ -79,7 +85,7 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
     const g = gen;
     e.inflightGeneration = g;
     setInFlight(inFlight + 1);
-    e.fetcher()
+    const p = e.fetcher()
       .finally(() => setInFlight(inFlight - 1))
       .then(
       (data) => {
@@ -87,6 +93,9 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
         if (g < e.dataGeneration) return;
         e.dataGeneration = g;
         e.fetchedAt = now();
+        // Misma respuesta que la guardada (y sin error que borrar): se conserva la referencia
+        // anterior y no se avisa, para que la vista no se vuelva a pintar por nada.
+        if (e.snap !== EMPTY && e.snap.error === null && jsonEqual(data, e.snap.data)) return;
         publish(e, { data, error: null });
       },
       (err) => {
@@ -95,6 +104,10 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
         publish(e, { data: e.snap.data, error: String(err) });
       },
     );
+    const done: Promise<void> = p.then(() => {
+      if (e.inflight === done) e.inflight = null;
+    });
+    e.inflight = done;
   };
 
   const evict = () => {
@@ -124,7 +137,7 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
     subscribe(id, fetcher, listener) {
       let e = entries.get(id);
       if (!e) {
-        e = { snap: EMPTY, dataGeneration: -1, fetchedAt: 0, inflightGeneration: -1, fetcher, listeners: new Set(), lastUsed: 0 };
+        e = { snap: EMPTY, dataGeneration: -1, fetchedAt: 0, inflightGeneration: -1, inflight: null, fetcher, listeners: new Set(), lastUsed: 0 };
         entries.set(id, e);
       }
       const entry = e;
@@ -150,10 +163,12 @@ export function createQueryStore({ now = Date.now, maxEntries = 64, staleMs = 60
     },
     invalidate(id) {
       const e = entries.get(id);
-      if (!e) return;
+      if (!e) return Promise.resolve();
       e.dataGeneration = -1;
       e.inflightGeneration = -1;
-      if (e.listeners.size) load(e);
+      if (!e.listeners.size) return Promise.resolve();
+      load(e);
+      return e.inflight ?? Promise.resolve();
     },
     setHidden(h) {
       const shown = hidden && !h;
